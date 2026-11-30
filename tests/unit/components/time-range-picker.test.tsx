@@ -325,18 +325,18 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 		let dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
 		expect(dayButtons.length).toBeGreaterThan(0);
 
-		// Click Day 1: October 10, 2026
-		const day1 = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/10/2026",
-		);
+		// Click Day 1: 10th of the first visible month
+		const day1 = dayButtons.find((b) => b.textContent?.trim() === "10");
 		expect(day1).toBeDefined();
+		const day1Attr = day1?.getAttribute("data-day");
+		expect(day1Attr).toBeTruthy();
 		click(day1);
 		await sleep(50);
 
 		// Re-query day buttons to verify visual highlight on first click
 		dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
 		const updatedDay1 = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/10/2026",
+			(b) => b.getAttribute("data-day") === day1Attr,
 		);
 		expect(updatedDay1?.getAttribute("data-selected-single")).toBe("true");
 
@@ -347,24 +347,22 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 		);
 		expect(applyBtnBefore?.disabled).toBe(false);
 
-		// Click Day 2: October 20, 2026
-		const day2 = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/20/2026",
-		);
+		// Click Day 2: 20th of the same visible month
+		const day2 = dayButtons.find((b) => b.textContent?.trim() === "20");
 		expect(day2).toBeDefined();
+		const day2Attr = day2?.getAttribute("data-day");
+		expect(day2Attr).toBeTruthy();
 		click(day2);
 		await sleep(50);
 
 		// Re-query to verify range selection highlights
 		dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
 		const bStart = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/10/2026",
+			(b) => b.getAttribute("data-day") === day1Attr,
 		);
-		const bMid = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/15/2026",
-		);
+		const bMid = dayButtons.find((b) => b.textContent?.trim() === "15");
 		const bEnd = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/20/2026",
+			(b) => b.getAttribute("data-day") === day2Attr,
 		);
 
 		expect(bStart?.getAttribute("data-range-start")).toBe("true");
@@ -389,9 +387,8 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 		const fromDate = new Date(captured.current?.from ?? 0);
 		const toDate = new Date((captured.current?.until ?? 1) - 1);
 		expect(fromDate.getDate()).toBe(10);
-		expect(fromDate.getMonth()).toBe(9); // October
 		expect(toDate.getDate()).toBe(20);
-		expect(toDate.getMonth()).toBe(9);
+		expect(fromDate.getMonth()).toBe(toDate.getMonth());
 	});
 
 	test("TimeRangePicker: clicking end before start auto-swaps endpoints safely", async () => {
@@ -429,20 +426,14 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 
 		let dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
 
-		// First click later date: October 20
-		const btnLater = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/20/2026",
-		);
+		// First click later date: 20th of the first visible month
+		const btnLater = dayButtons.find((b) => b.textContent?.trim() === "20");
 		click(btnLater);
 		await sleep(50);
 
-		// Second click earlier date: October 5 (clicked < fromDate)
+		// Second click earlier date: 5th of the same visible month (clicked < fromDate)
 		dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
-		const btnEarlier = dayButtons.find(
-			(b) =>
-				b.getAttribute("data-day") === "10/05/2026" ||
-				b.getAttribute("data-day") === "10/5/2026",
-		);
+		const btnEarlier = dayButtons.find((b) => b.textContent?.trim() === "5");
 		click(btnEarlier);
 		await sleep(50);
 
@@ -496,9 +487,8 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 		await sleep(50);
 
 		let dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
-		const btn = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/15/2026",
-		);
+		const btn = dayButtons.find((b) => b.textContent?.trim() === "15");
+		const btnAttr = btn?.getAttribute("data-day");
 
 		// Click 1
 		click(btn);
@@ -507,7 +497,7 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 		// Click 2 on same day
 		dayButtons = Array.from(document.querySelectorAll("button[data-day]"));
 		const btnSame = dayButtons.find(
-			(b) => b.getAttribute("data-day") === "10/15/2026",
+			(b) => b.getAttribute("data-day") === btnAttr,
 		);
 		click(btnSame);
 		await sleep(50);
