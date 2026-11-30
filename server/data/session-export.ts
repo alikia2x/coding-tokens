@@ -64,6 +64,10 @@ function uniqueFolderPath(directory: string, base: string): string {
 export async function renderSingleSessionExport(
 	key: string,
 	detail: SessionDetailLevel,
+	options?: {
+		includeTimestamps?: boolean;
+		includeTokenStats?: boolean;
+	},
 ): Promise<{ filename: string; markdown: string }> {
 	const loaded = await loadSessionTranscript(key);
 	if (!loaded.ok)
@@ -76,8 +80,8 @@ export async function renderSingleSessionExport(
 	);
 	const markdown = renderSessionMarkdown(session, {
 		detail,
-		includeTimestamps: true,
-		includeTokenStats: true,
+		includeTimestamps: options?.includeTimestamps ?? true,
+		includeTokenStats: options?.includeTokenStats ?? false,
 	});
 	if (!markdown) throw new Error("No messages at this detail level");
 	const base = `${safeFilename(session.title ?? session.sessionId)}-${safeFilename(
@@ -90,8 +94,16 @@ export async function exportSessionMarkdown(
 	key: string,
 	detail: SessionDetailLevel,
 	directory?: string,
+	options?: {
+		includeTimestamps?: boolean;
+		includeTokenStats?: boolean;
+	},
 ): Promise<SessionExportResult> {
-	const { filename, markdown } = await renderSingleSessionExport(key, detail);
+	const { filename, markdown } = await renderSingleSessionExport(
+		key,
+		detail,
+		options,
+	);
 	const base = filename.replace(/\.md$/u, "");
 	const targetDirectory = directory
 		? defaultPlatformPathService.normalize(directory)
@@ -323,7 +335,7 @@ export async function renderBatchSessionEntries(options: {
 	await store.ensureReady();
 	const organization = options.organization ?? "flat";
 	const includeTimestamps = options.includeTimestamps ?? true;
-	const includeTokenStats = options.includeTokenStats ?? true;
+	const includeTokenStats = options.includeTokenStats ?? false;
 	const total = uniqueKeys.length;
 
 	const workerItems: ExportWorkerItem[] = [];

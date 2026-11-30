@@ -277,6 +277,21 @@ function validateSettingsPatch(
 			case "batchExportAsZip":
 				patch.batchExportAsZip = assertBoolean(value, key);
 				break;
+			case "singleExportDetailLevel":
+				if (value !== undefined) {
+					patch.singleExportDetailLevel = assertEnum<SessionDetailLevel>(
+						value,
+						levelSet,
+						key,
+					);
+				}
+				break;
+			case "singleExportIncludeTimestamps":
+				patch.singleExportIncludeTimestamps = assertBoolean(value, key);
+				break;
+			case "singleExportIncludeTokenStats":
+				patch.singleExportIncludeTokenStats = assertBoolean(value, key);
+				break;
 			default:
 				throw new ApiValidationError(`Unknown setting: ${key}`);
 		}
@@ -689,7 +704,7 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 			const includeTokenStats =
 				typeof body.includeTokenStats === "boolean"
 					? body.includeTokenStats
-					: true;
+					: false;
 			const directory = validateExportDirectory(body.directory);
 			const asZip = body.asZip === true;
 			const organization = (
@@ -822,11 +837,20 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 				typeof body.level === "string" && levelSet.has(body.level)
 					? (body.level as SessionDetailLevel)
 					: "chat";
+			const includeTimestamps =
+				typeof body.includeTimestamps === "boolean"
+					? body.includeTimestamps
+					: true;
+			const includeTokenStats =
+				typeof body.includeTokenStats === "boolean"
+					? body.includeTokenStats
+					: false;
 			const directory = validateExportDirectory(body.directory);
 			if (body.download === true) {
 				const rendered = await renderSingleSessionExport(
 					`${harness}:${sessionId}`,
 					level,
+					{ includeTimestamps, includeTokenStats },
 				);
 				return new Response(rendered.markdown, {
 					headers: {
@@ -839,6 +863,7 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 				`${harness}:${sessionId}`,
 				level,
 				directory,
+				{ includeTimestamps, includeTokenStats },
 			);
 			return json(result);
 		}

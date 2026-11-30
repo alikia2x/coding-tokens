@@ -67,7 +67,7 @@ Output Options:
   --zip                  Bundle all exported Markdown files into a single ZIP file
   --include-timestamps   Include message timestamps (default: on)
   --no-timestamps        Omit message timestamps
-  --include-token-stats  Include conversation and reply token usage (default: on)
+  --include-token-stats  Include conversation and reply token usage (default: off)
   --no-token-stats       Omit token usage stats
   -f, --format <fmt>     Command output format: text or json (default: text)
   --fresh                Re-sync local index before exporting
@@ -368,7 +368,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 		: ((values["include-timestamps"] as boolean | undefined) ?? true);
 	const includeTokenStats = values["no-token-stats"]
 		? false
-		: ((values["include-token-stats"] as boolean | undefined) ?? true);
+		: ((values["include-token-stats"] as boolean | undefined) ?? false);
 	const noColor = Boolean(values["no-color"]);
 	const quiet = Boolean(values.quiet);
 	const style = createStyle({ noColor });

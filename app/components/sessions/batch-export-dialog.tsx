@@ -1,11 +1,11 @@
-import {
-	type BatchExportOrganization,
-	type BatchSessionExportResult,
-	SESSION_DETAIL_LEVELS,
-	type SessionDetailLevel,
+import type {
+	BatchExportOrganization,
+	BatchSessionExportResult,
+	SessionDetailLevel,
 } from "@shared/types";
 import { FolderOpen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { DetailLevelSlider } from "~/components/detail-level-control";
 import { Button } from "~/components/ui/button";
 import {
 	Dialog,
@@ -283,37 +283,14 @@ export function BatchExportDialog({
 					</div>
 				) : (
 					<div className="min-w-0 space-y-4">
-						<div className="flex items-center justify-between gap-4">
-							<Label
-								htmlFor="batch-export-detail-level"
-								className="text-[12px] font-normal text-muted-foreground"
-							>
-								{t("sessions.exportDetailLevel")}
-							</Label>
-							<Select
-								value={level}
-								onValueChange={(value) => {
-									const next = value as SessionDetailLevel;
-									setLevel(next);
-									updateSettings({ batchExportDetailLevel: next });
-								}}
-							>
-								<SelectTrigger
-									id="batch-export-detail-level"
-									size="sm"
-									className="w-[180px] text-[12px]"
-								>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent align="end">
-									{SESSION_DETAIL_LEVELS.map((item) => (
-										<SelectItem key={item.value} value={item.value}>
-											{t(item.label as TranslationKey)}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						</div>
+						<DetailLevelSlider
+							label={t("sessions.exportDetailLevel")}
+							level={level}
+							onChange={(next) => {
+								setLevel(next);
+								updateSettings({ batchExportDetailLevel: next });
+							}}
+						/>
 
 						<div className="flex items-center justify-between gap-4">
 							<Label

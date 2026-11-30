@@ -254,18 +254,35 @@ export const api = {
 		sessionId: string,
 		level: SessionDetailLevel,
 		directory?: string,
+		options?: {
+			includeTimestamps?: boolean;
+			includeTokenStats?: boolean;
+		},
 	): Promise<{ path: string; filename: string; bytes: number }> =>
 		sendJson(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
 				sessionId,
 			)}/export`,
 			"POST",
-			{ level, ...(directory ? { directory } : {}) },
+			{
+				level,
+				...(directory ? { directory } : {}),
+				...(options?.includeTimestamps !== undefined
+					? { includeTimestamps: options.includeTimestamps }
+					: {}),
+				...(options?.includeTokenStats !== undefined
+					? { includeTokenStats: options.includeTokenStats }
+					: {}),
+			},
 		),
 	downloadSessionMarkdown: async (
 		harness: string,
 		sessionId: string,
 		level: SessionDetailLevel,
+		options?: {
+			includeTimestamps?: boolean;
+			includeTokenStats?: boolean;
+		},
 	): Promise<string> => {
 		const response = await fetch(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
@@ -274,7 +291,16 @@ export const api = {
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ level, download: true }),
+				body: JSON.stringify({
+					level,
+					download: true,
+					...(options?.includeTimestamps !== undefined
+						? { includeTimestamps: options.includeTimestamps }
+						: {}),
+					...(options?.includeTokenStats !== undefined
+						? { includeTokenStats: options.includeTokenStats }
+						: {}),
+				}),
 			},
 		);
 		if (!response.ok) {

@@ -314,8 +314,8 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			expect(sessionMd).toBeDefined();
 			if (!sessionMd) throw new Error("sessionMd not found");
 			const mdContent = readFileSync(sessionMd, "utf8");
-			expect(mdContent).toContain("[TOKENS]");
-			expect(mdContent).toContain("input 130");
+			expect(mdContent).toContain("Token Usage:");
+			expect(mdContent).toContain("130 input");
 		});
 	});
 

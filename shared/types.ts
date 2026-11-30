@@ -696,6 +696,9 @@ export interface AppSettings {
 	batchExportIncludeTimestamps: boolean;
 	batchExportIncludeTokenStats: boolean;
 	batchExportAsZip: boolean;
+	singleExportDetailLevel?: SessionDetailLevel;
+	singleExportIncludeTimestamps: boolean;
+	singleExportIncludeTokenStats: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -716,6 +719,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	batchExportOrganization: "flat",
 	batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
 	batchExportIncludeTimestamps: true,
-	batchExportIncludeTokenStats: true,
+	batchExportIncludeTokenStats: false,
 	batchExportAsZip: false,
+	singleExportIncludeTimestamps: true,
+	singleExportIncludeTokenStats: false,
 };

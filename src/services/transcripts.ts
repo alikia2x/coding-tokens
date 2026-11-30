@@ -148,7 +148,7 @@ export class DefaultTranscriptService implements TranscriptService {
 			renderSessionMarkdown(session, {
 				detail: options?.detail ?? "chat",
 				includeTimestamps: options?.includeTimestamps ?? true,
-				includeTokenStats: options?.includeTokenStats ?? true,
+				includeTokenStats: options?.includeTokenStats ?? false,
 			}) ?? ""
 		);
 	}

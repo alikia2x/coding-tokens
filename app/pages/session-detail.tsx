@@ -3,7 +3,7 @@ import type {
 	SessionDetailLevel,
 	TurnSummary,
 } from "@shared/types";
-import { ChevronLeft, Download, FolderOpen, Search } from "lucide-react";
+import { ChevronLeft, FolderOpen, Search } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { DetailLevelControl } from "~/components/detail-level-control";
@@ -14,6 +14,10 @@ import { SessionFindBar } from "~/components/session-find-bar";
 import { SessionRoleBadge } from "~/components/session-role-badge";
 import { SessionTurn } from "~/components/session-turn";
 import { SessionUsagePanel } from "~/components/session-usage-panel";
+import {
+	SessionExportPopover,
+	type SingleExportOptions,
+} from "~/components/sessions/session-export-popover";
 import { Button } from "~/components/ui/button";
 import {
 	Dialog,
@@ -162,7 +166,7 @@ export function SessionDetailPage() {
 		},
 	);
 
-	async function exportMarkdown(): Promise<void> {
+	async function exportMarkdown(options: SingleExportOptions): Promise<void> {
 		setExporting(true);
 		setExportError(null);
 		try {
@@ -176,8 +180,12 @@ export function SessionDetailPage() {
 				const result = await api.exportSession(
 					harness,
 					sessionId,
-					level,
+					options.level,
 					picked.path,
+					{
+						includeTimestamps: options.includeTimestamps,
+						includeTokenStats: options.includeTokenStats,
+					},
 				);
 				setExportedPath(result.path);
 				void api.revealPath(result.path).catch(() => {});
@@ -185,7 +193,11 @@ export function SessionDetailPage() {
 				const filename = await api.downloadSessionMarkdown(
 					harness,
 					sessionId,
-					level,
+					options.level,
+					{
+						includeTimestamps: options.includeTimestamps,
+						includeTokenStats: options.includeTokenStats,
+					},
 				);
 				setExportedPath(filename);
 			}
@@ -270,15 +282,11 @@ export function SessionDetailPage() {
 							<Search />
 							{t("common.find")}
 						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={exporting}
-							onClick={() => void exportMarkdown()}
-						>
-							<Download />
-							{exporting ? t("common.exporting") : t("common.export")}
-						</Button>
+						<SessionExportPopover
+							defaultDetailLevel={level}
+							exporting={exporting}
+							onExport={exportMarkdown}
+						/>
 						<DetailLevelControl
 							level={level}
 							onChange={(next) => {

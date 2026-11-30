@@ -10,6 +10,60 @@ import {
 import { Slider } from "~/components/ui/slider";
 import { type TranslationKey, useT } from "~/lib/i18n";
 
+export function DetailLevelSlider({
+	label,
+	level,
+	onChange,
+}: {
+	label: string;
+	level: SessionDetailLevel;
+	onChange: (level: SessionDetailLevel) => void;
+}) {
+	const t = useT();
+	const index = Math.max(
+		0,
+		SESSION_DETAIL_LEVELS.findIndex((item) => item.value === level),
+	);
+	const [draft, setDraft] = useState(index);
+	useEffect(() => setDraft(index), [index]);
+	const committed = SESSION_DETAIL_LEVELS[index] ?? SESSION_DETAIL_LEVELS[0];
+	const preview = SESSION_DETAIL_LEVELS[draft] ?? committed;
+
+	return (
+		<div className="space-y-2">
+			<div className="flex items-baseline justify-between gap-2">
+				<span className="text-[12px] font-normal text-muted-foreground">
+					{label}
+				</span>
+				<span className="text-[12px] font-medium">
+					{t((preview?.label ?? "detail.chat.label") as TranslationKey)}
+				</span>
+			</div>
+			<Slider
+				min={0}
+				max={SESSION_DETAIL_LEVELS.length - 1}
+				step={1}
+				value={[draft]}
+				aria-label={label}
+				onValueChange={([value]) => setDraft(value ?? 0)}
+				onValueCommit={([value]) => {
+					const next = SESSION_DETAIL_LEVELS[value ?? 0];
+					if (next) onChange(next.value);
+				}}
+			/>
+			<div className="flex justify-between text-[10px] text-muted-foreground">
+				<span>{t("detail.user.label")}</span>
+				<span>{t("detail.full.label")}</span>
+			</div>
+			<p className="text-[11px] text-muted-foreground">
+				{t(
+					(preview?.description ?? "detail.chat.description") as TranslationKey,
+				)}
+			</p>
+		</div>
+	);
+}
+
 export function DetailLevelControl({
 	level,
 	onChange,
