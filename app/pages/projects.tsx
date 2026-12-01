@@ -237,7 +237,7 @@ export function ProjectsPage() {
 				</div>
 			)}
 			{projects.isError && (
-				<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="mt-4 select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {projects.error.message}
 				</div>
 			)}
@@ -308,11 +308,11 @@ export function ProjectsPage() {
 									className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 xl:grid-cols-[minmax(200px,1.25fr)_88px_64px_72px_84px_116px_72px_96px]"
 								>
 									<div className="min-w-0">
-										<div className="truncate font-medium text-foreground">
+										<div className="select-text truncate font-medium text-foreground">
 											{localizeLabel(t, row.name)}
 										</div>
 										{row.cwd ? (
-											<div className="truncate font-mono text-[10.5px] text-muted-foreground">
+											<div className="select-text truncate font-mono text-[10.5px] text-muted-foreground">
 												{formatDisplayPath(row.cwd)}
 											</div>
 										) : null}
@@ -322,18 +322,18 @@ export function ProjectsPage() {
 										<HarnessDotCluster harnesses={row.harnesses} />
 									</div>
 
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{formatNumber(row.totals.sessions)}
 									</span>
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{formatNumber(row.totals.requests)}
 									</span>
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{formatTokens(totalTokens(row.totals))}
 									</span>
 
 									<div className="text-right">
-										<div className="text-[12.5px] font-medium tabular">
+										<div className="select-text text-[12.5px] font-medium tabular">
 											{formatCost(row.totals.costUsd)}
 										</div>
 										<div className="ml-auto mt-1 h-[2.5px] w-20 overflow-hidden rounded-full bg-border/50 max-xl:hidden">
@@ -342,12 +342,12 @@ export function ProjectsPage() {
 												style={{ width: `${shareWidth}%` }}
 											/>
 										</div>
-										<div className="text-[10.5px] text-muted-foreground tabular xl:hidden">
+										<div className="select-text text-[10.5px] text-muted-foreground tabular xl:hidden">
 											{formatTokens(totalTokens(row.totals))}
 										</div>
 									</div>
 
-									<span className="hidden text-right text-[11px] text-muted-foreground xl:block">
+									<span className="hidden select-text text-right text-[11px] text-muted-foreground xl:block">
 										{formatRelativeTime(row.lastActivityAt)}
 									</span>
 									<div className="hidden justify-end xl:flex">

@@ -46,7 +46,7 @@ export function TokenTotal({ totals }: { totals: TokenTotals }) {
 					<span className="text-[11px] font-medium">
 						{t("metric.tokenBreakdown")}
 					</span>
-					<span className="text-[11px] text-muted-foreground tabular">
+					<span className="select-text text-[11px] text-muted-foreground tabular">
 						{formatTokens(total)}
 					</span>
 				</div>
@@ -74,8 +74,10 @@ export function TokenTotal({ totals }: { totals: TokenTotals }) {
 							<span className="flex-1 text-muted-foreground">
 								{t(part.label)}
 							</span>
-							<span className="tabular">{formatTokens(totals[part.key])}</span>
-							<span className="w-12 text-right text-muted-foreground tabular">
+							<span className="select-text tabular">
+								{formatTokens(totals[part.key])}
+							</span>
+							<span className="w-12 select-text text-right text-muted-foreground tabular">
 								{formatPercent(total > 0 ? totals[part.key] / total : 0)}
 							</span>
 						</div>

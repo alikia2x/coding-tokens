@@ -518,10 +518,10 @@ export function SessionsPage() {
 									className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-hover/75"
 								>
 									<div className="min-w-0 flex-1">
-										<div className="truncate font-medium">
+										<div className="select-text truncate font-medium">
 											{localizeLabel(t, match.title)}
 										</div>
-										<div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+										<div className="mt-0.5 select-text truncate font-mono text-[11px] text-muted-foreground">
 											{match.sessionId}
 										</div>
 									</div>

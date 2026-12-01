@@ -65,6 +65,20 @@
 		overscroll-behavior: none;
 	}
 
+	html,
+	body {
+		-webkit-user-select: none;
+		user-select: none;
+	}
+
+	input,
+	textarea,
+	[contenteditable="true"],
+	[contenteditable=""] {
+		-webkit-user-select: text;
+		user-select: text;
+	}
+
 	body {
 		min-width: 320px;
 		margin: 0;
@@ -157,9 +171,15 @@
 	-webkit-app-region: no-drag;
 }
 
+svg,
+svg *,
 .drag-region,
+.recharts-wrapper,
+.recharts-wrapper *,
 .recharts-surface,
-.recharts-legend-wrapper {
+.recharts-surface *,
+.recharts-legend-wrapper,
+.recharts-legend-wrapper * {
 	-webkit-user-select: none;
 	user-select: none;
 }

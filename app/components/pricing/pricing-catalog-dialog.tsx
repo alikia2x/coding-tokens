@@ -253,7 +253,7 @@ export function PricingCatalogDialog({
 							</div>
 							{status?.lastError ? (
 								<div
-									className="mt-0.5 truncate text-[11px] text-destructive"
+									className="mt-0.5 select-text truncate text-[11px] text-destructive"
 									title={status.lastError}
 								>
 									{status.lastError}
@@ -289,7 +289,9 @@ export function PricingCatalogDialog({
 						</Button>
 					</div>
 					{refreshError ? (
-						<p className="text-[11px] text-destructive">{refreshError}</p>
+						<p className="select-text text-[11px] text-destructive">
+							{refreshError}
+						</p>
 					) : null}
 
 					<Tabs
@@ -353,10 +355,14 @@ export function PricingCatalogDialog({
 							</div>
 
 							{rulesNotice ? (
-								<p className="text-[11px] text-success">{rulesNotice}</p>
+								<p className="select-text text-[11px] text-success">
+									{rulesNotice}
+								</p>
 							) : null}
 							{rulesError ? (
-								<p className="text-[11px] text-destructive">{rulesError}</p>
+								<p className="select-text text-[11px] text-destructive">
+									{rulesError}
+								</p>
 							) : null}
 
 							<ScrollArea
@@ -376,7 +382,7 @@ export function PricingCatalogDialog({
 										>
 											<div className="min-w-0">
 												<div className="flex flex-wrap items-center gap-1.5">
-													<span className="truncate font-medium">
+													<span className="select-text truncate font-medium">
 														{rule.model}
 													</span>
 													{rule.mode === "alias" &&
@@ -397,7 +403,7 @@ export function PricingCatalogDialog({
 														</Badge>
 													) : null}
 												</div>
-												<div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular">
+												<div className="mt-0.5 select-text truncate text-[11px] text-muted-foreground tabular">
 													{rule.mode === "alias"
 														? t("pricing.rules.mappedTo", {
 																target: rule.aliasTarget ?? "",
@@ -527,7 +533,9 @@ export function PricingCatalogDialog({
 							</div>
 
 							{sourceError ? (
-								<p className="text-[11px] text-destructive">{sourceError}</p>
+								<p className="select-text text-[11px] text-destructive">
+									{sourceError}
+								</p>
 							) : null}
 
 							<div className="flex items-center justify-end gap-2">

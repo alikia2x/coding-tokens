@@ -143,7 +143,7 @@ export function InspectorSubagentView({
 							/>
 						</div>
 						<div
-							className="truncate text-[12.5px] font-medium text-foreground"
+							className="select-text truncate text-[12.5px] font-medium text-foreground"
 							title={rawTitle}
 						>
 							{displayTitle}
@@ -159,15 +159,15 @@ export function InspectorSubagentView({
 				</div>
 
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular">
-					<span>{formatCost(totals.costUsd)}</span>
-					<span>
+					<span className="select-text">{formatCost(totals.costUsd)}</span>
+					<span className="select-text">
 						{t("count.tokens", {
 							count: tokens,
 							formatted: formatTokens(tokens),
 						})}
 					</span>
 					{models.length > 0 ? (
-						<span className="truncate font-mono text-[10.5px]">
+						<span className="select-text truncate font-mono text-[10.5px]">
 							{models
 								.slice(0, 2)
 								.map((model) => localizeLabel(t, model))
@@ -189,6 +189,7 @@ export function InspectorSubagentView({
 						<EmptyState
 							title={t("error.sessionLoad")}
 							description={detail.error.message}
+							descriptionClassName="select-text"
 						/>
 					) : turnGroups.length === 0 ? (
 						<EmptyState title={t("session.emptySession")} />
@@ -229,7 +230,7 @@ export function InspectorSubagentView({
 																codeMaxHeightClass="max-h-60"
 															/>
 															{item.timestamp !== null ? (
-																<div className="mt-1 text-right text-[10px] text-muted-foreground/75 tabular">
+																<div className="mt-1 select-none text-right text-[10px] text-muted-foreground/75 tabular">
 																	{formatDateTime(item.timestamp)}
 																</div>
 															) : null}

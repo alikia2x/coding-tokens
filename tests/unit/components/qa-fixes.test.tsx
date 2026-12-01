@@ -7,6 +7,8 @@ import {
 	expect,
 	test,
 } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type {
 	AppSettings,
 	DetailItem,
@@ -133,9 +135,12 @@ const { QueryClient, QueryClientProvider } = await import(
 );
 const { App } = await import("~/app");
 const { AppShell } = await import("~/components/app-shell");
+const { CodeViewer } = await import("~/components/code/code-viewer");
+const { DiffViewer } = await import("~/components/code/diff-viewer");
 const { KeyboardShortcutsDialog } = await import(
 	"~/components/keyboard-shortcuts-dialog"
 );
+const { ChatMarkdown } = await import("~/components/markdown/chat-markdown");
 const { TimeRangePicker } = await import("~/components/time-range-picker");
 const { TooltipProvider } = await import("~/components/ui/tooltip");
 const { RangeProvider } = await import("~/lib/range");
@@ -1264,5 +1269,321 @@ describe("QA Review Regression & Wiring Suite", () => {
 		await queryClient.refetchQueries({ queryKey: ["status"] });
 		await sleep(40);
 		expect(container.textContent).toContain("Backend connection interrupted");
+	});
+
+	test("base.css enforces unselectable UI chrome and charts by default with selectable form controls", () => {
+		const baseCss = readFileSync(
+			resolve(import.meta.dir, "../../../app/styles/base.css"),
+			"utf8",
+		);
+		expect(baseCss).toMatch(
+			/html,\s*body\s*\{[^}]*-webkit-user-select:\s*none;\s*user-select:\s*none;/u,
+		);
+		expect(baseCss).toMatch(
+			/input,\s*textarea,\s*\[contenteditable="true"\],\s*\[contenteditable=""\]\s*\{[^}]*-webkit-user-select:\s*text;\s*user-select:\s*text;/u,
+		);
+		expect(baseCss).toContain(".recharts-wrapper");
+		expect(baseCss).toContain(".recharts-surface");
+		expect(baseCss).toMatch(
+			/\.recharts-wrapper[\s\S]*\.recharts-surface[\s\S]*-webkit-user-select:\s*none;\s*user-select:\s*none;/u,
+		);
+	});
+
+	test("ExplorePage keeps headings, filters, chart, legend, and column headers unselectable while data values carry select-text", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/settings")) {
+				return new Response(JSON.stringify(DEFAULT_SETTINGS), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url.includes("/api/explore")) {
+				const payload: ExplorePayload = {
+					from: null,
+					until: null,
+					mode: "time",
+					metric: "tokens",
+					dimension: "harness",
+					bucket: "day",
+					breakdown: "harness",
+					xLabels: ["2026-12-01"],
+					starts: [1700000000000],
+					totals: makeTotals(4.5),
+					series: [
+						{
+							key: "codex",
+							label: "Codex",
+							totals: makeTotals(4.5),
+							points: [{ label: "2026-12-01", value: 1700 }],
+						},
+					],
+					rows: [],
+				};
+				return new Response(JSON.stringify(payload), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return new Response(JSON.stringify(makeStatus()), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						TooltipProvider,
+						null,
+						React.createElement(
+							MemoryRouter,
+							{ initialEntries: ["/explore?metric=tokens"] },
+							React.createElement(
+								RangeProvider,
+								null,
+								React.createElement(ExplorePage),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		const hasSelectTextAncestor = (el: Element | null) =>
+			Boolean(el?.closest(".select-text"));
+
+		const pageHeading = Array.from(container.querySelectorAll("h1")).find(
+			(el) => el.textContent?.trim() === "Explore",
+		);
+		expect(pageHeading).toBeDefined();
+		expect(hasSelectTextAncestor(pageHeading ?? null)).toBe(false);
+
+		const filtersLabel = Array.from(container.querySelectorAll("span")).find(
+			(el) => el.textContent?.trim() === "Filters",
+		);
+		expect(filtersLabel).toBeDefined();
+		expect(hasSelectTextAncestor(filtersLabel ?? null)).toBe(false);
+
+		const chartHeading = Array.from(container.querySelectorAll("h2")).find(
+			(el) => el.textContent?.trim() === "Tokens",
+		);
+		expect(chartHeading).toBeDefined();
+		expect(hasSelectTextAncestor(chartHeading ?? null)).toBe(false);
+
+		const colHeader = Array.from(container.querySelectorAll("span")).find(
+			(el) => el.textContent?.trim() === "Series",
+		);
+		expect(colHeader).toBeDefined();
+		expect(hasSelectTextAncestor(colHeader ?? null)).toBe(false);
+
+		const costValue = Array.from(
+			container.querySelectorAll(".select-text"),
+		).find((el) => el.textContent?.includes("$4.50"));
+		expect(costValue).toBeDefined();
+
+		const seriesCellLabel = Array.from(
+			container.querySelectorAll("a .select-text"),
+		).find((el) => el.textContent?.trim() === "Codex");
+		expect(seriesCellLabel).toBeDefined();
+	});
+
+	test("SessionDetailPage, ChatMarkdown, CodeViewer, and DiffViewer mark content select-text while keeping buttons and gutters unselectable", async () => {
+		const items: DetailItem[] = [
+			{
+				id: "u1",
+				turnId: "t1",
+				order: 0,
+				kind: "message",
+				role: "user",
+				phase: "unknown",
+				timestamp: 1000,
+				text: "Please check `src/main.ts`",
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				truncated: false,
+			},
+			{
+				id: "a1",
+				turnId: "t1",
+				order: 1,
+				kind: "message",
+				role: "assistant",
+				phase: "final",
+				timestamp: 2000,
+				text: "Updated the implementation.",
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				truncated: false,
+			},
+		];
+
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/settings")) {
+				return new Response(JSON.stringify(DEFAULT_SETTINGS), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url.includes("/api/sessions/codex/s-select")) {
+				return new Response(
+					JSON.stringify({
+						summary: {
+							key: "codex:s-select",
+							harness: "codex",
+							sessionId: "s-select",
+							title: "Selectable session title",
+							cwd: "/repo/app",
+							projectName: "app",
+							startedAt: 1000,
+							lastActivityAt: 2000,
+							models: ["gpt-5"],
+							isSubagent: false,
+							isReview: false,
+							parentSessionId: null,
+							parentKey: null,
+							totals: makeTotals(1.0),
+						},
+						stats: {
+							models: [],
+							tools: {},
+							files: {},
+							turns: 1,
+							userMessages: 1,
+							assistantMessages: 1,
+							toolCalls: 0,
+							reasoningBlocks: 0,
+							metrics: {
+								avgTtftMs: null,
+								p50TtftMs: null,
+								tokensPerSecond: null,
+								modelDurationMs: null,
+								toolDurationMs: null,
+								avgToolDurationMs: null,
+							},
+						},
+						items,
+						totalItems: items.length,
+						turns: [
+							{
+								id: "t1",
+								index: 0,
+								startedAt: 1000,
+								endedAt: 2000,
+								requests: 1,
+								models: ["gpt-5"],
+								totals: makeTotals(1.0),
+							},
+						],
+						childSessions: [],
+						warnings: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/sessions?")) {
+				return new Response(
+					JSON.stringify({ from: null, until: null, sessions: [] }),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify(makeStatus()), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						TooltipProvider,
+						null,
+						React.createElement(
+							MemoryRouter,
+							{ initialEntries: ["/sessions/codex/s-select"] },
+							React.createElement(
+								RangeProvider,
+								null,
+								React.createElement(
+									Routes,
+									null,
+									React.createElement(Route, {
+										path: "/sessions/:harness/:sessionId",
+										element: React.createElement(SessionDetailPage),
+									}),
+								),
+								React.createElement(ChatMarkdown, {
+									content: "Hello **world**",
+								}),
+								React.createElement(CodeViewer, {
+									code: "const x = 1;",
+									language: "typescript",
+									filePath: "src/main.ts",
+									showHeader: true,
+								}),
+								React.createElement(DiffViewer, {
+									diff: {
+										added: 1,
+										removed: 1,
+										targetPreview: "const oldVal = 1;",
+										replacementPreview: "const newVal = 2;",
+									},
+									filePath: "src/main.ts",
+								}),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		const titleEl = Array.from(container.querySelectorAll("h1")).find(
+			(el) => el.textContent?.trim() === "Selectable session title",
+		);
+		expect(titleEl).toBeDefined();
+		expect(titleEl?.className).toContain("select-text");
+
+		const assistantMd = Array.from(
+			container.querySelectorAll(".chat-markdown"),
+		).find((el) => el.textContent?.includes("Updated the implementation."));
+		expect(assistantMd).toBeDefined();
+		expect(assistantMd?.className).toContain("select-text");
+
+		const codePre = container.querySelector("pre.select-text");
+		expect(codePre).not.toBeNull();
+		const codeGutter = codePre?.querySelector("span.select-none");
+		expect(codeGutter).not.toBeNull();
+		const copyBtn = container.querySelector("button[aria-label='Copy']");
+		expect(copyBtn?.className).toContain("select-none");
+
+		const diffLine = Array.from(
+			container.querySelectorAll("span.select-text"),
+		).find((el) => el.textContent?.includes("newVal"));
+		expect(diffLine).toBeDefined();
+		const diffGutters = container.querySelectorAll("span.select-none");
+		expect(diffGutters.length).toBeGreaterThan(0);
 	});
 });

@@ -375,7 +375,12 @@ export function InspectorSidebar({
 					</div>
 				) : (
 					<span
-						className="min-w-0 flex-1 truncate text-[12.5px] font-medium"
+						className={cn(
+							"min-w-0 flex-1 truncate text-[12.5px] font-medium",
+							target?.kind === "tool" || target?.kind === "subagent"
+								? "select-text"
+								: "select-none",
+						)}
 						title={fullHeaderTitle}
 					>
 						{headerTitle}

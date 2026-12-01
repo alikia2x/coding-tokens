@@ -322,7 +322,7 @@ export function ModelsPage() {
 				</div>
 			)}
 			{models.isError && (
-				<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="mt-4 select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {models.error.message}
 				</div>
 			)}
@@ -422,7 +422,7 @@ export function ModelsPage() {
 											<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 												<Link
 													to={sessionsPath(range, { model: row.model })}
-													className="min-w-0 max-w-full truncate font-medium text-foreground hover:underline"
+													className="min-w-0 max-w-full select-text truncate font-medium text-foreground hover:underline"
 												>
 													{localizeLabel(t, row.model)}
 												</Link>
@@ -436,7 +436,7 @@ export function ModelsPage() {
 												) : null}
 											</div>
 											{row.provider ? (
-												<div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+												<div className="mt-0.5 select-text truncate text-[10.5px] text-muted-foreground">
 													{row.provider}
 												</div>
 											) : null}
@@ -447,13 +447,13 @@ export function ModelsPage() {
 										<HarnessDotCluster harnesses={row.harnesses} />
 									</div>
 
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{formatNumber(row.totals.requests)}
 									</span>
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{formatTokens(totalTokens(row.totals))}
 									</span>
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{formatPercent(row.cacheReadShare)}
 									</span>
 
@@ -473,7 +473,7 @@ export function ModelsPage() {
 														type="button"
 														onClick={() => setEditingRow(row)}
 														aria-label={t("models.editPrice")}
-														className="-mx-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-medium tabular transition-colors hover:bg-hover"
+														className="-mx-1.5 inline-flex select-none items-center rounded-md px-1.5 py-0.5 font-medium tabular transition-colors hover:bg-hover"
 													>
 														<span>{formatCost(row.totals.costUsd)}</span>
 													</button>
@@ -487,17 +487,17 @@ export function ModelsPage() {
 												style={{ width: `${shareWidth}%` }}
 											/>
 										</div>
-										<span className="text-[10.5px] text-muted-foreground tabular xl:hidden">
+										<span className="select-text text-[10.5px] text-muted-foreground tabular xl:hidden">
 											{formatTokens(totalTokens(row.totals))}
 										</span>
 									</div>
 
-									<span className="hidden text-right text-[12px] tabular xl:block">
+									<span className="hidden select-text text-right text-[12px] tabular xl:block">
 										{row.costPerMillionTokens === null
 											? "—"
 											: formatCost(row.costPerMillionTokens)}
 									</span>
-									<span className="hidden text-right text-[11px] text-muted-foreground xl:block">
+									<span className="hidden select-text text-right text-[11px] text-muted-foreground xl:block">
 										{formatRelativeTime(row.lastActivityAt)}
 									</span>
 									<div className="hidden justify-end xl:flex">

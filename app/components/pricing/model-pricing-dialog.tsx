@@ -282,7 +282,7 @@ export function ModelPricingDialog({
 									{distinctRawIds.slice(0, 4).map((rawId) => (
 										<code
 											key={rawId}
-											className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px]"
+											className="select-text rounded bg-background px-1.5 py-0.5 font-mono text-[10px]"
 										>
 											{rawId}
 										</code>
@@ -295,7 +295,7 @@ export function ModelPricingDialog({
 								{t("pricing.editor.catalogMatch")}
 							</span>
 							{pricing.matchedCatalogId ? (
-								<span className="truncate font-mono text-[10px]">
+								<span className="select-text truncate font-mono text-[10px]">
 									{pricing.matchedCatalogId}
 								</span>
 							) : (
@@ -314,19 +314,23 @@ export function ModelPricingDialog({
 										<div className="text-muted-foreground">
 											{t("pricing.editor.shortIn")}
 										</div>
-										<div>{formatUnitRate(pricing.effectiveRates.input)}</div>
+										<div className="select-text">
+											{formatUnitRate(pricing.effectiveRates.input)}
+										</div>
 									</div>
 									<div>
 										<div className="text-muted-foreground">
 											{t("pricing.editor.shortOut")}
 										</div>
-										<div>{formatUnitRate(pricing.effectiveRates.output)}</div>
+										<div className="select-text">
+											{formatUnitRate(pricing.effectiveRates.output)}
+										</div>
 									</div>
 									<div>
 										<div className="text-muted-foreground">
 											{t("pricing.editor.shortCacheRead")}
 										</div>
-										<div>
+										<div className="select-text">
 											{formatUnitRate(
 												pricing.effectiveRates.cacheRead ??
 													pricing.effectiveRates.input,
@@ -337,7 +341,7 @@ export function ModelPricingDialog({
 										<div className="text-muted-foreground">
 											{t("pricing.editor.shortCacheWrite")}
 										</div>
-										<div>
+										<div className="select-text">
 											{formatUnitRate(
 												pricing.effectiveRates.cacheWrite ??
 													pricing.effectiveRates.input,
@@ -348,7 +352,7 @@ export function ModelPricingDialog({
 										<div className="text-muted-foreground">
 											{t("pricing.editor.shortReason")}
 										</div>
-										<div>
+										<div className="select-text">
 											{formatUnitRate(
 												pricing.effectiveRates.reasoning ??
 													pricing.effectiveRates.output,
@@ -422,7 +426,9 @@ export function ModelPricingDialog({
 								<span className="text-muted-foreground">
 									{t("pricing.editor.selectedAlias")}
 								</span>
-								<code className="font-mono text-[11px]">{aliasTarget}</code>
+								<code className="select-text font-mono text-[11px]">
+									{aliasTarget}
+								</code>
 							</div>
 						) : null}
 						<ScrollArea
@@ -635,7 +641,9 @@ export function ModelPricingDialog({
 					</div>
 				) : null}
 
-				{error ? <p className="text-[11px] text-destructive">{error}</p> : null}
+				{error ? (
+					<p className="select-text text-[11px] text-destructive">{error}</p>
+				) : null}
 
 				<DialogFooter className="sm:justify-between">
 					<div>

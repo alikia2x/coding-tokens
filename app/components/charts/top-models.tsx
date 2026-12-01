@@ -71,10 +71,10 @@ export function TopModels({
 							className="block rounded-lg px-2 py-1.5 transition-colors hover:bg-hover/70"
 						>
 							<div className="flex items-center justify-between gap-2">
-								<span className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+								<span className="min-w-0 select-text truncate text-[12px] font-medium text-foreground/90">
 									{localizeLabel(t, row.label)}
 								</span>
-								<span className="shrink-0 text-[12px] font-medium tabular">
+								<span className="shrink-0 select-text text-[12px] font-medium tabular">
 									{primaryValue}
 								</span>
 							</div>
@@ -87,7 +87,7 @@ export function TopModels({
 										}}
 									/>
 								</div>
-								<span className="min-w-[68px] shrink-0 whitespace-nowrap text-right text-[10.5px] text-muted-foreground tabular">
+								<span className="min-w-[68px] shrink-0 select-text whitespace-nowrap text-right text-[10.5px] text-muted-foreground tabular">
 									{secondaryValue}
 								</span>
 							</div>

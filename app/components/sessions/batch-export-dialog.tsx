@@ -246,7 +246,7 @@ export function BatchExportDialog({
 							<p className="text-[11px] text-muted-foreground">
 								{t("common.savedTo")}
 							</p>
-							<p className="mt-1 break-all font-mono text-[11px]">
+							<p className="mt-1 select-text break-all font-mono text-[11px]">
 								{result.outputPath || result.filename}
 							</p>
 						</div>
@@ -256,8 +256,13 @@ export function BatchExportDialog({
 								contentClassName="space-y-1 px-2.5 py-2 pr-3.5 text-[11px] text-warning"
 							>
 								{result.warnings.map((warning, index) => (
-									// biome-ignore lint/suspicious/noArrayIndexKey: warnings list is static per export result and may contain duplicates
-									<div key={`${index}:${warning}`}>{warning}</div>
+									<div
+										// biome-ignore lint/suspicious/noArrayIndexKey: warnings list is static per export result and may contain duplicates
+										key={`${index}:${warning}`}
+										className="select-text"
+									>
+										{warning}
+									</div>
 								))}
 							</ScrollArea>
 						) : null}
@@ -446,7 +451,9 @@ export function BatchExportDialog({
 						) : null}
 
 						{error ? (
-							<p className="text-[12px] text-destructive">{error}</p>
+							<p className="select-text text-[12px] text-destructive">
+								{error}
+							</p>
 						) : null}
 
 						<div className="flex items-center justify-end gap-2 pt-2">

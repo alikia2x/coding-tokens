@@ -47,9 +47,11 @@ export function TerminalViewer({
 				>
 					<div className="flex min-w-0 flex-1 items-start gap-2">
 						<Terminal className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-						<span className="break-all text-foreground">{command}</span>
+						<span className="select-text break-all text-foreground">
+							{command}
+						</span>
 					</div>
-					<div className="flex shrink-0 items-center gap-2">
+					<div className="flex shrink-0 select-none items-center gap-2">
 						{commandKind && commandKind !== "shell" ? (
 							<span className="font-mono text-[10.5px] text-muted-foreground">
 								{commandKind}
@@ -73,18 +75,19 @@ export function TerminalViewer({
 			) : null}
 			{cwd ? (
 				<div className="px-3 py-1 font-mono text-[10px] text-muted-foreground">
-					{t("tool.cwd")} {cwd}
+					<span className="select-none">{t("tool.cwd")} </span>
+					<span className="select-text">{cwd}</span>
 				</div>
 			) : null}
 			{cleanOutput ? (
 				maxHeightClass ? (
 					<ScrollArea className={maxHeightClass} overflow="both">
-						<pre className="m-0 whitespace-pre-wrap p-2.5 font-mono text-[11px] leading-[1.5] text-foreground/85">
+						<pre className="m-0 select-text whitespace-pre-wrap p-2.5 font-mono text-[11px] leading-[1.5] text-foreground/85">
 							{cleanOutput}
 						</pre>
 					</ScrollArea>
 				) : (
-					<pre className="m-0 whitespace-pre-wrap p-2.5 font-mono text-[11px] leading-[1.5] text-foreground/85">
+					<pre className="m-0 select-text whitespace-pre-wrap p-2.5 font-mono text-[11px] leading-[1.5] text-foreground/85">
 						{cleanOutput}
 					</pre>
 				)

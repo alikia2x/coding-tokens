@@ -177,7 +177,7 @@ export function HarnessesPage() {
 	if (harnesses.isError && !harnesses.data) {
 		return (
 			<PageContainer>
-				<div className="rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {harnesses.error.message}
 				</div>
 			</PageContainer>
@@ -249,7 +249,7 @@ export function HarnessesPage() {
 			</div>
 
 			{harnesses.isError ? (
-				<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="mt-4 select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {harnesses.error.message}
 				</div>
 			) : null}
@@ -353,7 +353,7 @@ function HarnessRow({
 				type="button"
 				onClick={onToggle}
 				aria-expanded={open}
-				className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-left lg:grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px]"
+				className="grid w-full min-w-0 select-none grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-left lg:grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px]"
 			>
 				<span className="flex min-w-0 flex-col">
 					<span className="flex items-center gap-2">
@@ -433,7 +433,7 @@ function HarnessRow({
 										className="group/path flex items-center justify-between gap-2 rounded-md px-2 py-1 transition-colors hover:bg-hover/65"
 									>
 										<span
-											className="min-w-0 truncate font-mono text-[10.5px] text-muted-foreground"
+											className="min-w-0 select-text truncate font-mono text-[10.5px] text-muted-foreground"
 											title={path}
 										>
 											{path}
@@ -466,7 +466,7 @@ function HarnessRow({
 							{row.warnings.length ? (
 								<div className="mt-2.5 flex items-start gap-2 rounded-lg bg-warning-surface px-2.5 py-2 text-[11.5px] text-warning">
 									<AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-									<span>{row.warnings[0]}</span>
+									<span className="select-text">{row.warnings[0]}</span>
 								</div>
 							) : null}
 						</div>
@@ -494,13 +494,13 @@ function HarnessRow({
 										})}
 										className="grid grid-cols-[minmax(0,1fr)_80px_84px] items-center gap-3 rounded-md px-2 py-1.5 text-[11.5px] transition-colors hover:bg-hover/75"
 									>
-										<span className="min-w-0 truncate font-medium text-foreground">
+										<span className="min-w-0 select-text truncate font-medium text-foreground">
 											{model.model}
 										</span>
-										<span className="text-right text-muted-foreground tabular">
+										<span className="select-text text-right text-muted-foreground tabular">
 											{formatTokens(model.tokens)}
 										</span>
-										<span className="text-right font-medium tabular">
+										<span className="select-text text-right font-medium tabular">
 											{formatCost(model.costUsd)}
 										</span>
 									</Link>

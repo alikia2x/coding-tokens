@@ -879,7 +879,7 @@ export function ExplorePage() {
 				{explore.isLoading && !explore.data ? (
 					<Skeleton className="mt-4 h-[330px] rounded-xl" />
 				) : explore.isError ? (
-					<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+					<div className="mt-4 select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 						{t("error.usageLoad")} {explore.error.message}
 					</div>
 				) : data.length === 0 ? (
@@ -1191,7 +1191,7 @@ export function ExplorePage() {
 						</ResponsiveContainer>
 					</div>
 				)}
-				<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
+				<div className="mt-3 flex select-none flex-wrap gap-x-4 gap-y-1.5">
 					{series.map((item) => (
 						<span
 							key={item.key}
@@ -1211,7 +1211,7 @@ export function ExplorePage() {
 				<div className="mt-7 border-t border-border-subtle pt-5">
 					<div
 						className={cn(
-							"hidden items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground md:grid",
+							"hidden select-none items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground md:grid",
 							activeMetric === "sessions"
 								? "grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px]"
 								: "grid-cols-[minmax(180px,1.5fr)_130px_116px_96px_104px]",
@@ -1263,10 +1263,10 @@ export function ExplorePage() {
 												style={{ background: row.color }}
 											/>
 										) : null}
-										<span className="truncate">{row.label}</span>
+										<span className="select-text truncate">{row.label}</span>
 									</span>
 
-									<span className="text-right text-[12.5px] font-medium tabular">
+									<span className="select-text text-right text-[12.5px] font-medium tabular">
 										{activeMetric === "tokens" ? (
 											<TokenTotal totals={row.totals} />
 										) : (
@@ -1284,23 +1284,23 @@ export function ExplorePage() {
 												}}
 											/>
 										</div>
-										<span className="w-11 text-right text-[11.5px] text-muted-foreground tabular">
+										<span className="w-11 select-text text-right text-[11.5px] text-muted-foreground tabular">
 											{formatPercent(share)}
 										</span>
 									</div>
 
 									{activeMetric !== "requests" ? (
-										<span className="hidden text-right text-[12px] tabular md:block">
+										<span className="hidden select-text text-right text-[12px] tabular md:block">
 											{formatNumber(row.totals.requests)}
 										</span>
 									) : null}
 									{activeMetric !== "tokens" ? (
-										<span className="hidden text-right text-[12px] tabular md:block">
+										<span className="hidden select-text text-right text-[12px] tabular md:block">
 											{formatTokens(totalTokens(row.totals))}
 										</span>
 									) : null}
 									{activeMetric !== "cost" ? (
-										<span className="hidden text-right text-[12px] tabular md:block">
+										<span className="hidden select-text text-right text-[12px] tabular md:block">
 											{formatCost(row.totals.costUsd)}
 										</span>
 									) : null}

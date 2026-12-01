@@ -107,7 +107,7 @@ export function HarnessShare({
 					<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
 						{title}
 					</h2>
-					<span className="text-[11px] text-muted-foreground tabular">
+					<span className="select-text text-[11px] text-muted-foreground tabular">
 						{formatValue(total)}
 					</span>
 				</div>
@@ -197,13 +197,13 @@ export function HarnessShare({
 									}}
 								/>
 							)}
-							<span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
+							<span className="min-w-0 flex-1 select-text truncate font-medium text-foreground/90">
 								{isOther ? row.label : localizeLabel(t, row.label)}
 							</span>
-							<span className="w-11 shrink-0 text-right text-[11px] text-muted-foreground tabular">
+							<span className="w-11 shrink-0 select-text text-right text-[11px] text-muted-foreground tabular">
 								{formatPercent(share)}
 							</span>
-							<span className="min-w-[84px] shrink-0 whitespace-nowrap text-right font-medium tabular">
+							<span className="min-w-[84px] shrink-0 select-text whitespace-nowrap text-right font-medium tabular">
 								{formatValue(value)}
 							</span>
 						</Link>

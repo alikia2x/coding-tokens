@@ -52,6 +52,7 @@ export function InspectorFileView({
 				<EmptyState
 					title={t("inspector.fileLoadError")}
 					description={preview.error.message}
+					descriptionClassName="select-text"
 				/>
 			</div>
 		);
@@ -106,6 +107,7 @@ export function InspectorFileView({
 					<EmptyState
 						title={t("inspector.fileBinary")}
 						description={data.resolvedPath}
+						descriptionClassName="select-text"
 					/>
 				</div>
 			) : (

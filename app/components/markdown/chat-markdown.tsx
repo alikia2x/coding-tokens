@@ -192,7 +192,7 @@ export function ChatMarkdown({
 	);
 
 	return (
-		<div className={cn("chat-markdown", className)}>
+		<div className={cn("chat-markdown select-text", className)}>
 			<ReactMarkdown
 				remarkPlugins={REMARK_PLUGINS}
 				urlTransform={chatUrlTransform}

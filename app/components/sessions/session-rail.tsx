@@ -68,7 +68,7 @@ const RailSessionItem = memo(function RailSessionItem({
 					<HarnessDot harness={session.harness} />
 					<span
 						className={cn(
-							"min-w-0 flex-1 truncate text-[12px]",
+							"min-w-0 flex-1 select-text truncate text-[12px]",
 							active ? "font-medium text-foreground" : "text-foreground/90",
 						)}
 					>
@@ -76,10 +76,10 @@ const RailSessionItem = memo(function RailSessionItem({
 					</span>
 				</div>
 				<div className="mt-1 flex min-w-0 items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
-					<span className="shrink-0 whitespace-nowrap tabular text-muted-foreground/85">
+					<span className="shrink-0 select-text whitespace-nowrap tabular text-muted-foreground/85">
 						{formatSmartDate(session.lastActivityAt)}
 					</span>
-					<span className="shrink-0 whitespace-nowrap font-medium text-foreground/75 tabular">
+					<span className="shrink-0 select-text whitespace-nowrap font-medium text-foreground/75 tabular">
 						{metric}
 					</span>
 				</div>

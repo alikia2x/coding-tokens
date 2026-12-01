@@ -115,13 +115,15 @@ function ExportResultDialog({
 					</DialogTitle>
 				</DialogHeader>
 				{exportError ? (
-					<p className="text-[12px] text-destructive">{exportError}</p>
+					<p className="select-text text-[12px] text-destructive">
+						{exportError}
+					</p>
 				) : (
 					<div>
 						<p className="text-[11px] text-muted-foreground">
 							{t("common.savedTo")}
 						</p>
-						<p className="mt-1 break-all font-mono text-[11px]">
+						<p className="mt-1 select-text break-all font-mono text-[11px]">
 							{exportedPath}
 						</p>
 						<div className="mt-4 flex items-center justify-end gap-2">
@@ -355,7 +357,9 @@ export function SessionIdRedirect() {
 					<ChevronLeft className="size-3.5" />
 					{t("common.sessions")}
 				</Link>
-				<h1 className="mt-4 text-[16px] font-medium">{sessionId}</h1>
+				<h1 className="mt-4 select-text text-[16px] font-medium">
+					{sessionId}
+				</h1>
 				<div className="mt-4 space-y-1">
 					{matches.map((match) => (
 						<Link
@@ -364,11 +368,13 @@ export function SessionIdRedirect() {
 							className="flex items-center justify-between gap-4 rounded-xl bg-surface/55 px-4 py-3 transition-colors hover:bg-hover/75"
 						>
 							<div className="min-w-0 flex-1">
-								<div className="truncate text-[13px] font-medium">
+								<div className="select-text truncate text-[13px] font-medium">
 									{localizeLabel(t, match.title)}
 								</div>
 								<div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-									<span className="truncate">{match.sessionId}</span>
+									<span className="select-text truncate">
+										{match.sessionId}
+									</span>
 								</div>
 							</div>
 							<HarnessBadge harness={match.harness} />
@@ -391,6 +397,7 @@ export function SessionIdRedirect() {
 			<EmptyState
 				title={t("empty.results")}
 				description={sessionId}
+				descriptionClassName="select-text"
 				className="mt-6"
 			/>
 		</PageContainer>
@@ -1047,7 +1054,7 @@ export function SessionDetailPage() {
 						return (
 							<>
 								<h1
-									className="min-w-0 select-none truncate text-[13px] font-medium text-foreground"
+									className="no-drag electrobun-webkit-app-region-no-drag min-w-0 select-text truncate text-[13px] font-medium text-foreground"
 									title={summary.title}
 								>
 									{displayTitle}
@@ -1209,6 +1216,7 @@ export function SessionDetailPage() {
 									<EmptyState
 										title={t("error.sessionLoad")}
 										description={detail.error.message}
+										descriptionClassName="select-text"
 										action={
 											<Button variant="outline" size="sm" asChild>
 												<Link to={backToSessionsPath}>
@@ -1223,7 +1231,7 @@ export function SessionDetailPage() {
 											<div
 												// biome-ignore lint/suspicious/noArrayIndexKey: warning strings may repeat across sources
 												key={`${index}:${warning}`}
-												className="mb-3 rounded-xl bg-warning-surface px-3.5 py-2.5 text-[11.5px] text-warning"
+												className="mb-3 select-text rounded-xl bg-warning-surface px-3.5 py-2.5 text-[11.5px] text-warning"
 											>
 												{warning}
 											</div>

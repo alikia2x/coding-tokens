@@ -112,7 +112,7 @@ export function OverviewPage() {
 	if (overview.isError) {
 		return (
 			<PageContainer>
-				<div className="rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {overview.error.message}
 				</div>
 			</PageContainer>
@@ -268,7 +268,7 @@ export function OverviewPage() {
 
 			<div className="mt-8 border-t border-border-subtle pt-6">
 				{heatmap.isError ? (
-					<div className="rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+					<div className="select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 						{t("error.usageLoad")} {heatmap.error.message}
 					</div>
 				) : heatmap.data ? (
@@ -317,14 +317,14 @@ export function OverviewPage() {
 									className="block rounded-lg px-2.5 py-2 transition-colors hover:bg-hover/70"
 								>
 									<div className="flex items-center justify-between gap-3">
-										<span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">
+										<span className="min-w-0 select-text truncate text-[12.5px] font-medium text-foreground">
 											{localizeLabel(t, project.name)}
 										</span>
 										<div className="flex shrink-0 items-center gap-3 text-[12px] tabular">
-											<span className="w-16 shrink-0 whitespace-nowrap text-right text-[12px] text-muted-foreground">
+											<span className="w-16 shrink-0 select-text whitespace-nowrap text-right text-[12px] text-muted-foreground">
 												{formatTokens(tokensCount)}
 											</span>
-											<span className="min-w-[78px] shrink-0 whitespace-nowrap text-right text-[12px] font-medium">
+											<span className="min-w-[78px] shrink-0 select-text whitespace-nowrap text-right text-[12px] font-medium">
 												{formatCost(project.totals.costUsd)}
 											</span>
 										</div>
@@ -339,13 +339,13 @@ export function OverviewPage() {
 												}}
 											/>
 										</div>
-										<span className="shrink-0 whitespace-nowrap text-right text-[12px] text-muted-foreground tabular">
+										<span className="shrink-0 select-text whitespace-nowrap text-right text-[12px] text-muted-foreground tabular">
 											{t("count.sessions", {
 												count: project.totals.sessions,
 												formatted: formatNumber(project.totals.sessions),
 											})}
 										</span>
-										<span className="min-w-16 shrink-0 whitespace-nowrap text-right text-[11px] text-muted-foreground">
+										<span className="min-w-16 shrink-0 select-text whitespace-nowrap text-right text-[11px] text-muted-foreground">
 											{formatRelativeTime(project.lastActivityAt)}
 										</span>
 									</div>
@@ -388,18 +388,18 @@ export function OverviewPage() {
 							>
 								<HarnessDot harness={session.harness} />
 								<div className="min-w-0 flex-1">
-									<div className="truncate text-[12.5px] font-medium text-foreground">
+									<div className="select-text truncate text-[12.5px] font-medium text-foreground">
 										{localizeLabel(t, session.title)}
 									</div>
-									<div className="truncate text-[11px] text-muted-foreground">
+									<div className="select-text truncate text-[11px] text-muted-foreground">
 										{localizeLabel(t, session.projectName)}
 									</div>
 								</div>
 								<div className="shrink-0 text-right">
-									<div className="whitespace-nowrap text-[12px] font-medium tabular">
+									<div className="select-text whitespace-nowrap text-[12px] font-medium tabular">
 										{formatCost(session.totals.costUsd)}
 									</div>
-									<div className="whitespace-nowrap text-[10.5px] text-muted-foreground">
+									<div className="select-text whitespace-nowrap text-[10.5px] text-muted-foreground">
 										{formatRelativeTime(session.lastActivityAt)}
 									</div>
 								</div>

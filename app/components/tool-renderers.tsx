@@ -225,7 +225,12 @@ export function TwoTonePath({
 }) {
 	const { dir, base } = splitPathSegments(path);
 	return (
-		<span className={cn("inline-flex min-w-0 items-baseline", className)}>
+		<span
+			className={cn(
+				"inline-flex min-w-0 select-text items-baseline",
+				className,
+			)}
+		>
 			{dir ? (
 				<span
 					className={cn(
@@ -696,9 +701,11 @@ export function ToolRowLine({
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-[12px]">
 			<IconForVerb verb={op.verb} />
-			<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
+			<span className="shrink-0 select-none text-muted-foreground">
+				{actionLabel}
+			</span>
 			{subagentRole ? (
-				<span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+				<span className="shrink-0 select-text font-mono text-[10.5px] text-muted-foreground">
 					{subagentRole}
 				</span>
 			) : null}
@@ -712,7 +719,7 @@ export function ToolRowLine({
 					</span>
 				) : (
 					<span
-						className="min-w-0 truncate font-mono text-[11px] text-foreground/85"
+						className="min-w-0 select-text truncate font-mono text-[11px] text-foreground/85"
 						title={op.fullTarget ?? filePath ?? rawTarget}
 					>
 						{displayTarget}
@@ -720,16 +727,16 @@ export function ToolRowLine({
 				)
 			) : null}
 			{detailKind === "file_read" && lineRange ? (
-				<span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular">
+				<span className="shrink-0 select-text font-mono text-[10.5px] text-muted-foreground tabular">
 					{lineRange}
 				</span>
 			) : displayMeta && detailKind !== "file_read" ? (
-				<span className="shrink-0 truncate font-mono text-[11px] text-muted-foreground/75">
+				<span className="shrink-0 select-text truncate font-mono text-[11px] text-muted-foreground/75">
 					{displayMeta}
 				</span>
 			) : null}
 			{(detailKind === "file_edit" || detailKind === "file_write") && diff ? (
-				<span className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular">
+				<span className="flex shrink-0 select-none items-center gap-1 font-mono text-[10px] tabular">
 					{diff.added > 0 ? (
 						<span className="text-success">+{diff.added}</span>
 					) : null}
@@ -740,7 +747,7 @@ export function ToolRowLine({
 			) : null}
 			<span className="ml-auto flex shrink-0 items-center gap-2">
 				{matchedChild ? (
-					<span className="hidden items-center gap-1.5 text-[10px] text-muted-foreground tabular sm:inline-flex">
+					<span className="hidden select-none items-center gap-1.5 text-[10px] text-muted-foreground tabular sm:inline-flex">
 						<span>{formatTokens(totalTokens(matchedChild.totals))}</span>
 						{matchedChild.totals.costUsd > 0 ? (
 							<span>{formatCost(matchedChild.totals.costUsd)}</span>
@@ -748,21 +755,21 @@ export function ToolRowLine({
 					</span>
 				) : null}
 				{hasDuration ? (
-					<span className="font-mono text-[10px] text-muted-foreground/75 tabular">
+					<span className="select-none font-mono text-[10px] text-muted-foreground/75 tabular">
 						{formatLatency(durationMs)}
 					</span>
 				) : null}
 				{op.errorBadge ? (
-					<span className="rounded-md bg-destructive-surface px-1.5 py-0.5 font-mono text-[10px] text-destructive">
+					<span className="select-text rounded-md bg-destructive-surface px-1.5 py-0.5 font-mono text-[10px] text-destructive">
 						{op.errorBadge}
 					</span>
 				) : detailKind === "command" && exitCode !== undefined ? (
 					<span
 						className={cn(
-							"font-mono text-[10.5px] tabular",
+							"select-none font-mono text-[10.5px] tabular",
 							exitCode === 0
 								? "text-muted-foreground"
-								: "rounded-md bg-destructive-surface px-1.5 py-0.5 text-[10px] text-destructive",
+								: "select-text rounded-md bg-destructive-surface px-1.5 py-0.5 text-[10px] text-destructive",
 						)}
 					>
 						{t("tool.exitCode", { code: exitCode })}
@@ -890,12 +897,12 @@ export function StructuredOpBody({
 		) : (
 			<div className="flex flex-wrap items-center gap-2 text-[11px]">
 				{filePath ? (
-					<span className="break-all font-mono text-foreground/85">
+					<span className="select-text break-all font-mono text-foreground/85">
 						{filePath}
 					</span>
 				) : null}
 				{lineRange ? (
-					<span className="font-mono text-[10.5px] text-muted-foreground tabular">
+					<span className="select-text font-mono text-[10.5px] text-muted-foreground tabular">
 						{lineRange}
 					</span>
 				) : null}
@@ -997,17 +1004,17 @@ export function StructuredOpBody({
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
 						{displayRole ? (
-							<span className="font-mono text-[10.5px] text-muted-foreground">
+							<span className="select-text font-mono text-[10.5px] text-muted-foreground">
 								{displayRole}
 							</span>
 						) : null}
 						{displayType ? (
-							<span className="font-mono text-[10.5px] text-muted-foreground">
+							<span className="select-text font-mono text-[10.5px] text-muted-foreground">
 								{displayType}
 							</span>
 						) : null}
 						{displayTitle ? (
-							<span className="font-medium text-foreground">
+							<span className="select-text font-medium text-foreground">
 								{displayTitle}
 							</span>
 						) : null}

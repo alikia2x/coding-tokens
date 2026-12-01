@@ -259,9 +259,12 @@ function HighlightedDiffLine({
 	type: DiffRow["type"];
 	wrap: boolean;
 }) {
-	const wrapClass = wrap
-		? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]"
-		: "whitespace-pre";
+	const wrapClass = cn(
+		"select-text",
+		wrap
+			? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]"
+			: "whitespace-pre",
+	);
 	if (inlineHighlight && inlineHighlight.length > 0) {
 		return (
 			<span className={wrapClass}>
@@ -387,7 +390,7 @@ export function DiffViewer({
 							<div
 								// biome-ignore lint/suspicious/noArrayIndexKey: hunk header row
 								key={idx}
-								className="bg-muted/60 px-3 py-1 text-[10px] text-muted-foreground"
+								className="select-none bg-muted/60 px-3 py-1 text-[10px] text-muted-foreground"
 							>
 								{pair.left.text}
 							</div>
@@ -459,7 +462,7 @@ export function DiffViewer({
 		) : (
 			<div
 				className={cn(
-					"py-3 font-mono text-[11.5px] leading-[1.65]",
+					"select-text py-3 font-mono text-[11.5px] leading-[1.65]",
 					effectiveWrap ? "w-full" : "min-w-full w-max",
 				)}
 			>
@@ -469,7 +472,7 @@ export function DiffViewer({
 							<div
 								// biome-ignore lint/suspicious/noArrayIndexKey: diff hunk row
 								key={idx}
-								className="bg-muted/60 px-3 py-1 text-[10px] text-muted-foreground"
+								className="select-none bg-muted/60 px-3 py-1 text-[10px] text-muted-foreground"
 							>
 								{row.text}
 							</div>
@@ -533,7 +536,7 @@ export function DiffViewer({
 			{!hideHeader ? (
 				<div
 					className={cn(
-						"flex items-center justify-between gap-2 text-[11px]",
+						"flex select-none items-center justify-between gap-2 text-[11px]",
 						isFlush
 							? "border-b border-border-subtle px-3 py-1.5"
 							: "bg-surface px-3 py-1.5",

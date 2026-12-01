@@ -62,7 +62,7 @@ export function LoadingScreen({
 								<p className="font-medium text-foreground">
 									{t("error.localData")}
 								</p>
-								<p className="mt-1 break-words text-[12px] text-muted-foreground">
+								<p className="mt-1 select-text break-words text-[12px] text-muted-foreground">
 									{error}
 								</p>
 							</div>

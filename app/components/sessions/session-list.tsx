@@ -72,7 +72,7 @@ const SessionRow = memo(function SessionRow({
 				<HarnessDot harness={session.harness} />
 				<div className="min-w-0 flex-1">
 					<Link to={sessionTo} className="flex min-w-0 items-center gap-2">
-						<span className="truncate text-[13px] font-medium text-foreground">
+						<span className="select-text truncate text-[13px] font-medium text-foreground">
 							<Highlight text={displayTitle} terms={terms} />
 						</span>
 						<SessionRoleBadge
@@ -87,15 +87,19 @@ const SessionRow = memo(function SessionRow({
 						{showProject ? (
 							<Link
 								to={sessionTo}
-								className="truncate transition-colors hover:text-foreground"
+								className="select-text truncate transition-colors hover:text-foreground"
 							>
 								{localizeLabel(t, session.projectName)}
 							</Link>
 						) : null}
 						{modelSummary ? (
-							<span className="min-w-0 truncate">{modelSummary}</span>
+							<span className="min-w-0 select-text truncate">
+								{modelSummary}
+							</span>
 						) : null}
-						<span>{formatSmartDate(session.lastActivityAt)}</span>
+						<span className="select-text">
+							{formatSmartDate(session.lastActivityAt)}
+						</span>
 						{hasChildren ? (
 							<button
 								type="button"
@@ -107,7 +111,7 @@ const SessionRow = memo(function SessionRow({
 								})}
 								onClick={() => setChildrenOpen((prev) => !prev)}
 								className={cn(
-									"inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-foreground tabular",
+									"inline-flex select-none items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-foreground tabular",
 									isChildrenExpanded && "bg-surface text-foreground",
 								)}
 							>
@@ -125,7 +129,7 @@ const SessionRow = memo(function SessionRow({
 					{snippet ? (
 						<Link
 							to={sessionTo}
-							className="mt-1 block truncate text-[11px] text-muted-foreground/90"
+							className="mt-1 block select-text truncate text-[11px] text-muted-foreground/90"
 						>
 							<Highlight text={snippet} terms={terms} />
 						</Link>
@@ -135,10 +139,10 @@ const SessionRow = memo(function SessionRow({
 					to={sessionTo}
 					className="hidden shrink-0 items-center gap-5 text-right text-[12px] tabular sm:flex"
 				>
-					<div className="w-20 text-foreground/85">
+					<div className="w-20 select-text text-foreground/85">
 						{formatTokens(totalTokens(session.totals))}
 					</div>
-					<div className="w-16 font-medium text-foreground">
+					<div className="w-16 select-text font-medium text-foreground">
 						{formatCost(session.totals.costUsd)}
 					</div>
 				</Link>
@@ -325,7 +329,7 @@ export function SessionList({
 
 	if (error) {
 		return (
-			<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
+			<div className="mt-4 select-text rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 				{t("error.usageLoad")} {error}
 			</div>
 		);

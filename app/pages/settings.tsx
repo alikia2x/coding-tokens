@@ -536,7 +536,7 @@ export function SettingsPage() {
 				control: (
 					<div className="flex items-center gap-2.5">
 						{refresh.isError ? (
-							<span className="text-[11px] text-destructive">
+							<span className="select-text text-[11px] text-destructive">
 								{refresh.error.message}
 							</span>
 						) : null}

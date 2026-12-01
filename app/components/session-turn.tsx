@@ -160,7 +160,7 @@ const MessageBlock = memo(function MessageBlock({
 				<div className="max-w-[82%] rounded-2xl bg-user-bubble px-4 py-2.5 text-foreground">
 					{body}
 					{item.timestamp !== null ? (
-						<div className="mt-1 text-right text-[10px] text-muted-foreground/75 opacity-0 transition-opacity group-hover/user:opacity-100 tabular">
+						<div className="mt-1 select-none text-right text-[10px] text-muted-foreground/75 opacity-0 transition-opacity group-hover/user:opacity-100 tabular">
 							{formatDateTime(item.timestamp)}
 						</div>
 					) : null}
@@ -228,7 +228,7 @@ export const SessionTurn = memo(function SessionTurn({
 					),
 				)}
 			</div>
-			<div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/85 transition-colors group-hover/turn:text-muted-foreground">
+			<div className="mt-2 flex select-none flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/85 transition-colors group-hover/turn:text-muted-foreground">
 				<span className="font-medium text-foreground/80">{turnLabel}</span>
 				{turn.startedAt ? (
 					<span className="tabular">{formatDateTime(turn.startedAt)}</span>

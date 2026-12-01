@@ -97,8 +97,8 @@ export function CodeViewer({
 					className={cn(
 						prismClass,
 						effectiveWrap
-							? "m-0 w-full py-3 font-mono text-[12px] leading-[1.65]"
-							: "m-0 min-w-full w-max py-3 font-mono text-[12px] leading-[1.65]",
+							? "m-0 w-full select-text py-3 font-mono text-[12px] leading-[1.65]"
+							: "m-0 min-w-full w-max select-text py-3 font-mono text-[12px] leading-[1.65]",
 					)}
 					style={style}
 				>
@@ -183,7 +183,7 @@ export function CodeViewer({
 			{showHeader && !hideHeader ? (
 				<div
 					className={cn(
-						"flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]",
+						"flex select-none items-center justify-between gap-2 px-3 py-1.5 text-[11px]",
 						isFlush ? "border-b border-border-subtle" : "bg-surface",
 					)}
 				>

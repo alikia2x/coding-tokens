@@ -432,7 +432,7 @@ export function SessionUsagePanel({
 				<TabsContent value="overview" className="pt-2">
 					<div>
 						<div className="flex justify-end">
-							<span className="text-[10.5px] text-muted-foreground tabular">
+							<span className="select-text text-[10.5px] text-muted-foreground tabular">
 								{formatTokens(mainTokens)}
 							</span>
 						</div>
@@ -466,10 +466,10 @@ export function SessionUsagePanel({
 										{t(part.label)}
 									</div>
 									<div className="mt-0.5 flex items-baseline gap-1.5">
-										<span className="text-[12px] font-medium tabular">
+										<span className="select-text text-[12px] font-medium tabular">
 											{formatTokens(mainTotals[part.key])}
 										</span>
-										<span className="text-[10px] text-muted-foreground tabular">
+										<span className="select-text text-[10px] text-muted-foreground tabular">
 											{formatPercent(
 												mainTokens ? mainTotals[part.key] / mainTokens : 0,
 											)}
@@ -481,14 +481,14 @@ export function SessionUsagePanel({
 						<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border-subtle/70 pt-2.5 text-[10.5px] text-muted-foreground">
 							<span>
 								{t("metric.cacheHit")}{" "}
-								<span className="font-medium text-foreground tabular">
+								<span className="select-text font-medium text-foreground tabular">
 									{formatPercent(cacheHit)}
 								</span>
 							</span>
 							{mainTotals.costUsd > 0 ? (
 								<span>
 									{t("metric.costPerRequest")}{" "}
-									<span className="font-medium text-foreground tabular">
+									<span className="select-text font-medium text-foreground tabular">
 										{formatCost(
 											mainTotals.requests
 												? mainTotals.costUsd / mainTotals.requests
@@ -499,7 +499,7 @@ export function SessionUsagePanel({
 							) : null}
 							<span>
 								{t("metric.tokensPerRequest")}{" "}
-								<span className="font-medium text-foreground tabular">
+								<span className="select-text font-medium text-foreground tabular">
 									{formatTokens(
 										mainTotals.requests ? mainTokens / mainTotals.requests : 0,
 									)}
@@ -507,7 +507,7 @@ export function SessionUsagePanel({
 							</span>
 							<span>
 								{t("metric.toolCalls")}{" "}
-								<span className="font-medium text-foreground tabular">
+								<span className="select-text font-medium text-foreground tabular">
 									{formatNumber(stats.toolCalls)}
 								</span>
 							</span>
@@ -602,8 +602,10 @@ export function SessionUsagePanel({
 								className="border-b border-border-subtle/50 pb-2.5 last:border-b-0 last:pb-0"
 							>
 								<div className="flex items-baseline justify-between gap-3 text-[11.5px]">
-									<span className="truncate font-medium">{model.model}</span>
-									<span className="shrink-0 font-medium tabular">
+									<span className="select-text truncate font-medium">
+										{model.model}
+									</span>
+									<span className="shrink-0 select-text font-medium tabular">
 										{formatTokens(modelTokens)}
 									</span>
 								</div>
@@ -619,14 +621,16 @@ export function SessionUsagePanel({
 									/>
 								</div>
 								<div className="mt-1 flex justify-between text-[10px] text-muted-foreground tabular">
-									<span>
+									<span className="select-text">
 										{t("count.requests", {
 											count: model.totals.requests,
 											formatted: formatNumber(model.totals.requests),
 										})}
 									</span>
 									{model.totals.costUsd > 0 ? (
-										<span>{formatCost(model.totals.costUsd)}</span>
+										<span className="select-text">
+											{formatCost(model.totals.costUsd)}
+										</span>
 									) : null}
 								</div>
 							</div>
@@ -696,7 +700,7 @@ export function SessionUsagePanel({
 								{t("session.id")}
 							</div>
 							<div className="mt-0.5 flex items-center gap-1">
-								<span className="truncate font-mono text-[10.5px]">
+								<span className="select-text truncate font-mono text-[10.5px]">
 									{summary.sessionId}
 								</span>
 								<CopyButton
@@ -710,7 +714,7 @@ export function SessionUsagePanel({
 								<div className="text-[10px] text-muted-foreground">
 									{t("session.path")}
 								</div>
-								<div className="mt-0.5 truncate font-mono text-[10.5px]">
+								<div className="mt-0.5 select-text truncate font-mono text-[10.5px]">
 									{summary.cwd}
 								</div>
 							</div>
@@ -728,7 +732,7 @@ function CompactMetric({ label, value }: { label: string; value: string }) {
 			<div className="whitespace-nowrap text-[10.5px] text-muted-foreground">
 				{label}
 			</div>
-			<div className="mt-0.5 whitespace-nowrap text-[13.5px] font-semibold leading-5 text-foreground tabular">
+			<div className="mt-0.5 select-text whitespace-nowrap text-[13.5px] font-semibold leading-5 text-foreground tabular">
 				{value}
 			</div>
 		</div>
@@ -804,11 +808,11 @@ function Stat({
 	return (
 		<div className="min-w-0">
 			<div className="text-[10.5px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 whitespace-nowrap text-[13px] font-semibold leading-5 tabular">
+			<div className="mt-0.5 select-text whitespace-nowrap text-[13px] font-semibold leading-5 tabular">
 				{value}
 			</div>
 			{detail ? (
-				<div className="mt-0.5 text-[10px] text-muted-foreground tabular">
+				<div className="mt-0.5 select-text text-[10px] text-muted-foreground tabular">
 					{detail}
 				</div>
 			) : null}
@@ -832,15 +836,15 @@ function BreakdownColumn({
 			<div className="text-[10.5px] text-muted-foreground">{label}</div>
 			<div
 				className={cn(
-					"mt-0.5 text-[13px] font-semibold tabular",
+					"mt-0.5 select-text text-[13px] font-semibold tabular",
 					emphasized ? "text-foreground" : "text-foreground/90",
 				)}
 			>
 				{formatCost(totals.costUsd)}
 			</div>
 			<div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10.5px] text-muted-foreground tabular">
-				<span>{formatTokens(tokens)}</span>
-				<span>
+				<span className="select-text">{formatTokens(tokens)}</span>
+				<span className="select-text">
 					{t("count.requests", {
 						count: totals.requests,
 						formatted: formatNumber(totals.requests),
@@ -855,7 +859,7 @@ function Meta({ label, value }: { label: string; value: string }) {
 	return (
 		<div className="min-w-0">
 			<div className="text-[10px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 truncate tabular">{value}</div>
+			<div className="mt-0.5 select-text truncate tabular">{value}</div>
 		</div>
 	);
 }

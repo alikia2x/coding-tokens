@@ -43,7 +43,7 @@ export function TodoChecklist({
 					<TodoIcon status={item.status} />
 					<span
 						className={cn(
-							"min-w-0 flex-1 leading-5",
+							"min-w-0 flex-1 select-text leading-5",
 							item.status === "completed" &&
 								"text-muted-foreground line-through",
 							item.status === "cancelled" && "text-muted-foreground/70",

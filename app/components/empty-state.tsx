@@ -4,11 +4,13 @@ import type { ReactNode } from "react";
 export function EmptyState({
 	title,
 	description,
+	descriptionClassName,
 	action,
 	className,
 }: {
 	title: string;
 	description?: string;
+	descriptionClassName?: string;
 	action?: ReactNode;
 	className?: string;
 }) {
@@ -21,7 +23,12 @@ export function EmptyState({
 		>
 			<p className="text-[13.5px] font-medium text-foreground">{title}</p>
 			{description ? (
-				<p className="mt-1.5 max-w-sm text-[12.5px] text-muted-foreground">
+				<p
+					className={cn(
+						"mt-1.5 max-w-sm text-[12.5px] text-muted-foreground",
+						descriptionClassName,
+					)}
+				>
 					{description}
 				</p>
 			) : null}
