@@ -1,7 +1,7 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import { HARNESS_LABELS, type ModelReportRow } from "@shared/types";
 import { cn } from "cn";
-import { ArrowDown, ArrowUp, Pencil, Search, X } from "lucide-react";
+import { Pencil, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Sparkline } from "~/components/charts/sparkline";
@@ -15,16 +15,9 @@ import { PricingStatusPill } from "~/components/pricing/pricing-status-pill";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
 import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { ColumnSortButton, SortControl } from "~/components/ui/sort-control";
 import {
 	Tooltip,
 	TooltipContent,
@@ -198,6 +191,22 @@ export function ModelsPage() {
 		}
 	}
 
+	const sortOptions = useMemo(
+		() => [
+			{ value: "cost" as ModelSortKey, label: t("metric.cost") },
+			{ value: "tokens" as ModelSortKey, label: t("metric.tokens") },
+			{ value: "requests" as ModelSortKey, label: t("metric.requests") },
+			{ value: "cacheShare" as ModelSortKey, label: t("metric.cacheRead") },
+			{
+				value: "efficiency" as ModelSortKey,
+				label: t("metric.costPerMillion"),
+			},
+			{ value: "recent" as ModelSortKey, label: t("common.last") },
+			{ value: "model" as ModelSortKey, label: t("common.model") },
+		],
+		[t],
+	);
+
 	const isInitialLoading = models.isLoading && !models.data;
 
 	return (
@@ -258,7 +267,7 @@ export function ModelsPage() {
 			/>
 
 			<div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-				<div className="relative w-full sm:w-80 md:w-96">
+				<div className="relative min-w-0 flex-1">
 					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
@@ -284,57 +293,14 @@ export function ModelsPage() {
 					) : null}
 				</div>
 
-				<div className="flex items-center gap-0.5 rounded-lg bg-surface/80 p-0.5">
-					<Select value={sort.key} onValueChange={onSortKeyChange}>
-						<SelectTrigger
-							size="sm"
-							className="h-7 min-w-28 rounded-md border-0 bg-transparent px-2 text-[12px] shadow-none hover:bg-hover"
-							aria-label={t("common.sortBy")}
-						>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent align="end">
-							<SelectItem value="cost">{t("metric.cost")}</SelectItem>
-							<SelectItem value="tokens">{t("metric.tokens")}</SelectItem>
-							<SelectItem value="requests">{t("metric.requests")}</SelectItem>
-							<SelectItem value="cacheShare">
-								{t("metric.cacheRead")}
-							</SelectItem>
-							<SelectItem value="efficiency">
-								{t("metric.costPerMillion")}
-							</SelectItem>
-							<SelectItem value="recent">{t("common.last")}</SelectItem>
-							<SelectItem value="model">{t("common.model")}</SelectItem>
-						</SelectContent>
-					</Select>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-xs"
-								className="size-7 text-muted-foreground hover:text-foreground"
-								onClick={toggleSortDirection}
-								aria-label={
-									sort.direction === "asc"
-										? t("common.ascending")
-										: t("common.descending")
-								}
-							>
-								{sort.direction === "asc" ? (
-									<ArrowUp className="size-3.5" />
-								) : (
-									<ArrowDown className="size-3.5" />
-								)}
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>
-							{sort.direction === "asc"
-								? t("common.ascending")
-								: t("common.descending")}
-						</TooltipContent>
-					</Tooltip>
-				</div>
+				<SortControl
+					value={sort.key}
+					options={sortOptions}
+					direction={sort.direction}
+					onValueChange={onSortKeyChange}
+					onToggleDirection={toggleSortDirection}
+					className="xl:hidden"
+				/>
 			</div>
 
 			{isInitialLoading && (
@@ -359,7 +325,7 @@ export function ModelsPage() {
 			)}
 			{!isInitialLoading && rows.length > 0 && (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(200px,1.25fr)_88px_68px_80px_68px_116px_72px_68px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
+					<div className="hidden grid-cols-[minmax(200px,1fr)_72px_68px_80px_88px_96px_120px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
 						<ColumnSortButton
 							label={t("common.model")}
 							active={sort.key === "model"}
@@ -367,7 +333,7 @@ export function ModelsPage() {
 							align="left"
 							onClick={() => onHeaderSort("model")}
 						/>
-						<span>{t("common.harnesses")}</span>
+						<span className="whitespace-nowrap">{t("common.harnesses")}</span>
 						<ColumnSortButton
 							label={t("metric.requests")}
 							active={sort.key === "requests"}
@@ -404,7 +370,9 @@ export function ModelsPage() {
 							direction={sort.direction}
 							onClick={() => onHeaderSort("recent")}
 						/>
-						<span className="text-right">{t("common.trend")}</span>
+						<span className="whitespace-nowrap text-right">
+							{t("common.trend")}
+						</span>
 					</div>
 					<div className="-mx-3 mt-1 space-y-0.5">
 						{rows.map((row) => {
@@ -423,15 +391,15 @@ export function ModelsPage() {
 							return (
 								<div
 									key={row.model}
-									className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 xl:grid-cols-[minmax(200px,1.25fr)_88px_68px_80px_68px_116px_72px_68px_96px]"
+									className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 xl:grid-cols-[minmax(200px,1fr)_72px_68px_80px_88px_96px_120px_72px_96px]"
 								>
 									<div className="flex min-w-0 items-center gap-2.5">
 										<ModelBrandIcon model={row.model} className="size-4" />
 										<div className="min-w-0">
-											<div className="flex flex-wrap items-center gap-1.5">
+											<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 												<Link
 													to={sessionsPath(range, { model: row.model })}
-													className="max-w-72 truncate font-medium text-foreground hover:underline"
+													className="min-w-0 max-w-full truncate font-medium text-foreground hover:underline"
 												>
 													{localizeLabel(t, row.model)}
 												</Link>
@@ -533,39 +501,5 @@ export function ModelsPage() {
 				activeRows={allRows}
 			/>
 		</PageContainer>
-	);
-}
-
-function ColumnSortButton({
-	label,
-	active,
-	direction,
-	align = "right",
-	onClick,
-}: {
-	label: string;
-	active: boolean;
-	direction: "asc" | "desc";
-	align?: "left" | "right";
-	onClick: () => void;
-}) {
-	return (
-		<button
-			type="button"
-			onClick={onClick}
-			className={cn(
-				"inline-flex items-center gap-1 transition-colors hover:text-foreground",
-				align === "right" && "ml-auto",
-			)}
-		>
-			<span className={active ? "text-foreground" : undefined}>{label}</span>
-			{active ? (
-				direction === "asc" ? (
-					<ArrowUp className="size-3 text-foreground" />
-				) : (
-					<ArrowDown className="size-3 text-foreground" />
-				)
-			) : null}
-		</button>
 	);
 }

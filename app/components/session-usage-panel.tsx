@@ -211,7 +211,7 @@ export function SessionUsagePopover({
 			<PopoverContent
 				align="end"
 				sideOffset={8}
-				className="w-[min(92vw,448px)] rounded-xl p-0"
+				className="w-[min(94vw,560px)] rounded-xl p-0"
 			>
 				<ScrollArea className="max-h-[min(78vh,540px)]" overflow="y">
 					<div className="p-4">
@@ -362,7 +362,7 @@ export function SessionUsagePanel({
 				) : null}
 			</div>
 
-			<div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+			<div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-5">
 				<CompactMetric
 					label={t("metric.cost")}
 					value={formatCost(activeTotals.costUsd)}
@@ -478,7 +478,7 @@ export function SessionUsagePanel({
 								</div>
 							))}
 						</div>
-						<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-surface/65 px-3 py-2 text-[10.5px] text-muted-foreground">
+						<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border-subtle/70 pt-2.5 text-[10.5px] text-muted-foreground">
 							<span>
 								{t("metric.cacheHit")}{" "}
 								<span className="font-medium text-foreground tabular">
@@ -519,7 +519,7 @@ export function SessionUsagePanel({
 							<div className="text-[11px] font-medium text-muted-foreground">
 								{t("metric.generationPerformance")}
 							</div>
-							<div className="grid grid-cols-2 gap-3">
+							<div className="grid grid-cols-2 gap-x-4 gap-y-3">
 								<Stat
 									label={t("metric.ttft")}
 									value={formatLatency(metrics.avgTtftMs)}
@@ -593,13 +593,13 @@ export function SessionUsagePanel({
 					) : null}
 				</TabsContent>
 
-				<TabsContent value="models" className="space-y-2.5 pt-2">
+				<TabsContent value="models" className="space-y-3 pt-2">
 					{stats.models.map((model) => {
 						const modelTokens = totalTokens(model.totals);
 						return (
 							<div
 								key={model.model}
-								className="rounded-lg bg-surface/55 px-2.5 py-2"
+								className="border-b border-border-subtle/50 pb-2.5 last:border-b-0 last:pb-0"
 							>
 								<div className="flex items-baseline justify-between gap-3 text-[11.5px]">
 									<span className="truncate font-medium">{model.model}</span>
@@ -724,9 +724,11 @@ export function SessionUsagePanel({
 
 function CompactMetric({ label, value }: { label: string; value: string }) {
 	return (
-		<div className="rounded-lg bg-surface/60 px-2.5 py-1.5">
-			<div className="text-[10px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 text-[13px] font-semibold text-foreground tabular">
+		<div className="min-w-0">
+			<div className="whitespace-nowrap text-[10.5px] text-muted-foreground">
+				{label}
+			</div>
+			<div className="mt-0.5 whitespace-nowrap text-[13.5px] font-semibold leading-5 text-foreground tabular">
 				{value}
 			</div>
 		</div>
@@ -800,9 +802,9 @@ function Stat({
 	detail?: string;
 }) {
 	return (
-		<div className="min-w-0 rounded-lg bg-surface/55 px-2.5 py-2">
-			<div className="text-[10px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 text-[13px] font-semibold leading-5 tabular">
+		<div className="min-w-0">
+			<div className="text-[10.5px] text-muted-foreground">{label}</div>
+			<div className="mt-0.5 whitespace-nowrap text-[13px] font-semibold leading-5 tabular">
 				{value}
 			</div>
 			{detail ? (

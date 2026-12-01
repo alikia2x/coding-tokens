@@ -17,9 +17,9 @@ import { HarnessDot } from "~/components/harness-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
-import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { ColumnSortButton, SortControl } from "~/components/ui/sort-control";
 import {
 	Tooltip,
 	TooltipContent,
@@ -35,41 +35,125 @@ import {
 import { useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
 import { useHarnesses } from "~/lib/queries";
-import { useAppStore } from "~/lib/store";
+import {
+	type HarnessSortKey,
+	type SortDirection,
+	useAppStore,
+} from "~/lib/store";
 import { type ResolvedRange, sessionsPath } from "~/lib/time-range";
+
+function resolveCostShare(row: HarnessReportRow, totalCost: number): number {
+	if (Number.isFinite(row.costShare)) return row.costShare;
+	return totalCost > 0 ? row.totals.costUsd / totalCost : 0;
+}
+
+function compareHarnesses(
+	left: HarnessReportRow,
+	right: HarnessReportRow,
+	key: HarnessSortKey,
+	direction: SortDirection,
+	totalCost: number,
+): number {
+	const sign = direction === "asc" ? 1 : -1;
+	let primary = 0;
+	switch (key) {
+		case "name":
+			primary = left.label.localeCompare(right.label);
+			break;
+		case "costShare":
+			primary =
+				resolveCostShare(left, totalCost) - resolveCostShare(right, totalCost);
+			break;
+		case "sessions":
+			primary = left.totals.sessions - right.totals.sessions;
+			break;
+		case "requests":
+			primary = left.totals.requests - right.totals.requests;
+			break;
+		case "tokens":
+			primary = totalTokens(left.totals) - totalTokens(right.totals);
+			break;
+		default:
+			primary = left.totals.costUsd - right.totals.costUsd;
+			break;
+	}
+	if (primary !== 0) return primary * sign;
+	const tokenTie =
+		(totalTokens(left.totals) - totalTokens(right.totals)) * sign;
+	if (tokenTie !== 0) return tokenTie;
+	return left.label.localeCompare(right.label);
+}
 
 export function HarnessesPage() {
 	const range = useResolvedRange();
 	const harnesses = useHarnesses(range);
 	const query = useAppStore((state) => state.harnessesPage.query);
 	const openList = useAppStore((state) => state.harnessesPage.open);
+	const sort = useAppStore((state) => state.harnessesPage.sort);
 	const setQuery = useAppStore((state) => state.setHarnessesQuery);
 	const toggleHarnessOpen = useAppStore((state) => state.toggleHarnessOpen);
+	const setSort = useAppStore((state) => state.setHarnessesSort);
 	const open = useMemo(() => new Set(openList), [openList]);
 	const t = useT();
 	const parsed = useMemo(() => parseSearchQuery(query), [query]);
-	const rows = useMemo(
-		() =>
-			(harnesses.data?.rows ?? [])
-				.filter((row) => row.totals.sessions > 0 || row.totals.requests > 0)
-				.filter((row) =>
-					matchesTextQuery(
-						parsed,
-						[
-							row.label,
-							row.harness,
-							...row.paths,
-							...row.topModels.map((model) => model.model),
-						],
-						{
-							harness: [row.label, row.harness],
-							model: row.topModels.map((model) => model.model),
-						},
-					),
-				),
-		[harnesses.data, parsed],
-	);
 	const totals = harnesses.data?.totals;
+	const totalCost = totals?.costUsd ?? 0;
+	const rows = useMemo(() => {
+		const filtered = (harnesses.data?.rows ?? [])
+			.filter((row) => row.totals.sessions > 0 || row.totals.requests > 0)
+			.filter((row) =>
+				matchesTextQuery(
+					parsed,
+					[
+						row.label,
+						row.harness,
+						...row.paths,
+						...row.topModels.map((model) => model.model),
+					],
+					{
+						harness: [row.label, row.harness],
+						model: row.topModels.map((model) => model.model),
+					},
+				),
+			);
+		return [...filtered].sort((left, right) =>
+			compareHarnesses(left, right, sort.key, sort.direction, totalCost),
+		);
+	}, [harnesses.data, parsed, sort, totalCost]);
+
+	const sortOptions = useMemo(
+		() => [
+			{ value: "cost" as HarnessSortKey, label: t("metric.cost") },
+			{ value: "costShare" as HarnessSortKey, label: t("metric.costShare") },
+			{ value: "tokens" as HarnessSortKey, label: t("metric.tokens") },
+			{ value: "sessions" as HarnessSortKey, label: t("common.sessions") },
+			{ value: "requests" as HarnessSortKey, label: t("metric.requests") },
+			{ value: "name" as HarnessSortKey, label: t("common.harness") },
+		],
+		[t],
+	);
+
+	function onSortKeyChange(key: HarnessSortKey): void {
+		setSort({
+			key,
+			direction: key === "name" ? "asc" : "desc",
+		});
+	}
+
+	function toggleSortDirection(): void {
+		setSort({
+			key: sort.key,
+			direction: sort.direction === "desc" ? "asc" : "desc",
+		});
+	}
+
+	function onHeaderSort(key: HarnessSortKey): void {
+		if (sort.key === key) {
+			toggleSortDirection();
+		} else {
+			onSortKeyChange(key);
+		}
+	}
 
 	function toggle(harness: string): void {
 		toggleHarnessOpen(harness);
@@ -127,8 +211,8 @@ export function HarnessesPage() {
 					},
 				]}
 			/>
-			<div className="mt-4">
-				<div className="relative w-full sm:w-80 md:w-96">
+			<div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+				<div className="relative min-w-0 flex-1">
 					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
@@ -153,6 +237,15 @@ export function HarnessesPage() {
 						</Tooltip>
 					) : null}
 				</div>
+
+				<SortControl
+					value={sort.key}
+					options={sortOptions}
+					direction={sort.direction}
+					onValueChange={onSortKeyChange}
+					onToggleDirection={toggleSortDirection}
+					className="lg:hidden"
+				/>
 			</div>
 
 			{harnesses.isError ? (
@@ -169,13 +262,45 @@ export function HarnessesPage() {
 				/>
 			) : (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_52px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
-						<span>{t("common.harness")}</span>
-						<span>{t("metric.costShare")}</span>
-						<span className="text-right">{t("common.sessions")}</span>
-						<span className="text-right">{t("metric.requests")}</span>
-						<span className="text-right">{t("metric.tokens")}</span>
-						<span className="text-right">{t("metric.cost")}</span>
+					<div className="hidden grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
+						<ColumnSortButton
+							label={t("common.harness")}
+							active={sort.key === "name"}
+							direction={sort.direction}
+							align="left"
+							onClick={() => onHeaderSort("name")}
+						/>
+						<ColumnSortButton
+							label={t("metric.costShare")}
+							active={sort.key === "costShare"}
+							direction={sort.direction}
+							align="left"
+							onClick={() => onHeaderSort("costShare")}
+						/>
+						<ColumnSortButton
+							label={t("common.sessions")}
+							active={sort.key === "sessions"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("sessions")}
+						/>
+						<ColumnSortButton
+							label={t("metric.requests")}
+							active={sort.key === "requests"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("requests")}
+						/>
+						<ColumnSortButton
+							label={t("metric.tokens")}
+							active={sort.key === "tokens"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("tokens")}
+						/>
+						<ColumnSortButton
+							label={t("metric.cost")}
+							active={sort.key === "cost"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("cost")}
+						/>
 						<span />
 					</div>
 					<div className="-mx-3 mt-1 space-y-1">
@@ -224,91 +349,75 @@ function HarnessRow({
 				open ? "bg-surface/45" : "hover:bg-hover/55",
 			)}
 		>
-			<div className="flex items-center gap-2 px-3 py-3">
-				<button
-					type="button"
-					onClick={onToggle}
-					aria-expanded={open}
-					className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-left lg:grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px]"
-				>
-					<span className="flex min-w-0 flex-col">
-						<span className="flex items-center gap-2">
-							<HarnessDot harness={row.harness} className="size-2.5" />
-							<span className="truncate text-[12.5px] font-medium text-foreground">
-								{row.label}
-							</span>
-							{row.warnings.length ? (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<span className="inline-flex text-warning">
-											<AlertTriangle className="size-3.5" />
-										</span>
-									</TooltipTrigger>
-									<TooltipContent>{row.warnings[0]}</TooltipContent>
-								</Tooltip>
-							) : null}
+			<button
+				type="button"
+				onClick={onToggle}
+				aria-expanded={open}
+				className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-left lg:grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px]"
+			>
+				<span className="flex min-w-0 flex-col">
+					<span className="flex items-center gap-2">
+						<HarnessDot harness={row.harness} className="size-2.5" />
+						<span className="truncate text-[12.5px] font-medium text-foreground">
+							{row.label}
 						</span>
-						{row.paths[0] ? (
-							<span
-								className="mt-0.5 truncate pl-4.5 font-mono text-[10.5px] text-muted-foreground"
-								title={row.paths[0]}
-							>
-								{row.paths[0]}
-							</span>
+						{row.warnings.length ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<span className="inline-flex text-warning">
+										<AlertTriangle className="size-3.5" />
+									</span>
+								</TooltipTrigger>
+								<TooltipContent>{row.warnings[0]}</TooltipContent>
+							</Tooltip>
 						) : null}
 					</span>
-
-					<span className="hidden items-center gap-2 lg:flex">
-						<span className="h-1 flex-1 overflow-hidden rounded-full bg-muted/90">
-							<span
-								className="block h-full rounded-full bg-chart-1/80 transition-[width] duration-300"
-								style={{
-									width:
-										row.costShare > 0
-											? `${Math.max(2, row.costShare * 100)}%`
-											: "0%",
-								}}
-							/>
+					{row.paths[0] ? (
+						<span
+							className="mt-0.5 truncate pl-4.5 font-mono text-[10.5px] text-muted-foreground"
+							title={row.paths[0]}
+						>
+							{row.paths[0]}
 						</span>
-						<span className="w-10 shrink-0 text-right text-[11px] text-muted-foreground tabular">
-							{formatPercent(row.costShare)}
-						</span>
-					</span>
+					) : null}
+				</span>
 
-					<span className="hidden text-right text-[12px] tabular lg:block">
-						{formatNumber(row.totals.sessions)}
+				<span className="hidden items-center gap-2 lg:flex">
+					<span className="h-1 flex-1 overflow-hidden rounded-full bg-muted/90">
+						<span
+							className="block h-full rounded-full bg-chart-1/80 transition-[width] duration-300"
+							style={{
+								width:
+									row.costShare > 0
+										? `${Math.max(2, row.costShare * 100)}%`
+										: "0%",
+							}}
+						/>
 					</span>
-					<span className="hidden text-right text-[12px] tabular lg:block">
-						{formatNumber(row.totals.requests)}
+					<span className="w-10 shrink-0 text-right text-[11px] text-muted-foreground tabular">
+						{formatPercent(row.costShare)}
 					</span>
-					<span className="hidden text-right text-[12px] tabular lg:block">
-						{formatTokens(totalTokens(row.totals))}
-					</span>
-					<span className="shrink-0 whitespace-nowrap text-right text-[12.5px] font-medium tabular">
-						{formatCost(row.totals.costUsd)}
-					</span>
-					<ChevronRight
-						className={cn(
-							"size-4 justify-self-end text-muted-foreground transition-transform duration-150",
-							open && "rotate-90",
-						)}
-					/>
-				</button>
+				</span>
 
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button variant="ghost" size="icon-xs" asChild>
-							<Link
-								to={sessionsPath(range, { harness: row.harness })}
-								aria-label={t("harnesses.viewSessions")}
-							>
-								<ArrowUpRight className="size-3.5" />
-							</Link>
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent>{t("harnesses.viewSessions")}</TooltipContent>
-				</Tooltip>
-			</div>
+				<span className="hidden text-right text-[12px] tabular lg:block">
+					{formatNumber(row.totals.sessions)}
+				</span>
+				<span className="hidden text-right text-[12px] tabular lg:block">
+					{formatNumber(row.totals.requests)}
+				</span>
+				<span className="hidden text-right text-[12px] tabular lg:block">
+					{formatTokens(totalTokens(row.totals))}
+				</span>
+				<span className="shrink-0 whitespace-nowrap text-right text-[12.5px] font-medium tabular">
+					{formatCost(row.totals.costUsd)}
+				</span>
+				<ChevronRight
+					className={cn(
+						"size-4 justify-self-end text-muted-foreground transition-transform duration-150",
+						open && "rotate-90",
+					)}
+				/>
+			</button>
 
 			<div className="collapse-grid" data-open={open}>
 				<div>

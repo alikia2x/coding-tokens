@@ -1,8 +1,6 @@
 import { getHarnessLabel, HARNESS_LABELS, HARNESS_NAMES } from "@shared/types";
 import { cn } from "cn";
 import {
-	ArrowDownWideNarrow,
-	ArrowUpNarrowWide,
 	ChevronsDownUp,
 	ChevronsUpDown,
 	Download,
@@ -25,13 +23,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "~/components/ui/popover";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "~/components/ui/select";
+import { SortControl } from "~/components/ui/sort-control";
 import { Switch } from "~/components/ui/switch";
 import {
 	Tooltip,
@@ -122,6 +114,17 @@ export function SessionsPage() {
 		).map((name) => ({ name, info: undefined }));
 	}, [status.data, counts, harness]);
 
+	const sortOptions = useMemo(
+		() =>
+			(Object.entries(sortLabels) as Array<[SortKey, TranslationKey]>).map(
+				([value, label]) => ({
+					value,
+					label: t(label),
+				}),
+			),
+		[t],
+	);
+
 	const activePopoverFiltersCount =
 		projects.length +
 		models.length +
@@ -132,7 +135,7 @@ export function SessionsPage() {
 		<TooltipProvider delayDuration={250}>
 			<PageContainer className="max-w-[1160px]">
 				<div className="flex flex-wrap items-center justify-between gap-3">
-					<div className="relative w-full sm:w-[360px] lg:w-[420px]">
+					<div className="relative w-full sm:w-auto sm:min-w-0 sm:flex-1">
 						<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 						<Input
 							value={draftQuery}
@@ -274,60 +277,14 @@ export function SessionsPage() {
 							</PopoverContent>
 						</Popover>
 
-						<div className="flex items-center gap-0.5 rounded-lg bg-surface/80 p-0.5">
-							<Select
-								value={sort}
-								onValueChange={(value) => setSort(value as SortKey)}
-							>
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<SelectTrigger
-											size="sm"
-											aria-label={t("sessions.sortBy")}
-											className="h-7 gap-1.5 rounded-md border-0 bg-transparent px-2 text-[12px] shadow-none hover:bg-hover"
-										>
-											<SelectValue />
-										</SelectTrigger>
-									</TooltipTrigger>
-									<TooltipContent side="bottom">
-										{t("sessions.sortBy")}
-									</TooltipContent>
-								</Tooltip>
-								<SelectContent align="end">
-									{Object.entries(sortLabels).map(([value, label]) => (
-										<SelectItem key={value} value={value}>
-											{t(label)}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										variant="ghost"
-										size="icon-xs"
-										onClick={toggleSortDirection}
-										aria-label={
-											sortDirection === "asc"
-												? t("common.ascending")
-												: t("common.descending")
-										}
-										className="size-7 text-muted-foreground hover:text-foreground"
-									>
-										{sortDirection === "asc" ? (
-											<ArrowUpNarrowWide className="size-3.5" />
-										) : (
-											<ArrowDownWideNarrow className="size-3.5" />
-										)}
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent side="bottom">
-									{sortDirection === "asc"
-										? t("common.ascending")
-										: t("common.descending")}
-								</TooltipContent>
-							</Tooltip>
-						</div>
+						<SortControl
+							value={sort}
+							options={sortOptions}
+							direction={sortDirection}
+							onValueChange={setSort}
+							onToggleDirection={toggleSortDirection}
+							label={t("sessions.sortBy")}
+						/>
 
 						<Tooltip>
 							<TooltipTrigger asChild>
