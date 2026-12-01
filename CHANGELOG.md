@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
+### Added
+
+- Three-pane session detail workspace with an expanded left session rail, clean turn minimap, collapsible right inspector sidebar, and full-width frameless window drag header with global back and forward history navigation.
+- Cross-harness subagent parsing and in-sidebar drilldown, clickable subagent popovers without raw link context menus, nested inspection history navigation, and local `file://`, workspace-relative, and `conversation://` link previews with highlighted target lines and Reveal in Finder.
+- Configurable model pricing alias merging (`mergeUsage` enabled by default) to fold aliased models directly into canonical target model totals, harnesses, and sparklines without double-counting sessions.
+- Widescreen split Settings layout with sidebar search, single-section category panes, configurable conversation reading width (`narrow`, `standard`, `wide`, `full`), and an expanded categorized Keyboard Shortcuts reference.
+- Read-only local file preview API (`GET /api/files/preview`) and native Cocoa `NSWindow` minimum window dimensions (`920 x 620`) paired with a timer-free resize guard.
+
+### Changed
+
+- Unified directory toolbars, full-width search bars, and shared `SortControl` / `ColumnSortButton` sorting across Sessions, Projects, Models, and Harnesses, removing redundant desktop sort dropdowns, model alias pills, edit icons, and duplicate harness links.
+- Automatic Explore chart bucket resolution (`hour`, `day`, `month`) matching the active date range by default, alongside cleaner borderless summary metrics in the session usage popover and Overview tiles without resting cell borders.
+- Desktop-native text selection defaults keeping UI chrome, headings, charts, and column headers unselectable while explicitly enabling selection across transcripts, code, diffs, paths, and data values.
+
+### Fixed
+
+- Eliminated duplicate command-palette modal overlays that froze sidebar and header pointer interactions, guarded drag regions on interactive controls, added HTTP request timeouts and cancellation propagation, throttled background tab prefetching, and surfaced non-blocking reconnect banners when the local server drops.
+- Prevented getting trapped in the empty unpriced models filter across date range switches, fixed `Explore` range-change URL race conditions, resolved Top Projects session count wrapping, and improved Antigravity and Codex transcript parsing and generation throughput metrics.
+
 ## [0.6.1] - 2026-11-30
 
 ### Added
