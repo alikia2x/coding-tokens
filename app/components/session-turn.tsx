@@ -7,7 +7,7 @@ import type {
 } from "@shared/types";
 import { cn } from "cn";
 import { ChevronRight, PanelRightOpen, Wrench } from "lucide-react";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CodeViewer } from "~/components/code/code-viewer";
@@ -22,6 +22,7 @@ import {
 	totalTokens,
 } from "~/lib/format";
 import { type TranslationKey, useT } from "~/lib/i18n";
+import { localizeLabel } from "~/lib/labels";
 import { useAppStore } from "~/lib/store";
 
 type Block =
@@ -94,7 +95,7 @@ const markdownComponents: Components = {
 	),
 };
 
-function SystemMetaBlock({
+const SystemMetaBlock = memo(function SystemMetaBlock({
 	item,
 	harness,
 }: {
@@ -104,16 +105,15 @@ function SystemMetaBlock({
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
-	const inspectedId = useAppStore(
-		(state) => state.sessionWorkspace.inspectedTarget?.id ?? null,
+	const isInspected = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget?.id === item.id,
 	);
-	const isInspected = inspectedId === item.id;
 
 	return (
 		<div className="py-1 text-[11px]" data-item-id={item.id}>
 			<div
 				className={cn(
-					"group/row -mx-1 flex items-center gap-1 rounded-lg px-2 transition-colors hover:bg-hover/65",
+					"group/row flex items-center gap-1 rounded-lg px-2 transition-colors hover:bg-hover/65",
 					isInspected && "bg-active-surface text-foreground",
 				)}
 			>
@@ -162,9 +162,9 @@ function SystemMetaBlock({
 			) : null}
 		</div>
 	);
-}
+});
 
-function MessageBlock({
+const MessageBlock = memo(function MessageBlock({
 	item,
 	harness,
 }: {
@@ -211,9 +211,9 @@ function MessageBlock({
 			{body}
 		</div>
 	);
-}
+});
 
-export function SessionTurn({
+export const SessionTurn = memo(function SessionTurn({
 	turn,
 	items,
 	harness,
@@ -230,7 +230,7 @@ export function SessionTurn({
 	level?: SessionDetailLevel;
 }) {
 	const t = useT();
-	const blocks = blocksOf(items);
+	const blocks = useMemo(() => blocksOf(items), [items]);
 	const turnLabel =
 		turn.index >= 0
 			? t("session.turnNumber", { index: turn.index + 1 })
@@ -241,7 +241,7 @@ export function SessionTurn({
 		<section
 			data-turn-id={turn.id}
 			data-turn-index={turn.index}
-			className="session-turn-section group/turn py-3 first:pt-1"
+			className="session-turn-section group/turn mt-2 border-t border-border-subtle/45 pb-3 pt-5 first:mt-0 first:border-t-0 first:pt-1"
 		>
 			<div className="space-y-1">
 				{blocks.map((block, index) =>
@@ -263,10 +263,8 @@ export function SessionTurn({
 					),
 				)}
 			</div>
-			<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground/65 opacity-60 transition-opacity group-hover/turn:opacity-100">
-				<span className="font-medium text-muted-foreground/90">
-					{turnLabel}
-				</span>
+			<div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/85 transition-colors group-hover/turn:text-muted-foreground">
+				<span className="font-medium text-foreground/80">{turnLabel}</span>
 				{turn.startedAt ? (
 					<span className="tabular">{formatDateTime(turn.startedAt)}</span>
 				) : null}
@@ -297,11 +295,14 @@ export function SessionTurn({
 					</span>
 				) : null}
 				{turn.models.length > 0 ? (
-					<span className="ml-auto truncate font-mono text-[10px]">
-						{turn.models.slice(0, 2).join(", ")}
+					<span className="ml-auto truncate font-mono text-[10.5px] text-muted-foreground/80">
+						{turn.models
+							.slice(0, 2)
+							.map((model) => localizeLabel(t, model))
+							.join(", ")}
 					</span>
 				) : null}
 			</div>
 		</section>
 	);
-}
+});

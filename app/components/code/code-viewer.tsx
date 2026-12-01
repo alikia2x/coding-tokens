@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { CopyButton } from "~/components/copy-button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { useT } from "~/lib/i18n";
+import { useAppStore } from "~/lib/store";
 import {
 	APP_PRISM_THEME,
 	inferCodeLanguage,
@@ -21,6 +22,7 @@ export function CodeViewer({
 	maxHeightClass = "max-h-72",
 	showHeader = false,
 	hideHeader = false,
+	wrap,
 	variant = "contained",
 	className,
 }: {
@@ -34,10 +36,13 @@ export function CodeViewer({
 	maxHeightClass?: string | null;
 	showHeader?: boolean;
 	hideHeader?: boolean;
+	wrap?: boolean;
 	variant?: "contained" | "flush";
 	className?: string;
 }) {
 	const t = useT();
+	const storeCodeWrap = useAppStore((state) => state.sessionWorkspace.codeWrap);
+	const effectiveWrap = wrap ?? storeCodeWrap;
 	const resolvedLanguage = useMemo(
 		() => inferCodeLanguage(filePath, language),
 		[filePath, language],
@@ -76,7 +81,9 @@ export function CodeViewer({
 				<pre
 					className={cn(
 						prismClass,
-						"m-0 min-w-full w-max py-2.5 font-mono text-[11.5px] leading-[1.55]",
+						effectiveWrap
+							? "m-0 w-full py-3 font-mono text-[12px] leading-[1.65]"
+							: "m-0 min-w-full w-max py-3 font-mono text-[12px] leading-[1.65]",
 					)}
 					style={style}
 				>
@@ -100,7 +107,7 @@ export function CodeViewer({
 								{...lineProps}
 								className={cn(
 									lineProps.className,
-									"flex px-2.5 hover:bg-hover/40",
+									"flex items-start px-3.5 hover:bg-hover/40",
 								)}
 							>
 								{showLineNumbers ? (
@@ -112,7 +119,13 @@ export function CodeViewer({
 										{lineNumber}
 									</span>
 								) : null}
-								<span className="whitespace-pre">
+								<span
+									className={
+										effectiveWrap
+											? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]"
+											: "whitespace-pre"
+									}
+								>
 									{line.map((token, tokenIdx) => {
 										const tokenProps = getTokenProps({ token });
 										return (
@@ -176,11 +189,21 @@ export function CodeViewer({
 				</div>
 			) : null}
 			{maxHeightClass ? (
-				<ScrollArea className={maxHeightClass} overflow="both">
+				<ScrollArea
+					className={maxHeightClass}
+					overflow={effectiveWrap ? "y" : "both"}
+				>
 					{body}
 				</ScrollArea>
 			) : (
-				<div className="w-full overflow-x-auto">{body}</div>
+				<div
+					className={cn(
+						"w-full",
+						effectiveWrap ? "overflow-x-hidden" : "overflow-x-auto",
+					)}
+				>
+					{body}
+				</div>
 			)}
 		</div>
 	);

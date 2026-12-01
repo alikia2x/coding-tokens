@@ -10,7 +10,7 @@ import {
 	ChevronRight,
 	PanelRightOpen,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
@@ -119,7 +119,7 @@ function buildTimeline(items: DetailItem[]): {
 	return { entries, reasoningCount, toolPairs, totalDurationMs };
 }
 
-function ReasoningTimelineStep({
+const ReasoningTimelineStep = memo(function ReasoningTimelineStep({
 	item,
 	harness,
 }: {
@@ -129,20 +129,19 @@ function ReasoningTimelineStep({
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
-	const inspectedId = useAppStore(
-		(state) => state.sessionWorkspace.inspectedTarget?.id ?? null,
+	const isInspected = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget?.id === item.id,
 	);
-	const isInspected = inspectedId === item.id;
 	const label =
 		item.durationMs && item.durationMs > 0
 			? t("session.thoughtFor", { duration: formatLatency(item.durationMs) })
 			: t("session.thought");
 
 	return (
-		<div className="py-0.5" data-item-id={item.id}>
+		<div data-item-id={item.id}>
 			<div
 				className={cn(
-					"group/row -mx-1 flex items-center gap-1.5 rounded-lg px-2 py-0.5 transition-colors hover:bg-hover/65",
+					"group/row flex items-center gap-1.5 rounded-lg px-2 py-0.5 transition-colors hover:bg-hover/65",
 					isInspected && "bg-active-surface text-foreground",
 				)}
 			>
@@ -152,7 +151,7 @@ function ReasoningTimelineStep({
 					onClick={() => setOpen((value) => !value)}
 					className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-[12px] text-muted-foreground outline-none hover:text-foreground"
 				>
-					<Brain className="size-3.5 shrink-0 text-muted-foreground/75" />
+					<Brain className="size-3.5 shrink-0 text-muted-foreground/65" />
 					<span
 						className={cn(
 							"truncate font-medium",
@@ -161,7 +160,7 @@ function ReasoningTimelineStep({
 					>
 						{label}
 					</span>
-					{item.durationMs && item.durationMs > 0 ? (
+					{item.durationMs && item.durationMs >= 1000 ? (
 						<span className="ml-auto font-mono text-[10px] text-muted-foreground/75 tabular">
 							{formatLatency(item.durationMs)}
 						</span>
@@ -209,9 +208,9 @@ function ReasoningTimelineStep({
 			) : null}
 		</div>
 	);
-}
+});
 
-function WorkToolStep({
+const WorkToolStep = memo(function WorkToolStep({
 	pair,
 	harness,
 	sessionCwd,
@@ -229,10 +228,10 @@ function WorkToolStep({
 	const [inlineOpen, setInlineOpen] = useState(false);
 	const [localRawIo, setLocalRawIo] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
-	const inspectedId = useAppStore(
-		(state) => state.sessionWorkspace.inspectedTarget?.id ?? null,
-	);
 	const { call, result, operations } = pair;
+	const isInspected = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget?.id === call.id,
+	);
 	const inputText = call.kind === "tool_call" ? call.inputText : null;
 	const outputText = result?.outputText ?? call.outputText ?? null;
 
@@ -258,7 +257,32 @@ function WorkToolStep({
 			Boolean(r.subagentHref),
 	);
 	const hasDetails = Boolean(inputText || outputText || hasStructured);
-	const isInspected = inspectedId === call.id;
+
+	const triggerInspect = useCallback(
+		(tab: "structured" | "raw" = "structured") => {
+			openInspector(
+				{
+					kind: "tool",
+					id: call.id,
+					harness,
+					call,
+					result,
+					operation: operations[0],
+					childSessions,
+				},
+				tab,
+			);
+		},
+		[openInspector, call, harness, result, operations, childSessions],
+	);
+
+	const handleRowClick = useCallback(() => {
+		if (settings.inspectorDefaultMode === "side") {
+			triggerInspect(showRawIo ? "raw" : "structured");
+		} else {
+			setInlineOpen((value) => !value);
+		}
+	}, [settings.inspectorDefaultMode, triggerInspect, showRawIo]);
 
 	const counts = new Map<string, number>();
 	const operationLines = resolvedOps.map((resolved, index) => {
@@ -276,37 +300,14 @@ function WorkToolStep({
 	});
 
 	if (!hasDetails && !primarySubagentHref) {
-		return <div className="-mx-1 px-1 py-0.5">{operationLines}</div>;
+		return <div className="px-2 py-0.5">{operationLines}</div>;
 	}
 
-	const triggerInspect = (tab: "structured" | "raw" = "structured") => {
-		openInspector(
-			{
-				kind: "tool",
-				id: call.id,
-				harness,
-				call,
-				result,
-				operation: operations[0],
-				childSessions,
-			},
-			tab,
-		);
-	};
-
-	const handleRowClick = () => {
-		if (settings.inspectorDefaultMode === "side") {
-			triggerInspect(showRawIo ? "raw" : "structured");
-		} else {
-			setInlineOpen((value) => !value);
-		}
-	};
-
 	return (
-		<div className="py-0.5" data-item-id={call.id}>
+		<div data-item-id={call.id}>
 			<div
 				className={cn(
-					"group/row -mx-1 flex items-center gap-1 rounded-lg px-2 py-0.5 transition-colors hover:bg-hover/65",
+					"group/row flex items-center gap-1 rounded-lg px-2 py-0.5 transition-colors hover:bg-hover/65",
 					isInspected && "bg-active-surface font-medium",
 				)}
 			>
@@ -362,9 +363,9 @@ function WorkToolStep({
 			) : null}
 		</div>
 	);
-}
+});
 
-export function TurnWorkGroup({
+export const TurnWorkGroup = memo(function TurnWorkGroup({
 	items,
 	harness,
 	sessionCwd,
@@ -425,12 +426,12 @@ export function TurnWorkGroup({
 			>
 				<ChevronRight
 					className={cn(
-						"size-3.5 shrink-0 text-muted-foreground/65 transition-transform duration-150",
+						"size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-150",
 						isOpen && "rotate-90",
 					)}
 				/>
 				<span className="truncate font-medium">{summaryLabel}</span>
-				<span className="ml-auto flex shrink-0 items-center gap-2 text-[10px] tabular text-muted-foreground/75">
+				<span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular text-muted-foreground/85">
 					<span>
 						{t("count.steps", {
 							count: stepCount,
@@ -453,7 +454,7 @@ export function TurnWorkGroup({
 					<ScrollArea
 						className={maxHeightClass}
 						overflow="y"
-						contentClassName="pr-2 space-y-0.5"
+						contentClassName="px-1.5 py-0.5 space-y-0.5"
 					>
 						{entries.map((entry) =>
 							entry.kind === "reasoning" ? (
@@ -478,4 +479,4 @@ export function TurnWorkGroup({
 			) : null}
 		</div>
 	);
-}
+});

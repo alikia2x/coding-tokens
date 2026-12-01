@@ -126,10 +126,12 @@ const { stripLineNumberPrefixes, parseSearchMatchesFallback } = await import(
 );
 const { CodeViewer } = await import("~/components/code/code-viewer");
 const { DiffViewer } = await import("~/components/code/diff-viewer");
-const { formatCompactSubagentTitle, formatDisplayPath } = await import(
-	"~/components/tool-renderers"
-);
+const { formatCalmTarget, formatCompactSubagentTitle, formatDisplayPath } =
+	await import("~/components/tool-renderers");
 const { TurnWorkGroup } = await import("~/components/work-group");
+const { TurnMinimap } = await import("~/components/turn-minimap");
+const { SessionList } = await import("~/components/sessions/session-list");
+const { SessionRoleBadge } = await import("~/components/session-role-badge");
 const { SessionsPage } = await import("~/pages/sessions");
 const { SessionDetailPage } = await import("~/pages/session-detail");
 const { SettingsPage } = await import("~/pages/settings");
@@ -595,20 +597,28 @@ describe("Workspace Redesign UI Suite", () => {
 		await sleep(80);
 
 		// Left SessionRail is visible by default
-		expect(
-			container.querySelector("aside[aria-label='Sessions']"),
-		).not.toBeNull();
-		// Right Inspector is closed by default
-		expect(container.querySelector("aside[aria-label='Inspector']")).toBeNull();
+		const leftRail = container.querySelector("aside[aria-label='Sessions']");
+		expect(leftRail).not.toBeNull();
+		expect(leftRail?.getAttribute("aria-hidden")).toBe("false");
+		// Right Inspector is closed by default (smoothly collapsed to 0px)
+		const initialInspector = container.querySelector(
+			"aside[aria-label='Inspector']",
+		);
+		expect(initialInspector?.getAttribute("aria-hidden")).toBe("true");
+		expect(initialInspector?.getAttribute("style")).toContain("0px");
 
-		// Collapse Left SessionRail
+		// Collapse Left SessionRail (from inside SessionRail header)
 		const collapseBtn = container.querySelector(
 			"button[aria-label='Hide session list']",
 		);
 		expect(collapseBtn).not.toBeNull();
 		click(collapseBtn);
 		await sleep(20);
-		expect(container.querySelector("aside[aria-label='Sessions']")).toBeNull();
+		expect(leftRail?.getAttribute("aria-hidden")).toBe("true");
+		expect(leftRail?.getAttribute("style")).toContain("0px");
+		expect(
+			container.querySelector("button[aria-label='Show session list']"),
+		).not.toBeNull();
 
 		// Expand WorkGroup and click tool step -> opens Right Inspector Sidebar
 		const workToggle = Array.from(
@@ -628,22 +638,9 @@ describe("Workspace Redesign UI Suite", () => {
 		const inspector = container.querySelector("aside[aria-label='Inspector']");
 		expect(inspector).not.toBeNull();
 		expect(inspector?.textContent).toContain("export const ok = true;");
-
-		// Expand width toggle switches inspector width cleanly
-		const expandWidthBtn = inspector?.querySelector(
-			"button[aria-label='Expand width']",
-		) as HTMLButtonElement | null;
-		expect(expandWidthBtn).not.toBeNull();
-		click(expandWidthBtn);
-		await sleep(20);
-		expect(inspector?.getAttribute("style")).toContain("700px");
-		const defaultWidthBtn = inspector?.querySelector(
-			"button[aria-label='Default width']",
-		) as HTMLButtonElement | null;
-		expect(defaultWidthBtn).not.toBeNull();
-		click(defaultWidthBtn);
-		await sleep(20);
-		expect(inspector?.getAttribute("style")).toContain("440px");
+		expect(
+			inspector?.querySelector("button[aria-label='Expand width']"),
+		).toBeNull();
 
 		// Previous step button navigates back to the reasoning item
 		const prevStepBtn = inspector?.querySelector(
@@ -1063,6 +1060,789 @@ describe("Workspace Redesign UI Suite", () => {
 		).toBe("Swarm Worker (verifier)");
 		expect(formatCompactSubagentTitle("Subagent: explorer", "explorer")).toBe(
 			"explorer",
+		);
+		expect(formatCalmTarget('{"focus":"Completing Stage 3"}')).toBe(
+			"Completing Stage 3",
+		);
+		expect(formatCalmTarget("`bun run typecheck`")).toBe("bun run typecheck");
+	});
+
+	test("TurnWorkGroup hides sub-second latency on timeline rows and splits two-tone file paths", async () => {
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						null,
+						React.createElement(TurnWorkGroup, {
+							items: [
+								{
+									id: "tool-fast",
+									order: 1,
+									turnId: "t1",
+									role: "assistant",
+									kind: "tool_call",
+									phase: "intermediate",
+									text: null,
+									name: "read_file",
+									inputText: null,
+									outputText: null,
+									toolCallId: "tc-1",
+									category: "read",
+									status: null,
+									truncated: false,
+									operations: [
+										{
+											verb: "read",
+											rawName: "read_file",
+											target: "app/components/sessions/session-rail.tsx",
+										},
+									],
+									timestamp: 1_700_000_000_000,
+									durationMs: 12,
+								},
+								{
+									id: "tool-slow",
+									order: 2,
+									turnId: "t1",
+									role: "assistant",
+									kind: "tool_call",
+									phase: "intermediate",
+									text: null,
+									name: "run_command",
+									inputText: null,
+									outputText: null,
+									toolCallId: "tc-2",
+									category: "command",
+									status: null,
+									truncated: false,
+									operations: [
+										{
+											verb: "command",
+											rawName: "run_command",
+											target: "bun run build",
+										},
+									],
+									timestamp: 1_700_000_002_000,
+									durationMs: 1450,
+								},
+							],
+						}),
+					),
+				),
+			),
+		);
+		await sleep(30);
+		const toggle = container.querySelector("button[aria-expanded]");
+		expect(toggle).not.toBeNull();
+		click(toggle);
+		await sleep(30);
+		const text = container.textContent ?? "";
+		expect(text).not.toContain("12ms");
+		expect(text).toContain("1.45s");
+		expect(text).toContain("app/components/sessions/");
+		expect(text).toContain("session-rail.tsx");
+	});
+
+	test("TurnMinimap opens hover preview popover and shifts sliding turn window cleanly on jump", async () => {
+		const makeTotals = (cost: number) => ({
+			sessions: 1,
+			messages: 2,
+			requests: 1,
+			inputTokens: 100,
+			outputTokens: 50,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			costUsd: cost,
+			estimatedRequests: 0,
+			unpricedRequests: 0,
+		});
+
+		const turns = Array.from({ length: 60 }, (_, i) => ({
+			id: `turn-${i}`,
+			index: i,
+			startedAt: 1_700_000_000_000 + i * 60_000,
+			endedAt: 1_700_000_030_000 + i * 60_000,
+			requests: 1,
+			totals: makeTotals(0.05),
+			models: ["gpt-5"],
+		}));
+
+		const items: DetailItem[] = turns.flatMap((turn, i) => [
+			{
+				id: `u-${i}`,
+				order: i * 2 + 1,
+				turnId: turn.id,
+				role: "user" as const,
+				kind: "message" as const,
+				phase: "unknown" as const,
+				text: `User prompt number ${i}`,
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				timestamp: turn.startedAt,
+				truncated: false,
+			},
+			{
+				id: `a-${i}`,
+				order: i * 2 + 2,
+				turnId: turn.id,
+				role: "assistant" as const,
+				kind: "message" as const,
+				phase: "final" as const,
+				text: `Assistant reply number ${i}`,
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				timestamp: turn.endedAt,
+				truncated: false,
+			},
+		]);
+
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/sessions/codex/long-1")) {
+				return new Response(
+					JSON.stringify({
+						summary: {
+							key: "codex:long-1",
+							harness: "codex",
+							sessionId: "long-1",
+							title: "Long Multi-Turn Session",
+							cwd: "/repo",
+							projectName: "repo",
+							models: ["gpt-5"],
+							startedAt: 1_700_000_000_000,
+							lastActivityAt: 1_700_001_500_000,
+							durationMs: 1_500_000,
+							totals: makeTotals(1.25),
+							isSubagent: false,
+							isReview: false,
+							hasTranscript: true,
+						},
+						stats: {
+							turns: turns.length,
+							toolCalls: 0,
+							commandCalls: 0,
+							readCalls: 0,
+							writeCalls: 0,
+							otherCalls: 0,
+							models: [{ model: "gpt-5", totals: makeTotals(1.25) }],
+						},
+						level: "agent_full",
+						items,
+						turns,
+						totalItems: items.length,
+						truncated: false,
+						warnings: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/sessions")) {
+				return new Response(
+					JSON.stringify({ indexedAt: 5000, warnings: [], sessions: [] }),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/sessions/codex/long-1"] },
+						React.createElement(
+							RangeProvider,
+							null,
+							React.createElement(
+								Routes,
+								null,
+								React.createElement(Route, {
+									path: "/sessions/:harness/:sessionId",
+									element: React.createElement(SessionDetailPage),
+								}),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		// Initially only first 8 turns are mounted (0..7)
+		expect(container.querySelector("[data-turn-index='0']")).not.toBeNull();
+		expect(container.querySelector("[data-turn-index='7']")).not.toBeNull();
+		expect(container.querySelector("[data-turn-index='30']")).toBeNull();
+
+		// Active group (0..11) is auto-expanded into individual dots; remaining groups are capsules
+		const minimapNav = container.querySelector(
+			"nav[aria-label='Jump to turn']",
+		);
+		expect(minimapNav).not.toBeNull();
+		expect(
+			minimapNav?.querySelector("button[data-minimap-dot='0']"),
+		).not.toBeNull();
+		expect(
+			minimapNav?.querySelector("button[data-minimap-dot='11']"),
+		).not.toBeNull();
+		expect(
+			minimapNav?.querySelector("button[data-minimap-dot='25']"),
+		).toBeNull();
+
+		// Hover group capsule 2 (turns 25-36) to reveal group turn list without session title
+		const group2Capsule = minimapNav?.querySelector(
+			"button[data-minimap-group='2']",
+		);
+		expect(group2Capsule).not.toBeNull();
+		group2Capsule?.dispatchEvent(
+			new win.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+		);
+		await sleep(30);
+
+		expect(minimapNav?.textContent).not.toContain("Long Multi-Turn Session");
+		expect(minimapNav?.textContent).toContain("Turns 25 - 36");
+		expect(minimapNav?.textContent).toContain("User prompt number 30");
+		expect(minimapNav?.textContent).not.toContain("User prompt number 0");
+
+		// Click turn 30 in the popover -> shifts sliding window around turn 30
+		const turn30Btn = minimapNav?.querySelector(
+			"button[data-minimap-pos='30']",
+		);
+		expect(turn30Btn).not.toBeNull();
+		click(turn30Btn);
+		await sleep(40);
+
+		expect(container.querySelector("[data-turn-index='30']")).not.toBeNull();
+		expect(container.querySelector("[data-turn-index='25']")).not.toBeNull();
+		expect(container.querySelector("[data-turn-index='0']")).toBeNull();
+		// No manual Load earlier turns button (bidirectional auto-load sentinel instead)
+		expect(container.textContent).not.toContain("Load earlier turns");
+
+		// Clicking collapsed group 4 capsule expands group 4 into individual dots
+		const group4Capsule = minimapNav?.querySelector(
+			"button[data-minimap-group='4']",
+		);
+		expect(group4Capsule).not.toBeNull();
+		click(group4Capsule);
+		await sleep(30);
+		expect(
+			minimapNav?.querySelector("button[data-minimap-dot='48']"),
+		).not.toBeNull();
+		expect(
+			minimapNav?.querySelector("button[data-minimap-group='4']"),
+		).toBeNull();
+	});
+
+	test("TurnMinimap renders ungrouped dots within capacity and shows scroll arrows only on track overflow", async () => {
+		const entries = Array.from({ length: 20 }, (_, i) => ({
+			id: `e-${i}`,
+			index: i,
+			startedAt: 1_700_000_000_000 + i * 60_000,
+			promptText: `Prompt ${i}`,
+		}));
+
+		root.render(
+			React.createElement(TurnMinimap, {
+				entries,
+				activeTurnIndex: 2,
+				onSelectTurn: () => {},
+			}),
+		);
+		await sleep(30);
+
+		const minimapNav = container.querySelector(
+			"nav[aria-label='Jump to turn']",
+		);
+		expect(minimapNav).not.toBeNull();
+		// 20 entries fits within default capacity -> all individual dots, zero capsules
+		expect(
+			minimapNav?.querySelectorAll("button[data-minimap-dot]").length,
+		).toBe(20);
+		expect(
+			minimapNav?.querySelectorAll("button[data-minimap-group]").length,
+		).toBe(0);
+		// Non-overflowing track renders NO scroll arrows at all
+		expect(
+			minimapNav?.querySelector("button[aria-label='Previous step']"),
+		).toBeNull();
+		expect(
+			minimapNav?.querySelector("button[aria-label='Next step']"),
+		).toBeNull();
+
+		// Hovering individual dot 5 opens compact turn preview without session title
+		const dot5 = minimapNav?.querySelector("button[data-minimap-dot='5']");
+		expect(dot5).not.toBeNull();
+		dot5?.dispatchEvent(
+			new win.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+		);
+		await sleep(20);
+		expect(minimapNav?.textContent).toContain("Turn 6");
+		expect(minimapNav?.textContent).toContain("Prompt 5");
+
+		// Simulate overflowing track -> arrows appear strictly for scrollable directions
+		const track = minimapNav?.querySelector("div.overflow-y-auto") as
+			| (HTMLDivElement & { scrollBy?: (opts: unknown) => void })
+			| null;
+		expect(track).not.toBeNull();
+		if (track) {
+			Object.defineProperty(track, "scrollHeight", {
+				value: 600,
+				configurable: true,
+			});
+			Object.defineProperty(track, "clientHeight", {
+				value: 240,
+				configurable: true,
+			});
+			Object.defineProperty(track, "scrollTop", {
+				value: 0,
+				writable: true,
+				configurable: true,
+			});
+			track.dispatchEvent(new win.Event("scroll") as unknown as Event);
+			await sleep(20);
+			expect(
+				minimapNav?.querySelector("button[aria-label='Previous step']"),
+			).toBeNull();
+			expect(
+				minimapNav?.querySelector("button[aria-label='Next step']"),
+			).not.toBeNull();
+
+			track.scrollTop = 100;
+			track.dispatchEvent(new win.Event("scroll") as unknown as Event);
+			await sleep(20);
+			expect(
+				minimapNav?.querySelector("button[aria-label='Previous step']"),
+			).not.toBeNull();
+			expect(
+				minimapNav?.querySelector("button[aria-label='Next step']"),
+			).not.toBeNull();
+		}
+	});
+
+	test("SessionRoleBadge renders a single non-redundant badge and omits when title matches role", async () => {
+		root.render(
+			React.createElement(
+				"div",
+				null,
+				React.createElement(SessionRoleBadge, {
+					isReview: false,
+					isSubagent: true,
+					subagentRole: "Monorepo Architect Writer",
+					title: "Monorepo Architect Writer",
+				}),
+				React.createElement(SessionRoleBadge, {
+					isReview: false,
+					isSubagent: true,
+					subagentRole: "verifier",
+					title: "Verify build and tests",
+				}),
+			),
+		);
+		await sleep(20);
+		expect(container.textContent).not.toContain("Monorepo Architect Writer");
+		expect(container.textContent).toContain("verifier");
+		expect(container.textContent).not.toContain("Subagent");
+	});
+
+	test("SessionList does not auto-inject or expand subagents when includeInternal is false", async () => {
+		const makeTotals = (cost: number) => ({
+			sessions: 1,
+			messages: 2,
+			requests: 1,
+			inputTokens: 100,
+			outputTokens: 50,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			costUsd: cost,
+			estimatedRequests: 0,
+			unpricedRequests: 0,
+		});
+
+		const parentSession = {
+			key: "codex:p-1",
+			harness: "codex" as const,
+			sessionId: "p-1",
+			title: "Parent Architecture Task",
+			cwd: "/repo",
+			projectName: "repo",
+			models: ["gpt-5"],
+			startedAt: 1000,
+			lastActivityAt: 5000,
+			durationMs: 4000,
+			totals: makeTotals(1.2),
+			isSubagent: false,
+			isReview: false,
+			hasTranscript: true,
+		};
+		const childSession = {
+			key: "codex:sub-99",
+			harness: "codex" as const,
+			sessionId: "sub-99",
+			parentSessionId: "p-1",
+			title: "Subagent: Swarm Worker (verifier)",
+			cwd: "/repo",
+			projectName: "repo",
+			models: ["gpt-5"],
+			startedAt: 2000,
+			lastActivityAt: 4000,
+			durationMs: 2000,
+			totals: makeTotals(0.3),
+			isSubagent: true,
+			isReview: false,
+			subagentRole: "verifier",
+			hasTranscript: true,
+		};
+
+		// First verify SessionList does not inject or auto-expand subagents when includeInternal is false
+		const queryClient = createClient();
+		const childrenMap = new Map([["codex:p-1", [childSession]]]);
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						null,
+						React.createElement(SessionList, {
+							loading: false,
+							filtered: [parentSession],
+							groups: null,
+							expandedGroups: new Set<string>(),
+							forceExpand: false,
+							snippets: {},
+							terms: [],
+							hasFilters: false,
+							includeInternal: false,
+							childrenByParentKey: childrenMap,
+							onToggleGroup: () => {},
+							onClearFilters: () => {},
+						}),
+					),
+				),
+			),
+		);
+		await sleep(30);
+		expect(container.textContent).toContain("Parent Architecture Task");
+		expect(container.textContent).not.toContain("Swarm Worker");
+		expect(
+			container.querySelector("button[aria-label='Subagents']"),
+		).toBeNull();
+	});
+
+	test("SessionRail supports 1:1 drag resize without subagents and InspectorSidebar toggles wrapLines cleanly", async () => {
+		const makeTotals = (cost: number) => ({
+			sessions: 1,
+			messages: 2,
+			requests: 1,
+			inputTokens: 100,
+			outputTokens: 50,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			costUsd: cost,
+			estimatedRequests: 0,
+			unpricedRequests: 0,
+		});
+
+		const parentSession = {
+			key: "codex:p-1",
+			harness: "codex" as const,
+			sessionId: "p-1",
+			title: "Parent Architecture Task",
+			cwd: "/repo",
+			projectName: "repo",
+			models: ["gpt-5"],
+			startedAt: 1000,
+			lastActivityAt: 5000,
+			durationMs: 4000,
+			totals: makeTotals(1.2),
+			isSubagent: false,
+			isReview: false,
+			hasTranscript: true,
+		};
+		const childSession = {
+			key: "codex:sub-99",
+			harness: "codex" as const,
+			sessionId: "sub-99",
+			parentSessionId: "p-1",
+			title: "Subagent: Swarm Worker (verifier)",
+			cwd: "/repo",
+			projectName: "repo",
+			models: ["gpt-5"],
+			startedAt: 2000,
+			lastActivityAt: 4000,
+			durationMs: 2000,
+			totals: makeTotals(0.3),
+			isSubagent: true,
+			isReview: false,
+			subagentRole: "verifier",
+			hasTranscript: true,
+		};
+
+		const queryClient = createClient();
+
+		// Test SessionRail + InspectorSidebar drag resize + WrapText toggle
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/sessions/codex/p-1")) {
+				return new Response(
+					JSON.stringify({
+						summary: parentSession,
+						stats: {
+							turns: 1,
+							toolCalls: 1,
+							commandCalls: 0,
+							readCalls: 1,
+							writeCalls: 0,
+							otherCalls: 0,
+							models: [{ model: "gpt-5", totals: makeTotals(1.2) }],
+						},
+						level: "agent_full",
+						items: [
+							{
+								id: "tc-wrap",
+								order: 1,
+								turnId: "t1",
+								role: "tool",
+								kind: "tool_call",
+								phase: "intermediate",
+								text: null,
+								name: "read_file",
+								inputText: '{"path":"src/long.ts"}',
+								outputText: `1: const veryLongLine = "${"x".repeat(120)}";`,
+								toolCallId: "call-wrap",
+								category: "read",
+								status: null,
+								operations: [
+									{
+										verb: "read",
+										rawName: "read_file",
+										target: "src/long.ts",
+										detailKind: "file_read",
+										filePath: "src/long.ts",
+										contentPreview: `1: const veryLongLine = "${"x".repeat(120)}";`,
+									},
+								],
+								timestamp: 2000,
+								durationMs: 41,
+								truncated: false,
+							},
+						],
+						turns: [
+							{
+								id: "t1",
+								index: 0,
+								startedAt: 1000,
+								endedAt: 3000,
+								requests: 1,
+								totals: makeTotals(1.2),
+								models: ["gpt-5"],
+							},
+						],
+						childSessions: [
+							{
+								key: "codex:sub-99",
+								harness: "codex",
+								sessionId: "sub-99",
+								title: "Subagent: Swarm Worker (verifier)",
+								isSubagent: true,
+								isReview: false,
+								subagentRole: "verifier",
+								startedAt: 2000,
+								lastActivityAt: 4000,
+								totals: makeTotals(0.3),
+								hasTranscript: true,
+							},
+						],
+						totalItems: 1,
+						truncated: false,
+						warnings: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/sessions")) {
+				return new Response(
+					JSON.stringify({
+						indexedAt: 5000,
+						warnings: [],
+						sessions: [parentSession, childSession],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/sessions/codex/p-1"] },
+						React.createElement(
+							RangeProvider,
+							null,
+							React.createElement(
+								Routes,
+								null,
+								React.createElement(Route, {
+									path: "/sessions/:harness/:sessionId",
+									element: React.createElement(SessionDetailPage),
+								}),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		const leftRail = container.querySelector(
+			"aside[aria-label='Sessions']",
+		) as HTMLElement | null;
+		expect(leftRail).not.toBeNull();
+		expect(leftRail?.getAttribute("style")).toContain("260px");
+		// Subagents are NOT auto-injected or expanded inside SessionRail
+		expect(leftRail?.textContent).not.toContain("Swarm Worker");
+
+		// Drag-resize SessionRail handle
+		const railHandle = leftRail?.querySelector(
+			"hr[aria-orientation='vertical']",
+		);
+		expect(railHandle).not.toBeNull();
+		railHandle?.dispatchEvent(
+			new win.PointerEvent("pointerdown", {
+				bubbles: true,
+				clientX: 260,
+				pointerId: 1,
+			}) as unknown as Event,
+		);
+		await sleep(10);
+		expect(leftRail?.className).toContain("transition-none");
+		window.dispatchEvent(
+			new win.PointerEvent("pointermove", {
+				bubbles: true,
+				clientX: 340,
+				pointerId: 1,
+			}) as unknown as Event,
+		);
+		await sleep(10);
+		expect(useAppStore.getState().sessionWorkspace.leftSidebarWidth).toBe(340);
+		expect(leftRail?.getAttribute("style")).toContain("340px");
+		window.dispatchEvent(
+			new win.PointerEvent("pointerup", {
+				bubbles: true,
+				pointerId: 1,
+			}) as unknown as Event,
+		);
+		await sleep(10);
+
+		// Expand TurnWorkGroup, then open InspectorSidebar via the read_file tool row
+		const workToggle = Array.from(
+			container.querySelectorAll("button[aria-expanded]"),
+		).find((b) => b.textContent?.includes("Read files"));
+		expect(workToggle).toBeDefined();
+		click(workToggle);
+		await sleep(30);
+
+		const readBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+			b.textContent?.includes("src/long.ts"),
+		);
+		expect(readBtn).toBeDefined();
+		click(readBtn);
+		await sleep(40);
+
+		const inspector = container.querySelector(
+			"aside[aria-label='Inspector']",
+		) as HTMLElement | null;
+		expect(inspector).not.toBeNull();
+		// Decluttered header: no latency badge "41ms" or "1 / 1" counter clutter
+		expect(inspector?.textContent).not.toContain("41ms");
+		expect(inspector?.textContent).not.toContain("1 / 1");
+
+		// Structured tab has crisp active token class
+		const structuredTab = Array.from(
+			inspector?.querySelectorAll("button") ?? [],
+		).find((b) => b.textContent?.trim() === "Structured");
+		expect(structuredTab?.className).toContain("bg-tab-active");
+
+		// Wrap lines toggle switches CodeViewer between wrapped and unwrapped
+		const wrapBtn = inspector?.querySelector(
+			"button[aria-label='Wrap lines']",
+		) as HTMLButtonElement | null;
+		expect(wrapBtn).not.toBeNull();
+		expect(wrapBtn?.getAttribute("aria-pressed")).toBe("true");
+		expect(inspector?.innerHTML).toContain("whitespace-pre-wrap");
+
+		click(wrapBtn);
+		await sleep(20);
+		expect(wrapBtn?.getAttribute("aria-pressed")).toBe("false");
+		expect(inspector?.innerHTML).not.toContain("whitespace-pre-wrap");
+
+		// Drag-resize InspectorSidebar handle
+		const inspectorHandle = inspector?.querySelector(
+			"hr[aria-orientation='vertical']",
+		);
+		expect(inspectorHandle).not.toBeNull();
+		inspectorHandle?.dispatchEvent(
+			new win.PointerEvent("pointerdown", {
+				bubbles: true,
+				clientX: 900,
+				pointerId: 2,
+			}) as unknown as Event,
+		);
+		await sleep(10);
+		expect(inspector?.className).toContain("transition-none");
+		window.dispatchEvent(
+			new win.PointerEvent("pointermove", {
+				bubbles: true,
+				clientX: 780,
+				pointerId: 2,
+			}) as unknown as Event,
+		);
+		await sleep(10);
+		expect(useAppStore.getState().sessionWorkspace.inspectorWidth).toBe(560);
+		expect(inspector?.getAttribute("style")).toContain("560px");
+		window.dispatchEvent(
+			new win.PointerEvent("pointerup", {
+				bubbles: true,
+				pointerId: 2,
+			}) as unknown as Event,
 		);
 	});
 });

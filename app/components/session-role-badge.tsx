@@ -6,35 +6,38 @@ export function SessionRoleBadge({
 	isSubagent,
 	subagentRole,
 	subagentType,
+	title,
 }: {
 	isReview: boolean;
 	isSubagent: boolean;
 	subagentRole?: string | null;
 	subagentType?: string | null;
+	title?: string | null;
 }) {
 	const t = useT();
-	const roleLabel = subagentRole || subagentType || null;
 	if (!isReview && !isSubagent) return null;
+
+	const roleLabel = subagentRole?.trim() || subagentType?.trim() || null;
+	if (roleLabel && title) {
+		const normalizedTitle = title
+			.replace(/^(?:Subagent|Review)\s*:\s*/iu, "")
+			.trim()
+			.toLowerCase();
+		if (normalizedTitle === roleLabel.toLowerCase()) {
+			return null;
+		}
+	}
+
+	const label =
+		roleLabel || (isReview ? t("session.review") : t("session.subagent"));
+
 	return (
-		<span className="inline-flex items-center gap-1">
-			{isReview ? (
-				<Badge variant="subtle" className="rounded-md px-1.5 py-0 text-[9.5px]">
-					{t("session.review")}
-				</Badge>
-			) : (
-				<Badge variant="subtle" className="rounded-md px-1.5 py-0 text-[9.5px]">
-					{t("session.subagent")}
-				</Badge>
-			)}
-			{roleLabel ? (
-				<Badge
-					variant="secondary"
-					className="max-w-32 truncate rounded-md px-1.5 py-0 font-mono text-[9.5px]"
-					title={roleLabel}
-				>
-					{roleLabel}
-				</Badge>
-			) : null}
-		</span>
+		<Badge
+			variant="subtle"
+			className="max-w-36 shrink-0 rounded-md px-1.5 py-0 text-[10px] font-medium"
+			title={label}
+		>
+			<span className="min-w-0 truncate">{label}</span>
+		</Badge>
 	);
 }

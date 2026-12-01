@@ -5,6 +5,7 @@ import { Highlight } from "prism-react-renderer";
 import { useMemo, useState } from "react";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { useT } from "~/lib/i18n";
+import { useAppStore } from "~/lib/store";
 import { APP_PRISM_THEME, inferCodeLanguage } from "./code-utils";
 
 interface DiffRow {
@@ -250,15 +251,20 @@ function HighlightedDiffLine({
 	language,
 	inlineHighlight,
 	type,
+	wrap,
 }: {
 	text: string;
 	language: string;
 	inlineHighlight?: Array<{ text: string; changed: boolean }>;
 	type: DiffRow["type"];
+	wrap: boolean;
 }) {
+	const wrapClass = wrap
+		? "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]"
+		: "whitespace-pre";
 	if (inlineHighlight && inlineHighlight.length > 0) {
 		return (
-			<span className="whitespace-pre">
+			<span className={wrapClass}>
 				{inlineHighlight.map((part, idx) => (
 					<span
 						// biome-ignore lint/suspicious/noArrayIndexKey: static diff segment
@@ -287,7 +293,7 @@ function HighlightedDiffLine({
 			{({ tokens, getTokenProps }) => {
 				const lineTokens = tokens[0] ?? [];
 				return (
-					<span className="whitespace-pre">
+					<span className={wrapClass}>
 						{text.length === 0
 							? ""
 							: lineTokens.map((token, idx) => {
@@ -317,6 +323,7 @@ export function DiffViewer({
 	onModeChange,
 	hideHeader = false,
 	maxHeightClass = "max-h-72",
+	wrap,
 	variant = "contained",
 	className,
 }: {
@@ -329,10 +336,13 @@ export function DiffViewer({
 	onModeChange?: (mode: "unified" | "split") => void;
 	hideHeader?: boolean;
 	maxHeightClass?: string | null;
+	wrap?: boolean;
 	variant?: "contained" | "flush";
 	className?: string;
 }) {
 	const t = useT();
+	const storeCodeWrap = useAppStore((state) => state.sessionWorkspace.codeWrap);
+	const effectiveWrap = wrap ?? storeCodeWrap;
 	const [internalMode, setInternalMode] = useState<"unified" | "split">(
 		defaultMode,
 	);
@@ -365,7 +375,12 @@ export function DiffViewer({
 
 	const content =
 		mode === "split" ? (
-			<div className="min-w-full w-max py-2 font-mono text-[11px] leading-[1.5]">
+			<div
+				className={cn(
+					"py-3 font-mono text-[11.5px] leading-[1.65]",
+					effectiveWrap ? "w-full" : "min-w-full w-max",
+				)}
+			>
 				{splitRows.map((pair, idx) => {
 					if (pair.left?.type === "hunk") {
 						return (
@@ -382,10 +397,15 @@ export function DiffViewer({
 						<div
 							// biome-ignore lint/suspicious/noArrayIndexKey: split diff row
 							key={idx}
-							className="grid grid-cols-[minmax(280px,1fr)_minmax(280px,1fr)] divide-x divide-border/50"
+							className={cn(
+								"grid divide-x divide-border/50",
+								effectiveWrap
+									? "grid-cols-2"
+									: "grid-cols-[minmax(280px,1fr)_minmax(280px,1fr)]",
+							)}
 						>
 							<div
-								className="flex px-2"
+								className="flex min-w-0 items-start px-2"
 								style={
 									pair.left?.type === "del"
 										? { backgroundColor: "var(--diff-del-bg)" }
@@ -404,11 +424,12 @@ export function DiffViewer({
 										language={resolvedLanguage}
 										inlineHighlight={pair.left.inlineHighlight}
 										type={pair.left.type}
+										wrap={effectiveWrap}
 									/>
 								) : null}
 							</div>
 							<div
-								className="flex px-2"
+								className="flex min-w-0 items-start px-2"
 								style={
 									pair.right?.type === "add"
 										? { backgroundColor: "var(--diff-add-bg)" }
@@ -427,6 +448,7 @@ export function DiffViewer({
 										language={resolvedLanguage}
 										inlineHighlight={pair.right.inlineHighlight}
 										type={pair.right.type}
+										wrap={effectiveWrap}
 									/>
 								) : null}
 							</div>
@@ -435,7 +457,12 @@ export function DiffViewer({
 				})}
 			</div>
 		) : (
-			<div className="min-w-full w-max py-2 font-mono text-[11px] leading-[1.5]">
+			<div
+				className={cn(
+					"py-3 font-mono text-[11.5px] leading-[1.65]",
+					effectiveWrap ? "w-full" : "min-w-full w-max",
+				)}
+			>
 				{rows.map((row, idx) => {
 					if (row.type === "hunk") {
 						return (
@@ -452,7 +479,7 @@ export function DiffViewer({
 						<div
 							// biome-ignore lint/suspicious/noArrayIndexKey: diff row
 							key={idx}
-							className="flex px-2"
+							className="flex items-start px-2"
 							style={
 								row.type === "add"
 									? { backgroundColor: "var(--diff-add-bg)" }
@@ -484,6 +511,7 @@ export function DiffViewer({
 								language={resolvedLanguage}
 								inlineHighlight={row.inlineHighlight}
 								type={row.type}
+								wrap={effectiveWrap}
 							/>
 						</div>
 					);
@@ -535,14 +563,14 @@ export function DiffViewer({
 						</span>
 					</div>
 					{allowSplit ? (
-						<div className="inline-flex shrink-0 items-center rounded-lg bg-background/75 p-0.5 text-[10px]">
+						<div className="inline-flex shrink-0 items-center rounded-lg bg-surface p-0.5 text-[10px]">
 							<button
 								type="button"
 								onClick={() => setMode("unified")}
 								className={cn(
 									"rounded-md px-2 py-0.5 transition-colors",
 									mode === "unified"
-										? "bg-card font-medium text-foreground shadow-2xs"
+										? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 										: "text-muted-foreground hover:text-foreground",
 								)}
 							>
@@ -554,7 +582,7 @@ export function DiffViewer({
 								className={cn(
 									"rounded-md px-2 py-0.5 transition-colors",
 									mode === "split"
-										? "bg-card font-medium text-foreground shadow-2xs"
+										? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 										: "text-muted-foreground hover:text-foreground",
 								)}
 							>
@@ -565,11 +593,21 @@ export function DiffViewer({
 				</div>
 			) : null}
 			{maxHeightClass ? (
-				<ScrollArea className={maxHeightClass} overflow="both">
+				<ScrollArea
+					className={maxHeightClass}
+					overflow={effectiveWrap ? "y" : "both"}
+				>
 					{content}
 				</ScrollArea>
 			) : (
-				<div className="w-full overflow-x-auto">{content}</div>
+				<div
+					className={cn(
+						"w-full",
+						effectiveWrap ? "overflow-x-hidden" : "overflow-x-auto",
+					)}
+				>
+					{content}
+				</div>
 			)}
 		</div>
 	);

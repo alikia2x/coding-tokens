@@ -65,7 +65,7 @@ export const VERB_LABEL_KEYS: Partial<Record<ToolVerb, TranslationKey>> = {
 const FILE_VERBS = new Set<ToolVerb>(["read", "edit", "write", "list"]);
 
 export function IconForVerb({ verb }: { verb: ToolVerb }) {
-	const cls = "size-3.5 shrink-0 text-muted-foreground/80";
+	const cls = "size-3.5 shrink-0 text-muted-foreground/65";
 	switch (verb) {
 		case "read":
 			return <FileText className={cls} />;
@@ -167,6 +167,84 @@ export function formatCompactSubagentTitle(
 		return role;
 	}
 	return stripped || title;
+}
+
+export function formatCalmTarget(rawTarget: string): string {
+	if (!rawTarget) return rawTarget;
+	const collapsed = rawTarget.replace(/\s+/gu, " ").trim();
+	if (collapsed.startsWith("{") && collapsed.endsWith("}")) {
+		try {
+			const parsed = JSON.parse(collapsed) as Record<string, unknown>;
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				const preferred = [
+					"focus",
+					"action",
+					"name",
+					"text",
+					"command",
+					"query",
+					"path",
+				]
+					.map((k) => parsed[k])
+					.find(
+						(v): v is string => typeof v === "string" && v.trim().length > 0,
+					);
+				if (preferred) {
+					return preferred.replace(/\s+/gu, " ").trim();
+				}
+			}
+		} catch {}
+	}
+	return collapsed.replace(/^`([^`]+)`$/u, "$1");
+}
+
+export function splitPathSegments(path: string): {
+	dir: string;
+	base: string;
+} {
+	const normalized = path.replace(/\\/gu, "/");
+	const idx = normalized.lastIndexOf("/");
+	if (idx < 0) return { dir: "", base: normalized };
+	return {
+		dir: normalized.slice(0, idx + 1),
+		base: normalized.slice(idx + 1),
+	};
+}
+
+export function TwoTonePath({
+	path,
+	className,
+	dirClassName,
+	baseClassName,
+}: {
+	path: string;
+	className?: string;
+	dirClassName?: string;
+	baseClassName?: string;
+}) {
+	const { dir, base } = splitPathSegments(path);
+	return (
+		<span className={cn("inline-flex min-w-0 items-baseline", className)}>
+			{dir ? (
+				<span
+					className={cn(
+						"min-w-0 truncate font-mono text-[11px] text-muted-foreground/60",
+						dirClassName,
+					)}
+				>
+					{dir}
+				</span>
+			) : null}
+			<span
+				className={cn(
+					"shrink-0 font-mono text-[11.5px] font-medium text-foreground",
+					baseClassName,
+				)}
+			>
+				{base}
+			</span>
+		</span>
+	);
 }
 
 export function fallbackOperation(call: DetailItem): ToolOperation {
@@ -525,7 +603,7 @@ export function ToolRowLine({
 	const labelKey = VERB_LABEL_KEYS[op.verb];
 	const actionLabel = labelKey ? t(labelKey) : op.rawName;
 	const isFile = FILE_VERBS.has(op.verb);
-	const hasDuration = Boolean(durationMs && durationMs > 0);
+	const hasDuration = Boolean(durationMs && durationMs >= 1000);
 	const subagentRole =
 		detailKind === "subagent"
 			? (matchedChild?.subagentRole ??
@@ -544,7 +622,7 @@ export function ToolRowLine({
 			? formatCompactSubagentTitle(rawTarget, subagentRole)
 			: isFile
 				? formatDisplayPath(rawTarget, sessionCwd)
-				: rawTarget;
+				: formatCalmTarget(rawTarget);
 	const showTargetText =
 		Boolean(displayTarget) &&
 		!(
@@ -558,7 +636,7 @@ export function ToolRowLine({
 			: op.meta;
 
 	return (
-		<div className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-[12px]">
+		<div className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-[12px]">
 			<IconForVerb verb={op.verb} />
 			<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
 			{subagentRole ? (
@@ -567,16 +645,21 @@ export function ToolRowLine({
 				</span>
 			) : null}
 			{showTargetText ? (
-				<span
-					className={
-						isFile
-							? "min-w-0 truncate text-foreground/90 underline decoration-border/70 underline-offset-2"
-							: "min-w-0 truncate font-mono text-[11px] text-foreground/85"
-					}
-					title={op.fullTarget ?? filePath ?? rawTarget}
-				>
-					{displayTarget}
-				</span>
+				isFile ? (
+					<span
+						className="min-w-0 flex-1 truncate"
+						title={op.fullTarget ?? filePath ?? rawTarget}
+					>
+						<TwoTonePath path={displayTarget} className="max-w-full" />
+					</span>
+				) : (
+					<span
+						className="min-w-0 truncate font-mono text-[11px] text-foreground/85"
+						title={op.fullTarget ?? filePath ?? rawTarget}
+					>
+						{displayTarget}
+					</span>
+				)
 			) : null}
 			{detailKind === "file_read" && lineRange ? (
 				<span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">

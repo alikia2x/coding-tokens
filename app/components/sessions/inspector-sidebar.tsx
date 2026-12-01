@@ -4,9 +4,7 @@ import {
 	ChevronDown,
 	ChevronUp,
 	Code2,
-	Maximize2,
-	Minimize2,
-	PanelRightClose,
+	WrapText,
 	Wrench,
 	X,
 } from "lucide-react";
@@ -16,12 +14,14 @@ import remarkGfm from "remark-gfm";
 import { CodeViewer } from "~/components/code/code-viewer";
 import { CopyButton } from "~/components/copy-button";
 import {
+	formatCalmTarget,
 	formatDisplayPath,
 	IconForVerb,
 	parseInputObject,
 	resolveOperation,
 	StructuredOpBody,
 	ToolPayloadDrawer,
+	TwoTonePath,
 	VERB_LABEL_KEYS,
 } from "~/components/tool-renderers";
 import { Button } from "~/components/ui/button";
@@ -31,21 +31,19 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
-import { formatDateTime, formatLatency } from "~/lib/format";
 import { useT } from "~/lib/i18n";
-import { useAppStore } from "~/lib/store";
+import {
+	INSPECTOR_MAX_WIDTH,
+	INSPECTOR_MIN_WIDTH,
+	useAppStore,
+} from "~/lib/store";
 
 const REMARK_PLUGINS = [remarkGfm];
-const DEFAULT_WIDTH = 440;
-const WIDE_WIDTH = 700;
-const MIN_WIDTH = 360;
-const MAX_WIDTH = 860;
 
 export function InspectorSidebar({
 	sessionCwd,
 	canStepPrev = false,
 	canStepNext = false,
-	stepPositionLabel = null,
 	onStep,
 }: {
 	sessionCwd?: string | null;
@@ -56,14 +54,18 @@ export function InspectorSidebar({
 }) {
 	const t = useT();
 	const open = useAppStore((state) => state.sessionWorkspace.inspectorOpen);
+	const width = useAppStore((state) => state.sessionWorkspace.inspectorWidth);
 	const tab = useAppStore((state) => state.sessionWorkspace.inspectorTab);
+	const codeWrap = useAppStore((state) => state.sessionWorkspace.codeWrap);
 	const target = useAppStore((state) => state.sessionWorkspace.inspectedTarget);
 	const closeInspector = useAppStore((state) => state.closeInspector);
 	const setInspectorTab = useAppStore((state) => state.setInspectorTab);
+	const setInspectorWidth = useAppStore((state) => state.setInspectorWidth);
+	const toggleCodeWrap = useAppStore((state) => state.toggleCodeWrap);
 
-	const [width, setWidth] = useState(DEFAULT_WIDTH);
 	const [dragging, setDragging] = useState(false);
 	const [diffMode, setDiffMode] = useState<"unified" | "split">("unified");
+	const asideRef = useRef<HTMLElement>(null);
 	const dragStartRef = useRef<{ x: number; startWidth: number } | null>(null);
 
 	useEffect(() => {
@@ -73,15 +75,23 @@ export function InspectorSidebar({
 
 	useEffect(() => {
 		if (!dragging) return;
+		const prevUserSelect = document.body.style.userSelect;
+		const prevCursor = document.body.style.cursor;
+		document.body.style.userSelect = "none";
+		document.body.style.cursor = "col-resize";
+
 		const onMove = (event: PointerEvent) => {
 			const drag = dragStartRef.current;
 			if (!drag) return;
 			const delta = drag.x - event.clientX;
 			const next = Math.min(
-				MAX_WIDTH,
-				Math.max(MIN_WIDTH, drag.startWidth + delta),
+				INSPECTOR_MAX_WIDTH,
+				Math.max(INSPECTOR_MIN_WIDTH, drag.startWidth + delta),
 			);
-			setWidth(next);
+			if (asideRef.current) {
+				asideRef.current.style.width = `${next}px`;
+			}
+			setInspectorWidth(next);
 		};
 		const onUp = () => {
 			setDragging(false);
@@ -89,11 +99,15 @@ export function InspectorSidebar({
 		};
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onUp);
 		return () => {
+			document.body.style.userSelect = prevUserSelect;
+			document.body.style.cursor = prevCursor;
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
 		};
-	}, [dragging]);
+	}, [dragging, setInspectorWidth]);
 
 	const toolResolution = useMemo(() => {
 		if (target?.kind !== "tool") return null;
@@ -140,8 +154,6 @@ export function InspectorSidebar({
 		);
 	}, [target, tab, toolResolution]);
 
-	if (!open) return null;
-
 	const singleResolved =
 		toolResolution?.resolvedOps.length === 1
 			? toolResolution.resolvedOps[0]
@@ -156,58 +168,91 @@ export function InspectorSidebar({
 			singleResolved.diff.replacementPreview)
 			? singleResolved.diff
 			: null;
-	const isWide = width >= 580;
 
-	const { headerTitle, fullHeaderTitle } = (() => {
+	const { actionPrefix, pathTitle, headerTitle, fullHeaderTitle } = (() => {
 		if (!target) {
 			const label = t("inspector.title");
-			return { headerTitle: label, fullHeaderTitle: label };
+			return {
+				actionPrefix: "",
+				pathTitle: null as string | null,
+				headerTitle: label,
+				fullHeaderTitle: label,
+			};
 		}
 		if (target.kind === "tool") {
 			const first = toolResolution?.resolvedOps[0];
 			const firstOp = first?.op;
 			if (!firstOp) {
 				const fallback = target.call.name ?? t("inspector.title");
-				return { headerTitle: fallback, fullHeaderTitle: fallback };
+				return {
+					actionPrefix: "",
+					pathTitle: null,
+					headerTitle: fallback,
+					fullHeaderTitle: fallback,
+				};
 			}
 			const verbKey = VERB_LABEL_KEYS[firstOp.verb];
 			const action = verbKey ? t(verbKey) : firstOp.rawName;
 			const rawTarget = first.filePath ?? firstOp.target;
+			const isFileTarget = Boolean(
+				first.filePath &&
+					(first.detailKind === "file_read" ||
+						first.detailKind === "file_edit" ||
+						first.detailKind === "file_write" ||
+						firstOp.verb === "list"),
+			);
 			const compactTarget = rawTarget
-				? formatDisplayPath(rawTarget, sessionCwd)
+				? isFileTarget
+					? formatDisplayPath(rawTarget, sessionCwd)
+					: formatCalmTarget(rawTarget)
 				: "";
 			return {
+				actionPrefix: action,
+				pathTitle: isFileTarget && compactTarget ? compactTarget : null,
 				headerTitle: compactTarget ? `${action} ${compactTarget}` : action,
 				fullHeaderTitle: rawTarget ? `${action} ${rawTarget}` : action,
 			};
 		}
 		if (target.item.kind === "reasoning") {
 			const label = t("session.thought");
-			return { headerTitle: label, fullHeaderTitle: label };
+			return {
+				actionPrefix: "",
+				pathTitle: null,
+				headerTitle: label,
+				fullHeaderTitle: label,
+			};
 		}
 		if (target.item.role === "system") {
 			const label = t("session.system");
-			return { headerTitle: label, fullHeaderTitle: label };
+			return {
+				actionPrefix: "",
+				pathTitle: null,
+				headerTitle: label,
+				fullHeaderTitle: label,
+			};
 		}
 		if (target.item.role === "developer") {
 			const label = t("session.developer");
-			return { headerTitle: label, fullHeaderTitle: label };
+			return {
+				actionPrefix: "",
+				pathTitle: null,
+				headerTitle: label,
+				fullHeaderTitle: label,
+			};
 		}
 		const other = t("common.other");
-		return { headerTitle: other, fullHeaderTitle: other };
+		return {
+			actionPrefix: "",
+			pathTitle: null,
+			headerTitle: other,
+			fullHeaderTitle: other,
+		};
 	})();
-
-	const timestamp =
-		target?.kind === "tool"
-			? target.call.timestamp
-			: target?.kind === "item"
-				? target.item.timestamp
-				: null;
 
 	const content = (
 		<div className="flex h-full min-h-0 flex-col bg-background">
-			<div className="flex h-11 shrink-0 items-center gap-1.5 px-3.5">
-				<span className="shrink-0 text-muted-foreground">
+			<div className="flex min-h-11 shrink-0 items-center gap-1.5 border-b border-border-subtle/50 px-3.5 py-2">
+				<span className="shrink-0 text-muted-foreground/75">
 					{target?.kind === "tool" && toolResolution?.resolvedOps[0] ? (
 						<IconForVerb verb={toolResolution.resolvedOps[0].op.verb} />
 					) : target?.kind === "item" && target.item.kind === "reasoning" ? (
@@ -216,106 +261,78 @@ export function InspectorSidebar({
 						<Wrench className="size-3.5" />
 					)}
 				</span>
-				<span
-					className="min-w-0 flex-1 truncate text-[12.5px] font-medium"
-					title={fullHeaderTitle}
-				>
-					{headerTitle}
-				</span>
-				{target?.kind === "tool" && target.call.durationMs ? (
-					<span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
-						{formatLatency(target.call.durationMs)}
-					</span>
-				) : null}
-
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							onClick={() => setWidth(isWide ? DEFAULT_WIDTH : WIDE_WIDTH)}
-							aria-label={
-								isWide
-									? t("inspector.defaultWidth")
-									: t("inspector.expandWidth")
-							}
-							className="hidden shrink-0 text-muted-foreground hover:text-foreground lg:inline-flex"
-						>
-							{isWide ? (
-								<Minimize2 className="size-3.5" />
-							) : (
-								<Maximize2 className="size-3.5" />
-							)}
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">
-						{isWide ? t("inspector.defaultWidth") : t("inspector.expandWidth")}
-					</TooltipContent>
-				</Tooltip>
-
-				{onStep ? (
-					<div className="flex shrink-0 items-center gap-0.5">
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon-xs"
-									disabled={!canStepPrev}
-									onClick={() => onStep(-1)}
-									aria-label={t("inspector.previousStep")}
-									className="text-muted-foreground hover:text-foreground"
-								>
-									<ChevronUp className="size-3.5" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">
-								{t("inspector.previousStep")}
-							</TooltipContent>
-						</Tooltip>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon-xs"
-									disabled={!canStepNext}
-									onClick={() => onStep(1)}
-									aria-label={t("inspector.nextStep")}
-									className="text-muted-foreground hover:text-foreground"
-								>
-									<ChevronDown className="size-3.5" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">
-								{t("inspector.nextStep")}
-							</TooltipContent>
-						</Tooltip>
+				{pathTitle ? (
+					<div
+						className="flex min-w-0 flex-1 items-baseline gap-1.5"
+						title={fullHeaderTitle}
+					>
+						<span className="shrink-0 text-[12px] text-muted-foreground">
+							{actionPrefix}
+						</span>
+						<TwoTonePath
+							path={pathTitle}
+							className="min-w-0 flex-1"
+							dirClassName="text-[11.5px]"
+							baseClassName="text-[12.5px]"
+						/>
 					</div>
-				) : null}
+				) : (
+					<span
+						className="min-w-0 flex-1 truncate text-[12.5px] font-medium"
+						title={fullHeaderTitle}
+					>
+						{headerTitle}
+					</span>
+				)}
 
-				{copyValue ? (
-					<CopyButton value={copyValue} label={t("common.copy")} />
-				) : null}
+				<div className="ml-auto flex shrink-0 items-center gap-1">
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant={codeWrap ? "subtle" : "ghost"}
+								size="icon-xs"
+								onClick={toggleCodeWrap}
+								aria-pressed={codeWrap}
+								aria-label={t("inspector.wrapLines")}
+								className={cn(
+									"shrink-0",
+									codeWrap
+										? "text-foreground"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								<WrapText className="size-3.5" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">
+							{t("inspector.wrapLines")}
+						</TooltipContent>
+					</Tooltip>
 
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							onClick={closeInspector}
-							aria-label={t("common.close")}
-							className="shrink-0 text-muted-foreground hover:text-foreground"
-						>
-							<PanelRightClose className="hidden size-3.5 lg:block" />
-							<X className="size-3.5 lg:hidden" />
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("common.close")}</TooltipContent>
-				</Tooltip>
+					{copyValue ? (
+						<CopyButton value={copyValue} label={t("common.copy")} />
+					) : null}
+
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								onClick={closeInspector}
+								aria-label={t("common.close")}
+								className="shrink-0 text-muted-foreground hover:text-foreground lg:hidden"
+							>
+								<X className="size-3.5" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{t("common.close")}</TooltipContent>
+					</Tooltip>
+				</div>
 			</div>
 
 			{target ? (
-				<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3.5 pb-2">
-					<div className="flex items-center gap-2">
+				<div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3.5 py-1.5">
+					<div className="flex min-w-0 items-center gap-2">
 						<div className="inline-flex items-center rounded-lg bg-surface p-0.5 text-[11px]">
 							<button
 								type="button"
@@ -323,7 +340,7 @@ export function InspectorSidebar({
 								className={cn(
 									"rounded-md px-2.5 py-0.5 transition-colors",
 									tab === "structured"
-										? "bg-card font-medium text-foreground shadow-2xs"
+										? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 										: "text-muted-foreground hover:text-foreground",
 								)}
 							>
@@ -335,7 +352,7 @@ export function InspectorSidebar({
 								className={cn(
 									"inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 transition-colors",
 									tab === "raw"
-										? "bg-card font-medium text-foreground shadow-2xs"
+										? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 										: "text-muted-foreground hover:text-foreground",
 								)}
 							>
@@ -363,7 +380,7 @@ export function InspectorSidebar({
 										className={cn(
 											"rounded-md px-2 py-0.5 transition-colors",
 											diffMode === "unified"
-												? "bg-card font-medium text-foreground shadow-2xs"
+												? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 												: "text-muted-foreground hover:text-foreground",
 										)}
 									>
@@ -375,7 +392,7 @@ export function InspectorSidebar({
 										className={cn(
 											"rounded-md px-2 py-0.5 transition-colors",
 											diffMode === "split"
-												? "bg-card font-medium text-foreground shadow-2xs"
+												? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 												: "text-muted-foreground hover:text-foreground",
 										)}
 									>
@@ -386,10 +403,44 @@ export function InspectorSidebar({
 						) : null}
 					</div>
 
-					<div className="flex items-center gap-2 text-[10px] text-muted-foreground tabular">
-						{stepPositionLabel ? <span>{stepPositionLabel}</span> : null}
-						{timestamp ? <span>{formatDateTime(timestamp)}</span> : null}
-					</div>
+					{onStep ? (
+						<div className="ml-auto flex shrink-0 items-center gap-1">
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										disabled={!canStepPrev}
+										onClick={() => onStep(-1)}
+										aria-label={t("inspector.previousStep")}
+										className="text-muted-foreground hover:text-foreground"
+									>
+										<ChevronUp className="size-3.5" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
+									{t("inspector.previousStep")}
+								</TooltipContent>
+							</Tooltip>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										disabled={!canStepNext}
+										onClick={() => onStep(1)}
+										aria-label={t("inspector.nextStep")}
+										className="text-muted-foreground hover:text-foreground"
+									>
+										<ChevronDown className="size-3.5" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
+									{t("inspector.nextStep")}
+								</TooltipContent>
+							</Tooltip>
+						</div>
+					) : null}
 				</div>
 			) : null}
 
@@ -397,9 +448,7 @@ export function InspectorSidebar({
 				className="min-h-0 flex-1"
 				overflow="y"
 				contentClassName={
-					singleResolved && tab === "structured"
-						? "pb-6 pt-2"
-						: "px-3.5 pb-6 pt-2.5"
+					singleResolved && tab === "structured" ? "pb-6" : "px-3.5 pb-6 pt-3"
 				}
 			>
 				{!target ? (
@@ -465,38 +514,77 @@ export function InspectorSidebar({
 	return (
 		<>
 			<aside
+				ref={asideRef}
 				aria-label={t("inspector.title")}
-				style={{ width: `${width}px` }}
+				aria-hidden={!open}
+				inert={!open}
+				style={{ width: open ? `${width}px` : "0px" }}
 				className={cn(
-					"relative hidden h-full shrink-0 border-l border-border-subtle lg:flex lg:flex-col animate-in fade-in-0 slide-in-from-right-2 duration-150",
-					!dragging && "panel-transition",
+					"relative hidden h-full shrink-0 overflow-hidden border-border-subtle lg:flex lg:flex-col",
+					dragging
+						? "transition-none"
+						: "transition-[width,opacity,border-width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+					open
+						? "border-l opacity-100"
+						: "pointer-events-none border-l-0 opacity-0",
 				)}
 			>
+				<div className="h-full shrink-0" style={{ width: `${width}px` }}>
+					{content}
+				</div>
 				<hr
 					aria-orientation="vertical"
 					onPointerDown={(event) => {
 						event.preventDefault();
+						event.currentTarget.setPointerCapture?.(event.pointerId);
 						dragStartRef.current = { x: event.clientX, startWidth: width };
 						setDragging(true);
 					}}
+					onPointerMove={(event) => {
+						const drag = dragStartRef.current;
+						if (!drag) return;
+						const delta = drag.x - event.clientX;
+						const next = Math.min(
+							INSPECTOR_MAX_WIDTH,
+							Math.max(INSPECTOR_MIN_WIDTH, drag.startWidth + delta),
+						);
+						if (asideRef.current) {
+							asideRef.current.style.width = `${next}px`;
+						}
+						setInspectorWidth(next);
+					}}
+					onPointerUp={(event) => {
+						if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+							try {
+								event.currentTarget.releasePointerCapture?.(event.pointerId);
+							} catch {}
+						}
+						setDragging(false);
+						dragStartRef.current = null;
+					}}
+					onPointerCancel={() => {
+						setDragging(false);
+						dragStartRef.current = null;
+					}}
 					className="absolute inset-y-0 -left-1 z-20 m-0 h-full w-2 cursor-col-resize border-0 transition-colors hover:bg-ring/25"
 				/>
-				{content}
 			</aside>
-			<div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-xs lg:hidden">
-				<button
-					type="button"
-					aria-label={t("common.close")}
-					className="flex-1"
-					onClick={closeInspector}
-				/>
-				<aside
-					aria-label={t("inspector.title")}
-					className="h-full w-[min(92vw,440px)] border-l border-border-subtle bg-background shadow-xl"
-				>
-					{content}
-				</aside>
-			</div>
+			{open ? (
+				<div className="fixed inset-0 z-50 flex justify-end bg-background/60 backdrop-blur-xs lg:hidden">
+					<button
+						type="button"
+						aria-label={t("common.close")}
+						className="flex-1"
+						onClick={closeInspector}
+					/>
+					<aside
+						aria-label={t("inspector.title")}
+						className="h-full w-[min(92vw,440px)] border-l border-border-subtle bg-background shadow-xl"
+					>
+						{content}
+					</aside>
+				</div>
+			) : null}
 		</>
 	);
 }

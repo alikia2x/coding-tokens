@@ -4,17 +4,23 @@ import type {
 	TurnSummary,
 } from "@shared/types";
 import {
-	ArrowUpRight,
 	ChevronLeft,
 	FolderOpen,
 	GitBranch,
-	PanelLeftClose,
 	PanelLeftOpen,
 	PanelRightClose,
 	PanelRightOpen,
 	Search,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import {
+	startTransition,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import { TopBarSlot } from "~/components/app-shell";
 import { EmptyState } from "~/components/empty-state";
@@ -31,7 +37,11 @@ import {
 	type SingleExportOptions,
 } from "~/components/sessions/session-export-popover";
 import { SessionRail } from "~/components/sessions/session-rail";
-import { pairChainItems } from "~/components/tool-renderers";
+import {
+	formatCompactSubagentTitle,
+	pairChainItems,
+} from "~/components/tool-renderers";
+import { TurnMinimap, type TurnMinimapEntry } from "~/components/turn-minimap";
 import { Button } from "~/components/ui/button";
 import {
 	Dialog,
@@ -44,7 +54,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "~/components/ui/popover";
-import { ScrollArea } from "~/components/ui/scroll-area";
+import { ScrollArea, type ScrollAreaHandle } from "~/components/ui/scroll-area";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
 	Tooltip,
@@ -59,7 +69,7 @@ import {
 	formatTokens,
 	totalTokens,
 } from "~/lib/format";
-import { useProgressiveLimit, useResolvedRange } from "~/lib/hooks";
+import { useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
 import {
@@ -155,10 +165,10 @@ function SubagentsPopover({
 							size="sm"
 							aria-label={t("session.subagents")}
 							aria-expanded={open}
-							className="h-7 gap-1.5 rounded-full px-2 text-muted-foreground hover:text-foreground"
+							className="h-7 gap-1.5 rounded-lg px-2 text-muted-foreground hover:text-foreground"
 						>
 							<GitBranch className="size-3.5" />
-							<span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-foreground tabular">
+							<span className="text-[11.5px] font-medium tabular">
 								{childSessions.length}
 							</span>
 						</Button>
@@ -184,6 +194,12 @@ function SubagentsPopover({
 					<div className="space-y-0.5">
 						{childSessions.map((child) => {
 							const childTokens = totalTokens(child.totals);
+							const roleLabel =
+								child.subagentRole || child.subagentType || null;
+							const compactTitle = formatCompactSubagentTitle(
+								localizeLabel(t, child.title),
+								roleLabel,
+							);
 							return (
 								<Link
 									key={child.key}
@@ -192,18 +208,19 @@ function SubagentsPopover({
 									className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-hover/70"
 								>
 									<div className="min-w-0 flex-1">
-										<div
-											className="truncate font-medium text-foreground"
-											title={child.title}
-										>
-											{localizeLabel(t, child.title)}
-										</div>
-										<div className="mt-1 flex items-center gap-1.5">
+										<div className="flex items-center gap-2">
+											<span
+												className="min-w-0 truncate font-medium text-foreground"
+												title={child.title}
+											>
+												{compactTitle}
+											</span>
 											<SessionRoleBadge
 												isReview={child.isReview}
 												isSubagent={child.isSubagent}
 												subagentRole={child.subagentRole}
 												subagentType={child.subagentType}
+												title={compactTitle}
 											/>
 										</div>
 									</div>
@@ -360,6 +377,11 @@ export function SessionIdRedirect() {
 	);
 }
 
+const EMPTY_ITEMS: DetailItem[] = [];
+const EMPTY_CHILD_SESSIONS: LinkedSessionSummary[] = [];
+const INITIAL_TURN_WINDOW = 8;
+const TURN_WINDOW_STEP = 12;
+
 export function SessionDetailPage() {
 	const { harness = "", sessionId = "" } = useParams();
 	const [searchParams, setSearchParams] = useSearchParams();
@@ -369,7 +391,7 @@ export function SessionDetailPage() {
 	const backToSessionsPath = sessionsPath(range);
 
 	const detail = useSessionDetail(harness, sessionId);
-	const liveStream = useLiveSessionStream(
+	useLiveSessionStream(
 		harness,
 		sessionId,
 		Boolean(settings.liveTrackingEnabled ?? true) && Boolean(detail.data),
@@ -398,6 +420,15 @@ export function SessionDetailPage() {
 	const [exportError, setExportError] = useState<string | null>(null);
 
 	const conversationRef = useRef<HTMLDivElement>(null);
+	const scrollAreaRef = useRef<ScrollAreaHandle>(null);
+	const topSentinelRef = useRef<HTMLDivElement>(null);
+	const bottomSentinelRef = useRef<HTMLDivElement>(null);
+	const pendingScrollTurnRef = useRef<number | null>(null);
+	const prependScrollAnchorRef = useRef<{
+		turnIndex: number;
+		top: number;
+	} | null>(null);
+	const urlTurnHandledRef = useRef<string | null>(null);
 
 	const { filteredItems, counts, itemsByTurn, displayTurns } = useMemo(() => {
 		const map = new Map<string, DetailItem[]>();
@@ -473,31 +504,301 @@ export function SessionDetailPage() {
 	});
 
 	const detailKey = `${harness}:${sessionId}`;
-	const storedTurnLimit = useAppStore(
-		(state) => state.sessionDetail.turnLimits[detailKey] ?? 15,
-	);
-	const setSessionTurnLimit = useAppStore((state) => state.setSessionTurnLimit);
-	const turnWindow = useProgressiveLimit(
-		displayTurns.length,
-		15,
-		25,
-		find.open || searchParams.has("find"),
-		undefined,
-		{
-			limit: storedTurnLimit,
-			onLimitChange: (next) => setSessionTurnLimit(detailKey, next),
-		},
-	);
+	const [windowRange, setWindowRange] = useState<{
+		key: string;
+		start: number;
+		end: number;
+	}>({
+		key: detailKey,
+		start: 0,
+		end: INITIAL_TURN_WINDOW,
+	});
+	const [activeTurnIndex, setActiveTurnIndex] = useState<number>(0);
+
+	useEffect(() => {
+		setWindowRange({
+			key: detailKey,
+			start: 0,
+			end: INITIAL_TURN_WINDOW,
+		});
+		setActiveTurnIndex(0);
+		pendingScrollTurnRef.current = null;
+		prependScrollAnchorRef.current = null;
+		urlTurnHandledRef.current = null;
+	}, [detailKey]);
+
+	const forceAllTurns = find.open || searchParams.has("find");
+	const activeStart =
+		windowRange.key === detailKey
+			? Math.max(
+					0,
+					Math.min(windowRange.start, Math.max(0, displayTurns.length - 1)),
+				)
+			: 0;
+	const activeEnd =
+		windowRange.key === detailKey
+			? Math.min(
+					displayTurns.length,
+					Math.max(activeStart + INITIAL_TURN_WINDOW, windowRange.end),
+				)
+			: Math.min(displayTurns.length, INITIAL_TURN_WINDOW);
+
+	const windowStart = forceAllTurns ? 0 : activeStart;
+	const windowEnd = forceAllTurns ? displayTurns.length : activeEnd;
+	const hasEarlierTurns = !forceAllTurns && windowStart > 0;
+	const hasMoreTurns = !forceAllTurns && windowEnd < displayTurns.length;
 
 	const data = detail.data;
 	const summary = data?.summary;
-	const childSessions = data?.childSessions ?? [];
-	const isLive = Boolean(liveStream.isLive || summary?.isLive);
+	const childSessions = data?.childSessions ?? EMPTY_CHILD_SESSIONS;
 
 	const visibleTurns = useMemo(
-		() => displayTurns.slice(0, turnWindow.limit),
-		[displayTurns, turnWindow.limit],
+		() => displayTurns.slice(windowStart, windowEnd),
+		[displayTurns, windowStart, windowEnd],
 	);
+
+	const minimapEntries = useMemo<TurnMinimapEntry[]>(() => {
+		return displayTurns.map((turn, position) => {
+			const turnItems = itemsByTurn.get(turn.id) ?? EMPTY_ITEMS;
+			const userItem = turnItems.find(
+				(item) => item.role === "user" && item.text?.trim(),
+			);
+			const fallbackItem = turnItems.find((item) => item.text?.trim());
+			const rawText = userItem?.text ?? fallbackItem?.text ?? "";
+			const snippet = rawText.replace(/\s+/gu, " ").trim().slice(0, 120);
+			const turnNumber = turn.index >= 0 ? turn.index + 1 : position + 1;
+			return {
+				id: turn.id,
+				index: turn.index,
+				startedAt:
+					turn.startedAt ??
+					userItem?.timestamp ??
+					fallbackItem?.timestamp ??
+					null,
+				promptText:
+					snippet ||
+					(turn.index >= 0
+						? t("session.turnNumber", { index: turnNumber })
+						: t("session.untracked")),
+			};
+		});
+	}, [displayTurns, itemsByTurn, t]);
+
+	const scrollToMountedTurn = useCallback(
+		(turnIndex: number, behavior: ScrollBehavior = "auto"): boolean => {
+			const container = conversationRef.current;
+			const viewport = scrollAreaRef.current?.getViewport();
+			if (!container || !viewport) return false;
+			const targetEl = container.querySelector<HTMLElement>(
+				`[data-turn-index="${turnIndex}"]`,
+			);
+			if (!targetEl) return false;
+			const offset =
+				targetEl.getBoundingClientRect().top -
+				viewport.getBoundingClientRect().top +
+				viewport.scrollTop;
+			if (typeof viewport.scrollTo === "function") {
+				viewport.scrollTo({ top: Math.max(0, offset - 12), behavior });
+			} else {
+				viewport.scrollTop = Math.max(0, offset - 12);
+			}
+			return true;
+		},
+		[],
+	);
+
+	const handleSelectTurn = useCallback(
+		(turnIndex: number) => {
+			const idx = displayTurns.findIndex((turn) => turn.index === turnIndex);
+			if (idx < 0) return;
+			setActiveTurnIndex(turnIndex);
+			if (forceAllTurns || (idx >= windowStart && idx < windowEnd)) {
+				scrollToMountedTurn(turnIndex, "smooth");
+				return;
+			}
+			const nextStart = Math.max(0, idx - 5);
+			const nextEnd = Math.min(displayTurns.length, idx + 8);
+			pendingScrollTurnRef.current = turnIndex;
+			setWindowRange({
+				key: detailKey,
+				start: nextStart,
+				end: nextEnd,
+			});
+		},
+		[
+			displayTurns,
+			forceAllTurns,
+			windowStart,
+			windowEnd,
+			detailKey,
+			scrollToMountedTurn,
+		],
+	);
+
+	const handleLoadEarlierTurns = useCallback(() => {
+		const firstMountedTurn = visibleTurns[0];
+		const container = conversationRef.current;
+		if (firstMountedTurn && container) {
+			const firstEl = container.querySelector<HTMLElement>(
+				`[data-turn-index="${firstMountedTurn.index}"]`,
+			);
+			if (firstEl) {
+				prependScrollAnchorRef.current = {
+					turnIndex: firstMountedTurn.index,
+					top: firstEl.getBoundingClientRect().top,
+				};
+			}
+		}
+		setWindowRange({
+			key: detailKey,
+			start: Math.max(0, windowStart - TURN_WINDOW_STEP),
+			end: windowEnd,
+		});
+	}, [visibleTurns, detailKey, windowStart, windowEnd]);
+
+	useLayoutEffect(() => {
+		const anchor = prependScrollAnchorRef.current;
+		if (!anchor || windowStart < 0) return;
+		prependScrollAnchorRef.current = null;
+		const viewport = scrollAreaRef.current?.getViewport();
+		const container = conversationRef.current;
+		if (!viewport || !container) return;
+		const el = container.querySelector<HTMLElement>(
+			`[data-turn-index="${anchor.turnIndex}"]`,
+		);
+		if (!el) return;
+		const delta = el.getBoundingClientRect().top - anchor.top;
+		if (Math.abs(delta) > 0.5) {
+			viewport.scrollTop += delta;
+		}
+	}, [windowStart]);
+
+	useEffect(() => {
+		const pending = pendingScrollTurnRef.current;
+		if (pending === null || visibleTurns.length === 0) return;
+		if (scrollToMountedTurn(pending, "auto")) {
+			pendingScrollTurnRef.current = null;
+		}
+	}, [visibleTurns, scrollToMountedTurn]);
+
+	useEffect(() => {
+		const turnParam = searchParams.get("turn");
+		if (!turnParam || displayTurns.length === 0) return;
+		const sig = `${detailKey}:${turnParam}`;
+		if (urlTurnHandledRef.current === sig) return;
+		const numeric = Number(turnParam);
+		if (!Number.isFinite(numeric)) return;
+		const match =
+			displayTurns.find((turn) => turn.index === numeric) ??
+			displayTurns.find((turn) => turn.index + 1 === numeric);
+		if (!match) return;
+		urlTurnHandledRef.current = sig;
+		handleSelectTurn(match.index);
+	}, [searchParams, displayTurns, detailKey, handleSelectTurn]);
+
+	useEffect(() => {
+		if (!hasEarlierTurns) return;
+		const node = topSentinelRef.current;
+		if (!node || typeof IntersectionObserver === "undefined") return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					startTransition(() => {
+						handleLoadEarlierTurns();
+					});
+				}
+			},
+			{ rootMargin: "320px 0px" },
+		);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [hasEarlierTurns, handleLoadEarlierTurns]);
+
+	useEffect(() => {
+		if (!hasMoreTurns) return;
+		const node = bottomSentinelRef.current;
+		if (!node || typeof IntersectionObserver === "undefined") return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					startTransition(() => {
+						setWindowRange((prev) => {
+							const baseStart = prev.key === detailKey ? prev.start : 0;
+							const baseEnd =
+								prev.key === detailKey ? prev.end : INITIAL_TURN_WINDOW;
+							return {
+								key: detailKey,
+								start: baseStart,
+								end: Math.min(displayTurns.length, baseEnd + TURN_WINDOW_STEP),
+							};
+						});
+					});
+				}
+			},
+			{ rootMargin: "400px 0px" },
+		);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [hasMoreTurns, detailKey, displayTurns.length]);
+
+	useEffect(() => {
+		const viewport = scrollAreaRef.current?.getViewport();
+		if (!viewport || displayTurns.length === 0 || visibleTurns.length === 0) {
+			return;
+		}
+		let rafId: number | null = null;
+		const updateActiveFromScroll = () => {
+			rafId = null;
+			const container = conversationRef.current;
+			if (!container) return;
+			const sections = Array.from(
+				container.querySelectorAll<HTMLElement>("[data-turn-index]"),
+			);
+			if (sections.length === 0) return;
+
+			const atBottom =
+				viewport.scrollHeight > viewport.clientHeight + 8 &&
+				viewport.scrollTop + viewport.clientHeight >=
+					viewport.scrollHeight - 40;
+			if (atBottom) {
+				const lastIndex = Number(sections.at(-1)?.dataset.turnIndex);
+				if (Number.isFinite(lastIndex)) {
+					setActiveTurnIndex((prev) => (prev === lastIndex ? prev : lastIndex));
+					return;
+				}
+			}
+
+			const viewportRect = viewport.getBoundingClientRect();
+			const anchorY = viewportRect.top + viewportRect.height * 0.28;
+			let candidate: number | null = null;
+			for (const section of sections) {
+				const rawIndex = Number(section.dataset.turnIndex);
+				if (!Number.isFinite(rawIndex)) continue;
+				const rect = section.getBoundingClientRect();
+				if (rect.top <= anchorY || candidate === null) {
+					candidate = rawIndex;
+				}
+				if (rect.bottom >= anchorY && rect.top <= anchorY) {
+					candidate = rawIndex;
+					break;
+				}
+				if (rect.top > anchorY) break;
+			}
+			if (candidate !== null) {
+				setActiveTurnIndex((prev) => (prev === candidate ? prev : candidate));
+			}
+		};
+		updateActiveFromScroll();
+		const onScroll = () => {
+			if (rafId !== null) return;
+			rafId = window.requestAnimationFrame(updateActiveFromScroll);
+		};
+		viewport.addEventListener("scroll", onScroll, { passive: true });
+		return () => {
+			viewport.removeEventListener("scroll", onScroll);
+			if (rafId !== null) window.cancelAnimationFrame(rafId);
+		};
+	}, [displayTurns.length, visibleTurns]);
 
 	const inspectableSteps = useMemo<InspectedTarget[]>(() => {
 		if (!summary) return [];
@@ -556,12 +857,15 @@ export function SessionDetailPage() {
 			? `${currentStepIndex + 1} / ${inspectableSteps.length}`
 			: null;
 
-	const handleStepInspect = (delta: -1 | 1) => {
-		if (currentStepIndex < 0) return;
-		const next = inspectableSteps[currentStepIndex + delta];
-		if (!next) return;
-		openInspector(next, inspectorTab);
-	};
+	const handleStepInspect = useCallback(
+		(delta: -1 | 1) => {
+			if (currentStepIndex < 0) return;
+			const next = inspectableSteps[currentStepIndex + delta];
+			if (!next) return;
+			openInspector(next, inspectorTab);
+		},
+		[currentStepIndex, inspectableSteps, openInspector, inspectorTab],
+	);
 
 	async function exportMarkdown(options: SingleExportOptions): Promise<void> {
 		setExporting(true);
@@ -607,89 +911,58 @@ export function SessionDetailPage() {
 
 	const headerLeft = (
 		<div className="flex min-w-0 flex-1 items-center gap-1.5">
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onClick={toggleLeftSidebar}
-						aria-label={
-							leftSidebarOpen
-								? t("workspace.collapseSessionList")
-								: t("workspace.expandSessionList")
-						}
-						className="shrink-0 text-muted-foreground hover:text-foreground"
-					>
-						{leftSidebarOpen ? (
-							<PanelLeftClose className="size-3.5" />
-						) : (
-							<PanelLeftOpen className="size-3.5" />
-						)}
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent side="bottom">
-					{leftSidebarOpen
-						? t("workspace.collapseSessionList")
-						: t("workspace.expandSessionList")}
-				</TooltipContent>
-			</Tooltip>
-
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						asChild
-						className="shrink-0 text-muted-foreground hover:text-foreground"
-					>
-						<Link to={backToSessionsPath} aria-label={t("nav.backToSessions")}>
-							<ChevronLeft className="size-3.5" />
-						</Link>
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent side="bottom">{t("nav.backToSessions")}</TooltipContent>
-			</Tooltip>
-
 			{summary ? (
 				<div className="flex min-w-0 flex-1 items-center gap-2">
 					<HarnessDot harness={summary.harness} />
-					<span className="hidden max-w-[140px] shrink-0 truncate text-[12px] text-muted-foreground md:inline">
-						{localizeLabel(t, summary.projectName)}
-					</span>
-					<span className="hidden text-muted-foreground/40 md:inline">/</span>
-					<h1
-						className="min-w-0 truncate text-[13px] font-medium text-foreground"
-						title={summary.title}
+					<Link
+						to={sessionsPath(
+							range,
+							summary.cwd ? { project: summary.cwd } : undefined,
+						)}
+						className="no-drag electrobun-webkit-app-region-no-drag hidden max-w-[140px] shrink-0 truncate text-[12px] text-muted-foreground transition-colors hover:text-foreground md:inline"
 					>
-						{localizeLabel(t, summary.title)}
-					</h1>
-					{isLive ? (
-						<span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-surface px-2 py-0.5 text-[10px] font-medium text-success">
-							<span className="size-1.5 animate-pulse rounded-full bg-success" />
-							<span>{t("session.live")}</span>
-						</span>
-					) : null}
-					<SessionRoleBadge
-						isReview={summary.isReview}
-						isSubagent={summary.isSubagent}
-						subagentRole={summary.subagentRole}
-						subagentType={summary.subagentType}
-					/>
+						{localizeLabel(t, summary.projectName)}
+					</Link>
+					<span className="hidden text-muted-foreground/40 md:inline">/</span>
 					{data?.parentSession ? (
-						<Link
-							to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
-							className="inline-flex max-w-44 shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[10.5px] text-foreground/90 transition-colors hover:bg-hover"
-							title={data.parentSession.title}
-						>
-							<ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
-							<span className="hidden shrink-0 text-muted-foreground sm:inline">
-								{t("session.parentShort")}
-							</span>
-							<span className="truncate font-medium">
-								{localizeLabel(t, data.parentSession.title)}
-							</span>
-						</Link>
+						<>
+							<Link
+								to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
+								className="no-drag electrobun-webkit-app-region-no-drag max-w-[140px] shrink-0 truncate text-[12px] text-muted-foreground transition-colors hover:text-foreground sm:max-w-[180px]"
+								title={data.parentSession.title}
+							>
+								{formatCompactSubagentTitle(
+									localizeLabel(t, data.parentSession.title),
+									null,
+								)}
+							</Link>
+							<span className="text-muted-foreground/40">/</span>
+						</>
 					) : null}
+					{(() => {
+						const rawTitle = localizeLabel(t, summary.title);
+						const displayTitle =
+							summary.isSubagent || summary.isReview
+								? formatCompactSubagentTitle(rawTitle, null)
+								: rawTitle;
+						return (
+							<>
+								<h1
+									className="min-w-0 truncate text-[13px] font-medium text-foreground"
+									title={summary.title}
+								>
+									{displayTitle}
+								</h1>
+								<SessionRoleBadge
+									isReview={summary.isReview}
+									isSubagent={summary.isSubagent}
+									subagentRole={summary.subagentRole}
+									subagentType={summary.subagentType}
+									title={displayTitle}
+								/>
+							</>
+						);
+					})()}
 				</div>
 			) : null}
 		</div>
@@ -709,6 +982,12 @@ export function SessionDetailPage() {
 			) : null}
 			{childSessions.length > 0 ? (
 				<SubagentsPopover childSessions={childSessions} />
+			) : null}
+			{(data && summary) || childSessions.length > 0 ? (
+				<span
+					aria-hidden="true"
+					className="mx-0.5 h-3.5 w-px bg-border-subtle"
+				/>
 			) : null}
 			<Tooltip>
 				<TooltipTrigger asChild>
@@ -770,15 +1049,40 @@ export function SessionDetailPage() {
 				/>
 
 				<div className="flex min-h-0 flex-1 overflow-hidden">
-					<SessionRail
-						activeHarness={harness}
-						activeSessionId={sessionId}
-						activeChildSessions={childSessions}
-					/>
+					<SessionRail activeHarness={harness} activeSessionId={sessionId} />
 
 					<div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-						<ScrollArea className="min-h-0 flex-1" overflow="y">
-							<div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-5 sm:px-8">
+						{!leftSidebarOpen ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										onClick={toggleLeftSidebar}
+										aria-label={t("workspace.expandSessionList")}
+										className="absolute left-3 top-3 z-20 size-7 rounded-lg border border-border-subtle bg-surface/80 text-muted-foreground shadow-xs backdrop-blur-xs hover:bg-hover hover:text-foreground"
+									>
+										<PanelLeftOpen className="size-3.5" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="right">
+									{t("workspace.expandSessionList")}
+								</TooltipContent>
+							</Tooltip>
+						) : null}
+						{data && summary && minimapEntries.length >= 2 ? (
+							<TurnMinimap
+								entries={minimapEntries}
+								activeTurnIndex={activeTurnIndex}
+								onSelectTurn={handleSelectTurn}
+							/>
+						) : null}
+						<ScrollArea
+							ref={scrollAreaRef}
+							className="min-h-0 flex-1"
+							overflow="y"
+						>
+							<div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-5 sm:px-8 xl:px-11">
 								{detail.isLoading && !data ? (
 									<div className="space-y-4">
 										<Skeleton className="ml-auto h-12 w-72 rounded-2xl" />
@@ -831,19 +1135,22 @@ export function SessionDetailPage() {
 											/>
 										) : (
 											<div ref={conversationRef}>
+												{hasEarlierTurns ? (
+													<div ref={topSentinelRef} className="h-px" />
+												) : null}
 												{visibleTurns.map((turn) => (
 													<SessionTurn
 														key={turn.id}
 														turn={turn}
-														items={itemsByTurn.get(turn.id) ?? []}
+														items={itemsByTurn.get(turn.id) ?? EMPTY_ITEMS}
 														harness={summary.harness}
 														sessionCwd={summary.cwd}
 														showRawIo={filters.showRawIo}
 														childSessions={childSessions}
 													/>
 												))}
-												{turnWindow.hasMore ? (
-													<div ref={turnWindow.sentinelRef} className="h-px" />
+												{hasMoreTurns ? (
+													<div ref={bottomSentinelRef} className="h-px" />
 												) : null}
 											</div>
 										)}

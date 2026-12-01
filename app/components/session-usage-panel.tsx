@@ -188,10 +188,10 @@ export function SessionUsagePopover({
 							aria-label={t("session.usageSummary")}
 							aria-expanded={open}
 							className={cn(
-								"inline-flex h-7 items-center gap-2 rounded-full px-2.5 text-[11.5px] font-medium transition-colors tabular",
+								"inline-flex h-7 items-center gap-2 rounded-lg px-2 text-[11.5px] font-medium transition-colors tabular",
 								open
 									? "bg-active-surface text-foreground"
-									: "bg-surface/85 text-foreground/90 hover:bg-hover",
+									: "text-foreground/90 hover:bg-hover",
 							)}
 						>
 							<TokenMixRing totals={displayTotals} />
@@ -328,7 +328,7 @@ export function SessionUsagePanel({
 							className={cn(
 								"rounded-md px-2 py-0.5 transition-colors",
 								scopeMode === "main"
-									? "bg-card font-medium text-foreground shadow-xs"
+									? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
@@ -340,7 +340,7 @@ export function SessionUsagePanel({
 							className={cn(
 								"rounded-md px-2 py-0.5 transition-colors",
 								scopeMode === "subagents"
-									? "bg-card font-medium text-foreground shadow-xs"
+									? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
@@ -352,7 +352,7 @@ export function SessionUsagePanel({
 							className={cn(
 								"rounded-md px-2 py-0.5 transition-colors",
 								scopeMode === "combined"
-									? "bg-card font-medium text-foreground shadow-xs"
+									? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
@@ -386,7 +386,7 @@ export function SessionUsagePanel({
 			</div>
 
 			{hasSubagentBreakdown && subagentTotals && combinedTotals ? (
-				<div className="space-y-2 rounded-xl bg-surface/65 p-3">
+				<div className="space-y-2.5 border-t border-border-subtle pt-3.5">
 					<div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
 						<span className="font-medium">{t("session.subagentUsage")}</span>
 						{subagentCount > 0 ? (
@@ -398,7 +398,7 @@ export function SessionUsagePanel({
 							</span>
 						) : null}
 					</div>
-					<div className="grid gap-2 sm:grid-cols-3">
+					<div className="grid gap-4 sm:grid-cols-3">
 						<BreakdownColumn
 							label={t("session.mainSession")}
 							totals={mainTotals}
@@ -832,22 +832,19 @@ function BreakdownColumn({
 	const t = useT();
 	const tokens = totalTokens(totals);
 	return (
-		<div
-			className={cn(
-				"min-w-0 rounded-lg px-2.5 py-2",
-				emphasized ? "bg-card shadow-2xs" : "bg-background/55",
-			)}
-		>
-			<div className="text-[10px] text-muted-foreground">{label}</div>
+		<div className="min-w-0">
+			<div className="text-[10.5px] text-muted-foreground">{label}</div>
 			<div
 				className={cn(
-					"mt-0.5 text-[12.5px] tabular",
-					emphasized ? "font-semibold text-foreground" : "font-medium",
+					"mt-0.5 text-[13px] tabular",
+					emphasized
+						? "font-semibold text-foreground"
+						: "font-medium text-foreground/90",
 				)}
 			>
 				{formatCost(totals.costUsd)}
 			</div>
-			<div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground tabular">
+			<div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10.5px] text-muted-foreground tabular">
 				<span>{formatTokens(tokens)}</span>
 				<span>
 					{t("count.requests", {
