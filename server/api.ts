@@ -1,4 +1,12 @@
-import { existsSync, statSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	lstatSync,
+	openSync,
+	readSync,
+	statSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { isKnownHarness } from "@shared/colors";
 import type {
@@ -6,6 +14,7 @@ import type {
 	AppSettings,
 	BatchExportOrganization,
 	CustomModelPriceRule,
+	FilePreviewPayload,
 	HarnessName,
 	SessionDetailLevel,
 	SessionsPayload,
@@ -410,6 +419,162 @@ function validateRevealPath(raw: unknown): string {
 		throw new ApiValidationError("path does not exist");
 	}
 	return trimmed;
+}
+
+const FILE_PREVIEW_MAX_BYTES = 262_144;
+
+function resolveHomePrefix(candidate: string): string {
+	if (candidate === "~") return os.homedir();
+	if (candidate.startsWith("~/") || candidate.startsWith("~\\")) {
+		return path.join(os.homedir(), candidate.slice(2));
+	}
+	return candidate;
+}
+
+function resolvePreviewPath(
+	rawPath: string | null,
+	rawCwd: string | null,
+): string {
+	if (typeof rawPath !== "string") {
+		throw new ApiValidationError("path is required");
+	}
+	if (rawPath.includes("\0") || !rawPath.trim()) {
+		throw new ApiValidationError("path is required");
+	}
+	if (rawCwd?.includes("\0")) {
+		throw new ApiValidationError("cwd is invalid");
+	}
+
+	let candidate = rawPath.trim().replace(/#L\d+(?:-L?\d+)?$/iu, "");
+	const hadFileScheme = /^file:\/\//iu.test(candidate);
+	if (hadFileScheme) {
+		candidate = candidate.replace(/^file:\/\/(?:localhost)?/iu, "");
+		if (!candidate.startsWith("/")) {
+			throw new ApiValidationError("path must be a local filesystem path");
+		}
+		if (/^\/[a-zA-Z]:[/\\]/u.test(candidate)) {
+			candidate = candidate.slice(1);
+		}
+		candidate = safeDecodeComponent(candidate, "path");
+	} else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(candidate)) {
+		throw new ApiValidationError("path must be a local filesystem path");
+	} else {
+		try {
+			candidate = decodeURIComponent(candidate);
+		} catch {}
+	}
+
+	candidate = candidate.replace(/#L\d+(?:-L?\d+)?$/iu, "").trim();
+	if (!candidate || candidate.includes("\0")) {
+		throw new ApiValidationError("path is required");
+	}
+	if (
+		/^[a-zA-Z][a-zA-Z0-9+.-]*:(?![/\\])/u.test(candidate) &&
+		!/^[a-zA-Z]:[/\\]/u.test(candidate)
+	) {
+		throw new ApiValidationError("path must be a local filesystem path");
+	}
+
+	candidate = resolveHomePrefix(candidate);
+
+	const isWinAbsolute = /^[a-zA-Z]:[/\\]/u.test(candidate);
+	if (!path.isAbsolute(candidate) && !isWinAbsolute) {
+		const cwdTrimmed = rawCwd?.trim() ?? "";
+		if (!cwdTrimmed) {
+			throw new ApiValidationError("path must be an absolute local path");
+		}
+		let normalizedCwd = cwdTrimmed;
+		if (/^file:\/\//iu.test(normalizedCwd)) {
+			normalizedCwd = normalizedCwd.replace(/^file:\/\/(?:localhost)?/iu, "");
+			if (/^\/[a-zA-Z]:[/\\]/u.test(normalizedCwd)) {
+				normalizedCwd = normalizedCwd.slice(1);
+			}
+			normalizedCwd = safeDecodeComponent(normalizedCwd, "cwd");
+		}
+		if (!normalizedCwd || normalizedCwd.includes("\0")) {
+			throw new ApiValidationError("cwd is invalid");
+		}
+		normalizedCwd = resolveHomePrefix(normalizedCwd);
+		const cwdWinAbs = /^[a-zA-Z]:[/\\]/u.test(normalizedCwd);
+		if (!path.isAbsolute(normalizedCwd) && !cwdWinAbs) {
+			throw new ApiValidationError("cwd must be an absolute local path");
+		}
+		return path.resolve(normalizedCwd, candidate);
+	}
+
+	return path.resolve(candidate);
+}
+
+function readFilePreview(
+	rawPath: string | null,
+	rawCwd: string | null,
+): FilePreviewPayload {
+	const resolvedPath = resolvePreviewPath(rawPath, rawCwd);
+	let stat: ReturnType<typeof statSync>;
+	try {
+		lstatSync(resolvedPath);
+		stat = statSync(resolvedPath);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | undefined)?.code;
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			throw new ApiValidationError("File not found", 404);
+		}
+		throw new ApiValidationError("File could not be accessed", 400);
+	}
+	if (!stat.isFile()) {
+		throw new ApiValidationError("path must refer to a regular file", 400);
+	}
+
+	const sizeBytes = stat.size;
+	const bytesToRead = Math.min(sizeBytes, FILE_PREVIEW_MAX_BYTES);
+	const buffer = Buffer.allocUnsafe(bytesToRead);
+	let bytesRead = 0;
+	if (bytesToRead > 0) {
+		let fd: number | null = null;
+		try {
+			fd = openSync(resolvedPath, "r");
+			while (bytesRead < bytesToRead) {
+				const chunk = readSync(
+					fd,
+					buffer,
+					bytesRead,
+					bytesToRead - bytesRead,
+					bytesRead,
+				);
+				if (chunk <= 0) break;
+				bytesRead += chunk;
+			}
+		} catch (error) {
+			if (error instanceof ApiValidationError) throw error;
+			throw new ApiValidationError("File could not be accessed", 400);
+		} finally {
+			if (fd !== null) {
+				try {
+					closeSync(fd);
+				} catch {}
+			}
+		}
+	}
+
+	const sample =
+		bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
+	const binary = sample.includes(0);
+	const truncated = sizeBytes > FILE_PREVIEW_MAX_BYTES;
+	const content = binary ? "" : sample.toString("utf8");
+	const lineCount =
+		binary || content.length === 0
+			? 0
+			: content.replace(/\r\n/gu, "\n").replace(/\n$/u, "").split("\n").length;
+
+	return {
+		path: rawPath ?? resolvedPath,
+		resolvedPath,
+		content,
+		truncated,
+		lineCount,
+		sizeBytes,
+		binary,
+	};
 }
 
 function json(value: unknown, status = 200): Response {
@@ -863,6 +1028,17 @@ export async function handleApi(
 			const targetPath = validateRevealPath(body.path);
 			await store.revealInFileManager(targetPath);
 			return json({ ok: true });
+		}
+
+		if (
+			resource === "files" &&
+			segments.length === 3 &&
+			segments[2] === "preview" &&
+			method === "GET"
+		) {
+			const rawPath = url.searchParams.get("path");
+			const rawCwd = url.searchParams.get("cwd");
+			return json(readFilePreview(rawPath, rawCwd));
 		}
 
 		if (

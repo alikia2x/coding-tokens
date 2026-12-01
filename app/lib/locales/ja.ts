@@ -608,4 +608,15 @@ export const ja: Record<TranslationKey, string> = {
 	"turns.count_one": "{{formatted}} ターン",
 	"turns.count_other": "{{formatted}} ターン",
 	"turns.range": "ターン {{start}} - {{end}}",
+	"inspector.back": "戻る",
+	"inspector.openInMainView": "メインビューで開く",
+	"inspector.revealInFinder": "Finder で表示",
+	"inspector.subagentsList": "このセッションのサブエージェント",
+	"inspector.filePreview": "ファイルプレビュー",
+	"inspector.fileBinary": "バイナリファイルのプレビューには対応していません。",
+	"inspector.fileTruncated":
+		"ファイルが大きいため、先頭 256 KB のみ表示しています。",
+	"inspector.fileLoadError": "ファイルのプレビューを読み込めませんでした。",
+	"inspector.openInInspector": "インスペクターで開く",
+	"inspector.lines": "{{formatted}} 行",
 };

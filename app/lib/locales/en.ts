@@ -603,6 +603,16 @@ export const en = {
 	"turns.count_one": "{{formatted}} turn",
 	"turns.count_other": "{{formatted}} turns",
 	"turns.range": "Turns {{start}} - {{end}}",
+	"inspector.back": "Back",
+	"inspector.openInMainView": "Open in main view",
+	"inspector.revealInFinder": "Reveal in Finder",
+	"inspector.subagentsList": "Subagents in this session",
+	"inspector.filePreview": "File preview",
+	"inspector.fileBinary": "Binary file preview is not supported.",
+	"inspector.fileTruncated": "Preview truncated to the first 256 KB.",
+	"inspector.fileLoadError": "Could not load file preview.",
+	"inspector.openInInspector": "Open in inspector",
+	"inspector.lines": "{{formatted}} lines",
 } as const;
 
 export type TranslationKey = keyof typeof en;

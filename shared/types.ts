@@ -762,6 +762,16 @@ export interface DialogRevealPayload {
 	ok: boolean;
 }
 
+export interface FilePreviewPayload {
+	path: string;
+	resolvedPath: string;
+	content: string;
+	truncated: boolean;
+	lineCount: number;
+	sizeBytes: number;
+	binary: boolean;
+}
+
 export type ExploreMetric = "tokens" | "cost" | "requests" | "sessions";
 export type ExploreDimension = "harness" | "project" | "model";
 export type ExploreBreakdown = ExploreDimension | "none";

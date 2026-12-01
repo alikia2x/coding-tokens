@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { Highlight } from "prism-react-renderer";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { CopyButton } from "~/components/copy-button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { useT } from "~/lib/i18n";
@@ -24,6 +24,8 @@ export function CodeViewer({
 	hideHeader = false,
 	wrap,
 	variant = "contained",
+	highlightLines,
+	scrollToLine,
 	className,
 }: {
 	code: string;
@@ -38,9 +40,12 @@ export function CodeViewer({
 	hideHeader?: boolean;
 	wrap?: boolean;
 	variant?: "contained" | "flush";
+	highlightLines?: { start: number; end?: number } | null;
+	scrollToLine?: number | null;
 	className?: string;
 }) {
 	const t = useT();
+	const containerRef = useRef<HTMLDivElement>(null);
 	const storeCodeWrap = useAppStore((state) => state.sessionWorkspace.codeWrap);
 	const effectiveWrap = wrap ?? storeCodeWrap;
 	const resolvedLanguage = useMemo(
@@ -64,6 +69,16 @@ export function CodeViewer({
 		prepared.startLine + Math.max(0, prepared.lines.length - 1),
 	).length;
 	const gutterMinWidth = Math.max(2, lineDigits);
+
+	useEffect(() => {
+		if (!scrollToLine || scrollToLine <= 0) return;
+		const container = containerRef.current;
+		if (!container) return;
+		const lineEl = container.querySelector<HTMLElement>(
+			`[data-line-number="${scrollToLine}"]`,
+		);
+		lineEl?.scrollIntoView?.({ block: "center" });
+	}, [scrollToLine]);
 
 	const body = (
 		<Highlight
@@ -100,14 +115,22 @@ export function CodeViewer({
 						) {
 							return null;
 						}
+						const isHighlighted = Boolean(
+							highlightLines &&
+								lineNumber >= highlightLines.start &&
+								lineNumber <= (highlightLines.end ?? highlightLines.start),
+						);
 						return (
 							<div
 								// biome-ignore lint/suspicious/noArrayIndexKey: static code line order
 								key={index}
+								data-line-number={lineNumber}
 								{...lineProps}
 								className={cn(
 									lineProps.className,
 									"flex items-start px-3.5 hover:bg-hover/40",
+									isHighlighted &&
+										"border-l-2 border-info bg-info-surface/80 pl-[12px]",
 								)}
 							>
 								{showLineNumbers ? (
@@ -149,6 +172,7 @@ export function CodeViewer({
 
 	return (
 		<div
+			ref={containerRef}
 			className={cn(
 				isFlush
 					? "overflow-hidden bg-transparent"

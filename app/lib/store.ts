@@ -27,7 +27,8 @@ export type ProjectSortKey =
 	| "sessions"
 	| "requests"
 	| "tokens"
-	| "cost";
+	| "cost"
+	| "recent";
 export type ModelSortKey =
 	| "model"
 	| "requests"
@@ -36,6 +37,13 @@ export type ModelSortKey =
 	| "cost"
 	| "efficiency"
 	| "recent";
+export type HarnessSortKey =
+	| "cost"
+	| "costShare"
+	| "sessions"
+	| "requests"
+	| "tokens"
+	| "name";
 export type SortDirection = "asc" | "desc";
 
 export interface SessionsSlice {
@@ -88,6 +96,7 @@ export interface ModelsSlice {
 export interface HarnessesSlice {
 	query: string;
 	open: string[];
+	sort: { key: HarnessSortKey; direction: SortDirection };
 }
 
 export interface SessionDetailFilters {
@@ -120,6 +129,21 @@ export type InspectedTarget =
 			id: string;
 			harness?: HarnessName;
 			item: DetailItem;
+	  }
+	| {
+			kind: "subagent";
+			id: string;
+			harness?: HarnessName;
+			childSession: LinkedSessionSummary;
+			cwd?: string | null;
+	  }
+	| {
+			kind: "file";
+			id: string;
+			path: string;
+			cwd?: string | null;
+			lineStart?: number;
+			lineEnd?: number;
 	  };
 
 export interface SessionWorkspaceSlice {
@@ -131,6 +155,7 @@ export interface SessionWorkspaceSlice {
 	inspectorTab: "structured" | "raw";
 	codeWrap: boolean;
 	inspectedTarget: InspectedTarget | null;
+	inspectedHistory: InspectedTarget[];
 }
 
 export interface AppState {
@@ -181,6 +206,10 @@ export interface AppState {
 		direction: SortDirection;
 	}) => void;
 	setHarnessesQuery: (query: string) => void;
+	setHarnessesSort: (sort: {
+		key: HarnessSortKey;
+		direction: SortDirection;
+	}) => void;
 	toggleHarnessOpen: (harness: string) => void;
 	setSessionTurnLimit: (sessionKey: string, limit: number) => void;
 	toggleSessionFilter: (key: keyof SessionDetailFilters) => void;
@@ -190,7 +219,14 @@ export interface AppState {
 	setLeftSidebarOpen: (open: boolean) => void;
 	toggleLeftSidebar: () => void;
 	setLeftSidebarWidth: (width: number) => void;
-	openInspector: (target: InspectedTarget, tab?: "structured" | "raw") => void;
+	openInspector: (
+		target: InspectedTarget,
+		tab?: "structured" | "raw",
+		options?: { pushHistory?: boolean },
+	) => void;
+	backInspector: () => void;
+	clearInspectorHistory: () => void;
+	resetInspectorTarget: () => void;
 	closeInspector: () => void;
 	toggleInspector: () => void;
 	setInspectorWidth: (width: number) => void;
@@ -248,6 +284,7 @@ const DEFAULT_MODELS: ModelsSlice = {
 const DEFAULT_HARNESSES: HarnessesSlice = {
 	query: "",
 	open: [],
+	sort: { key: "cost", direction: "desc" },
 };
 
 const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
@@ -287,6 +324,7 @@ const DEFAULT_SESSION_WORKSPACE: SessionWorkspaceSlice = {
 	inspectorTab: "structured",
 	codeWrap: true,
 	inspectedTarget: null,
+	inspectedHistory: [],
 };
 
 export const useAppStore = create<AppState>((set) => ({
@@ -442,6 +480,11 @@ export const useAppStore = create<AppState>((set) => ({
 			harnessesPage: { ...state.harnessesPage, query },
 		})),
 
+	setHarnessesSort: (sort) =>
+		set((state) => ({
+			harnessesPage: { ...state.harnessesPage, sort },
+		})),
+
 	toggleHarnessOpen: (harness) =>
 		set((state) => {
 			const exists = state.harnessesPage.open.includes(harness);
@@ -546,13 +589,56 @@ export const useAppStore = create<AppState>((set) => ({
 			};
 		}),
 
-	openInspector: (target, tab = "structured") =>
+	openInspector: (target, tab = "structured", options) =>
+		set((state) => {
+			const current = state.sessionWorkspace.inspectedTarget;
+			const prevHistory = state.sessionWorkspace.inspectedHistory;
+			const nextHistory = options?.pushHistory
+				? current && current.id !== target.id
+					? [...prevHistory, current].slice(-20)
+					: prevHistory
+				: [];
+			return {
+				sessionWorkspace: {
+					...state.sessionWorkspace,
+					inspectorOpen: true,
+					inspectorTab: tab,
+					inspectedTarget: target,
+					inspectedHistory: nextHistory,
+				},
+			};
+		}),
+
+	backInspector: () =>
+		set((state) => {
+			const history = state.sessionWorkspace.inspectedHistory;
+			if (history.length === 0) return state;
+			const previous = history[history.length - 1] ?? null;
+			return {
+				sessionWorkspace: {
+					...state.sessionWorkspace,
+					inspectorOpen: true,
+					inspectorTab: "structured",
+					inspectedTarget: previous,
+					inspectedHistory: history.slice(0, -1),
+				},
+			};
+		}),
+
+	clearInspectorHistory: () =>
 		set((state) => ({
 			sessionWorkspace: {
 				...state.sessionWorkspace,
-				inspectorOpen: true,
-				inspectorTab: tab,
-				inspectedTarget: target,
+				inspectedHistory: [],
+			},
+		})),
+
+	resetInspectorTarget: () =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				inspectedTarget: null,
+				inspectedHistory: [],
 			},
 		})),
 

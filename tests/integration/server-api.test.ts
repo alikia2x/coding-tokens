@@ -517,6 +517,100 @@ describe("Server REST API Integration Suite", () => {
 			const data = await res.json();
 			expect(data.error).toBe("Session not found");
 		});
+
+		test("API-FILE-01: GET /api/files/preview reads absolute, relative+cwd, #L10-L20, binary, large, missing, and invalid paths", async () => {
+			const previewDir = path.join(suiteTmp, "preview-files");
+			mkdirSync(path.join(previewDir, "src"), { recursive: true });
+			const absFile = path.join(previewDir, "src", "hello world.ts");
+			writeFileSync(
+				absFile,
+				"export const a = 1;\nexport const b = 2;\nexport const c = 3;\n",
+				"utf8",
+			);
+
+			// 1. Valid absolute file
+			const absRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent(absFile)}`,
+			);
+			expect(absRes.status).toBe(200);
+			const absData = await absRes.json();
+			expect(absData.resolvedPath).toBe(absFile);
+			expect(absData.content).toContain("export const b = 2;");
+			expect(absData.lineCount).toBe(3);
+			expect(absData.truncated).toBe(false);
+			expect(absData.binary).toBe(false);
+
+			// 2. Relative path + cwd
+			const relRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent("src/hello world.ts")}&cwd=${encodeURIComponent(previewDir)}`,
+			);
+			expect(relRes.status).toBe(200);
+			const relData = await relRes.json();
+			expect(relData.resolvedPath).toBe(absFile);
+			expect(relData.lineCount).toBe(3);
+
+			// 3. file:// URI + URI encoding + #L10-L20 fragment stripping
+			const fileUri = `file://${encodeURI(absFile)}#L10-L20`;
+			const uriRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent(fileUri)}`,
+			);
+			expect(uriRes.status).toBe(200);
+			const uriData = await uriRes.json();
+			expect(uriData.resolvedPath).toBe(absFile);
+			expect(uriData.content).toContain("export const a = 1;");
+
+			// 4. Binary file detection
+			const binFile = path.join(previewDir, "sample.bin");
+			writeFileSync(binFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+			const binRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent(binFile)}`,
+			);
+			expect(binRes.status).toBe(200);
+			const binData = await binRes.json();
+			expect(binData.binary).toBe(true);
+			expect(binData.content).toBe("");
+			expect(binData.sizeBytes).toBe(6);
+
+			// 5. Truncated large file (> 256 KB)
+			const largeFile = path.join(previewDir, "large.txt");
+			writeFileSync(largeFile, "x".repeat(300_000), "utf8");
+			const largeRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent(largeFile)}`,
+			);
+			expect(largeRes.status).toBe(200);
+			const largeData = await largeRes.json();
+			expect(largeData.truncated).toBe(true);
+			expect(largeData.sizeBytes).toBe(300_000);
+			expect(largeData.content.length).toBe(262_144);
+
+			// 6. Missing file returns 404
+			const missingRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent(path.join(previewDir, "nope.ts"))}`,
+			);
+			expect(missingRes.status).toBe(404);
+
+			// 7. Directory returns 400
+			const dirRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent(previewDir)}`,
+			);
+			expect(dirRes.status).toBe(400);
+
+			// 8. NUL byte / invalid / relative without cwd returns 400
+			const nulRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent("/tmp/bad\0path.ts")}`,
+			);
+			expect(nulRes.status).toBe(400);
+
+			const relNoCwdRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent("src/foo.ts")}`,
+			);
+			expect(relNoCwdRes.status).toBe(400);
+
+			const remoteHostFileUriRes = await dispatchApi(
+				`/api/files/preview?path=${encodeURIComponent("file://remote-host/share/file.ts")}&cwd=${encodeURIComponent(previewDir)}`,
+			);
+			expect(remoteHostFileUriRes.status).toBe(400);
+		});
 	});
 
 	// =========================================================================

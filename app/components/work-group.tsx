@@ -11,11 +11,10 @@ import {
 	PanelRightOpen,
 } from "lucide-react";
 import { memo, useCallback, useMemo, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import { Link } from "react-router";
-import remarkGfm from "remark-gfm";
-import { CodeViewer } from "~/components/code/code-viewer";
+import { ChatMarkdown } from "~/components/markdown/chat-markdown";
+import { useInspectorPushHistory } from "~/components/sessions/inspector-context";
 import {
+	buildSubagentInspectedTarget,
 	pairChainItems,
 	parseInputObject,
 	resolveOperation,
@@ -33,41 +32,6 @@ import { useAppStore } from "~/lib/store";
 type TimelineEntry =
 	| { kind: "reasoning"; item: DetailItem }
 	| { kind: "tool"; pair: ToolPair };
-
-const REMARK_PLUGINS = [remarkGfm];
-
-const reasoningMarkdownComponents: Components = {
-	pre: ({ node: _node, children }) => <>{children}</>,
-	code: ({ node: _node, className, children, ...props }) => {
-		const match = /language-([^\s]+)/u.exec(className ?? "");
-		const text = String(children ?? "").replace(/\n$/u, "");
-		if (match || text.includes("\n")) {
-			return (
-				<CodeViewer
-					code={text}
-					language={match?.[1] ?? "plain"}
-					showLineNumbers={false}
-					stripPrefixes={false}
-					maxHeightClass="max-h-60"
-				/>
-			);
-		}
-		return (
-			<code className={className} {...props}>
-				{children}
-			</code>
-		);
-	},
-	table: ({ node: _node, className, ...props }) => (
-		<ScrollArea
-			className="chat-markdown-table"
-			overflow="x"
-			contentClassName="pb-2.5"
-		>
-			<table className={className} {...props} />
-		</ScrollArea>
-	),
-};
 
 function boundedHeightClass(
 	setting: "compact" | "standard" | "tall" | undefined,
@@ -122,13 +86,18 @@ function buildTimeline(items: DetailItem[]): {
 const ReasoningTimelineStep = memo(function ReasoningTimelineStep({
 	item,
 	harness,
+	sessionCwd,
+	childSessions,
 }: {
 	item: DetailItem;
 	harness?: HarnessName;
+	sessionCwd?: string | null;
+	childSessions?: LinkedSessionSummary[];
 }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
+	const pushHistory = useInspectorPushHistory();
 	const isInspected = useAppStore(
 		(state) => state.sessionWorkspace.inspectedTarget?.id === item.id,
 	);
@@ -176,12 +145,16 @@ const ReasoningTimelineStep = memo(function ReasoningTimelineStep({
 					<button
 						type="button"
 						onClick={() =>
-							openInspector({
-								kind: "item",
-								id: item.id,
-								harness,
-								item,
-							})
+							openInspector(
+								{
+									kind: "item",
+									id: item.id,
+									harness,
+									item,
+								},
+								"structured",
+								{ pushHistory },
+							)
 						}
 						aria-label={t("inspector.open")}
 						title={t("inspector.open")}
@@ -196,14 +169,14 @@ const ReasoningTimelineStep = memo(function ReasoningTimelineStep({
 			</div>
 			{open && item.text ? (
 				<div className="mt-1 mb-2 ml-3.5 border-l-2 border-border/50 pl-3">
-					<div className="chat-markdown text-[12.5px] leading-6 text-muted-foreground">
-						<ReactMarkdown
-							remarkPlugins={REMARK_PLUGINS}
-							components={reasoningMarkdownComponents}
-						>
-							{item.text}
-						</ReactMarkdown>
-					</div>
+					<ChatMarkdown
+						content={item.text}
+						sessionCwd={sessionCwd}
+						childSessions={childSessions}
+						harness={harness}
+						codeMaxHeightClass="max-h-60"
+						className="text-[12.5px] leading-6 text-muted-foreground"
+					/>
 				</div>
 			) : null}
 		</div>
@@ -228,6 +201,7 @@ const WorkToolStep = memo(function WorkToolStep({
 	const [inlineOpen, setInlineOpen] = useState(false);
 	const [localRawIo, setLocalRawIo] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
+	const pushHistory = useInspectorPushHistory();
 	const { call, result, operations } = pair;
 	const isInspected = useAppStore(
 		(state) => state.sessionWorkspace.inspectedTarget?.id === call.id,
@@ -242,9 +216,12 @@ const WorkToolStep = memo(function WorkToolStep({
 		);
 	}, [operations, inputText, outputText, harness, childSessions]);
 
-	const primarySubagentHref = resolvedOps.find(
-		(r) => r.subagentHref,
-	)?.subagentHref;
+	const primarySubagentOp = resolvedOps.find(
+		(r) => r.matchedChild || r.subagent?.sessionId || r.subagentHref,
+	);
+	const primarySubagentTarget = primarySubagentOp
+		? buildSubagentInspectedTarget(primarySubagentOp, harness, sessionCwd)
+		: null;
 	const hasStructured = resolvedOps.some(
 		(r) =>
 			Boolean(r.contentPreview) ||
@@ -271,9 +248,18 @@ const WorkToolStep = memo(function WorkToolStep({
 					childSessions,
 				},
 				tab,
+				{ pushHistory },
 			);
 		},
-		[openInspector, call, harness, result, operations, childSessions],
+		[
+			openInspector,
+			call,
+			harness,
+			result,
+			operations,
+			childSessions,
+			pushHistory,
+		],
 	);
 
 	const handleRowClick = useCallback(() => {
@@ -299,7 +285,7 @@ const WorkToolStep = memo(function WorkToolStep({
 		);
 	});
 
-	if (!hasDetails && !primarySubagentHref) {
+	if (!hasDetails && !primarySubagentTarget) {
 		return <div className="px-2 py-0.5">{operationLines}</div>;
 	}
 
@@ -339,20 +325,27 @@ const WorkToolStep = memo(function WorkToolStep({
 						/>
 					</button>
 				) : null}
-				{primarySubagentHref ? (
-					<Link
-						to={primarySubagentHref}
+				{primarySubagentTarget ? (
+					<button
+						type="button"
+						onClick={() =>
+							openInspector(primarySubagentTarget, "structured", {
+								pushHistory: pushHistory || isInspected,
+							})
+						}
 						className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-hover"
 						title={t("session.openSubagent")}
 					>
 						<span>{t("session.openSubagent")}</span>
 						<ArrowUpRight className="size-2.5" />
-					</Link>
+					</button>
 				) : null}
 			</div>
 			{inlineOpen ? (
 				<ToolInlineDetail
 					resolvedOps={resolvedOps}
+					harness={harness}
+					sessionCwd={sessionCwd}
 					inputText={inputText}
 					outputText={outputText}
 					globalShowRawIo={showRawIo}
@@ -402,7 +395,14 @@ export const TurnWorkGroup = memo(function TurnWorkGroup({
 	const maxHeightClass = boundedHeightClass(settings.workBlockMaxHeight);
 
 	if (singleReasoning) {
-		return <ReasoningTimelineStep item={singleReasoning} harness={harness} />;
+		return (
+			<ReasoningTimelineStep
+				item={singleReasoning}
+				harness={harness}
+				sessionCwd={sessionCwd}
+				childSessions={childSessions}
+			/>
+		);
 	}
 
 	let summaryLabel: string;
@@ -462,6 +462,8 @@ export const TurnWorkGroup = memo(function TurnWorkGroup({
 									key={`${entry.item.id}-${entry.item.order}`}
 									item={entry.item}
 									harness={harness}
+									sessionCwd={sessionCwd}
+									childSessions={childSessions}
 								/>
 							) : (
 								<WorkToolStep

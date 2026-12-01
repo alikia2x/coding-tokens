@@ -28,12 +28,12 @@ import {
 	Terminal,
 	Wrench,
 } from "lucide-react";
-import { Link } from "react-router";
 import { CodeViewer } from "~/components/code/code-viewer";
 import { DiffViewer } from "~/components/code/diff-viewer";
 import { SearchMatchesViewer } from "~/components/code/search-matches-viewer";
 import { TerminalViewer } from "~/components/code/terminal-viewer";
 import { TodoChecklist } from "~/components/code/todo-checklist";
+import { useInspectorPushHistory } from "~/components/sessions/inspector-context";
 import {
 	formatCost,
 	formatLatency,
@@ -42,6 +42,7 @@ import {
 	totalTokens,
 } from "~/lib/format";
 import { type TranslationKey, useT } from "~/lib/i18n";
+import { type InspectedTarget, useAppStore } from "~/lib/store";
 
 export const VERB_LABEL_KEYS: Partial<Record<ToolVerb, TranslationKey>> = {
 	read: "tool.action.read",
@@ -580,6 +581,63 @@ export function resolveOperation(
 	};
 }
 
+export function buildSubagentInspectedTarget(
+	resolved: ResolvedOperation,
+	harness?: HarnessName,
+	cwd?: string | null,
+): Extract<InspectedTarget, { kind: "subagent" }> | null {
+	if (resolved.matchedChild) {
+		const child = resolved.matchedChild;
+		return {
+			kind: "subagent",
+			id: `subagent:${child.sessionId}`,
+			harness: child.harness ?? harness,
+			childSession: child,
+			cwd,
+		};
+	}
+	if (resolved.subagent?.sessionId) {
+		const resolvedHarness = resolved.subagent.harness ?? harness ?? "codex";
+		const childSession: LinkedSessionSummary = {
+			key: `${resolvedHarness}:${resolved.subagent.sessionId}`,
+			harness: resolvedHarness,
+			sessionId: resolved.subagent.sessionId,
+			title:
+				resolved.subagent.title ??
+				resolved.subagent.role ??
+				resolved.subagent.sessionId,
+			isSubagent: true,
+			isReview: false,
+			subagentRole: resolved.subagent.role ?? null,
+			subagentType: resolved.subagent.type ?? null,
+			startedAt: null,
+			lastActivityAt: null,
+			totals: {
+				sessions: 1,
+				messages: 0,
+				requests: 0,
+				inputTokens: 0,
+				outputTokens: 0,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				reasoningTokens: 0,
+				costUsd: 0,
+				estimatedRequests: 0,
+				unpricedRequests: 0,
+			},
+			hasTranscript: true,
+		};
+		return {
+			kind: "subagent",
+			id: `subagent:${childSession.sessionId}`,
+			harness: resolvedHarness,
+			childSession,
+			cwd,
+		};
+	}
+	return null;
+}
+
 export function ToolRowLine({
 	resolved,
 	durationMs,
@@ -765,6 +823,8 @@ export function ToolPayloadDrawer({
 
 export function StructuredOpBody({
 	resolved,
+	harness,
+	sessionCwd,
 	allowSplitDiff = false,
 	maxHeightClass = "max-h-64",
 	variant = "contained",
@@ -773,6 +833,8 @@ export function StructuredOpBody({
 	onDiffModeChange,
 }: {
 	resolved: ResolvedOperation;
+	harness?: HarnessName;
+	sessionCwd?: string | null;
 	allowSplitDiff?: boolean;
 	maxHeightClass?: string | null;
 	variant?: "contained" | "flush";
@@ -781,6 +843,8 @@ export function StructuredOpBody({
 	onDiffModeChange?: (mode: "unified" | "split") => void;
 }) {
 	const t = useT();
+	const openInspector = useAppStore((state) => state.openInspector);
+	const pushHistory = useInspectorPushHistory();
 	const {
 		op,
 		detailKind,
@@ -957,13 +1021,25 @@ export function StructuredOpBody({
 						) : null}
 					</div>
 					{subagentHref ? (
-						<Link
-							to={subagentHref}
+						<button
+							type="button"
+							onClick={() => {
+								const subagentTarget = buildSubagentInspectedTarget(
+									resolved,
+									harness,
+									sessionCwd ?? cwd,
+								);
+								if (subagentTarget) {
+									openInspector(subagentTarget, "structured", {
+										pushHistory,
+									});
+								}
+							}}
 							className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
 						>
 							<span>{t("session.openSubagent")}</span>
 							<ArrowUpRight className="size-3" />
-						</Link>
+						</button>
 					) : null}
 				</div>
 				{subagent?.prompt ? (
@@ -1017,6 +1093,8 @@ export function StructuredOpBody({
 
 export function ToolInlineDetail({
 	resolvedOps,
+	harness,
+	sessionCwd,
 	inputText,
 	outputText,
 	globalShowRawIo,
@@ -1025,6 +1103,8 @@ export function ToolInlineDetail({
 	onInspect,
 }: {
 	resolvedOps: ResolvedOperation[];
+	harness?: HarnessName;
+	sessionCwd?: string | null;
 	inputText: string | null;
 	outputText: string | null;
 	globalShowRawIo: boolean;
@@ -1045,7 +1125,12 @@ export function ToolInlineDetail({
 					const seen = (opCounts.get(base) ?? 0) + 1;
 					opCounts.set(base, seen);
 					return (
-						<StructuredOpBody key={`${base}-${seen}`} resolved={resolved} />
+						<StructuredOpBody
+							key={`${base}-${seen}`}
+							resolved={resolved}
+							harness={harness}
+							sessionCwd={sessionCwd}
+						/>
 					);
 				})}
 			</div>

@@ -608,4 +608,15 @@ export const fr: Record<TranslationKey, string> = {
 	"turns.count_one": "{{formatted}} tour",
 	"turns.count_other": "{{formatted}} tours",
 	"turns.range": "Tours {{start}} - {{end}}",
+	"inspector.back": "Retour",
+	"inspector.openInMainView": "Ouvrir dans la vue principale",
+	"inspector.revealInFinder": "Afficher dans le Finder",
+	"inspector.subagentsList": "Sous-agents de cette session",
+	"inspector.filePreview": "Aperçu du fichier",
+	"inspector.fileBinary":
+		"L'aperçu des fichiers binaires n'est pas pris en charge.",
+	"inspector.fileTruncated": "Aperçu tronqué aux 256 premiers Ko.",
+	"inspector.fileLoadError": "Impossible de charger l'aperçu du fichier.",
+	"inspector.openInInspector": "Ouvrir dans l'inspecteur",
+	"inspector.lines": "{{formatted}} lignes",
 };

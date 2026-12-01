@@ -150,11 +150,14 @@ function ExportResultDialog({
 
 function SubagentsPopover({
 	childSessions,
+	sessionCwd,
 }: {
 	childSessions: LinkedSessionSummary[];
+	sessionCwd?: string | null;
 }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
+	const openInspector = useAppStore((state) => state.openInspector);
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
@@ -205,11 +208,23 @@ function SubagentsPopover({
 								roleLabel,
 							);
 							return (
-								<Link
+								<button
 									key={child.key}
-									to={`/sessions/${child.harness}/${encodeURIComponent(child.sessionId)}`}
-									onClick={() => setOpen(false)}
-									className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-hover/70"
+									type="button"
+									onClick={() => {
+										openInspector(
+											{
+												kind: "subagent",
+												id: `subagent:${child.sessionId}`,
+												harness: child.harness,
+												childSession: child,
+												cwd: sessionCwd,
+											},
+											"structured",
+										);
+										setOpen(false);
+									}}
+									className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[12px] transition-colors hover:bg-hover/70"
 								>
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
@@ -234,7 +249,7 @@ function SubagentsPopover({
 										</span>
 										<span>{formatTokens(childTokens)}</span>
 									</div>
-								</Link>
+								</button>
 							);
 						})}
 					</div>
@@ -418,6 +433,9 @@ export function SessionDetailPage() {
 	const toggleLeftSidebar = useAppStore((state) => state.toggleLeftSidebar);
 	const toggleInspector = useAppStore((state) => state.toggleInspector);
 	const openInspector = useAppStore((state) => state.openInspector);
+	const resetInspectorTarget = useAppStore(
+		(state) => state.resetInspectorTarget,
+	);
 
 	const [exporting, setExporting] = useState(false);
 	const [exportedPath, setExportedPath] = useState<string | null>(null);
@@ -508,6 +526,7 @@ export function SessionDetailPage() {
 	});
 
 	const detailKey = `${harness}:${sessionId}`;
+	const prevDetailKeyRef = useRef<string | null>(null);
 	const [windowRange, setWindowRange] = useState<{
 		key: string;
 		start: number;
@@ -529,7 +548,14 @@ export function SessionDetailPage() {
 		pendingScrollTurnRef.current = null;
 		prependScrollAnchorRef.current = null;
 		urlTurnHandledRef.current = null;
-	}, [detailKey]);
+		if (
+			prevDetailKeyRef.current !== null &&
+			prevDetailKeyRef.current !== detailKey
+		) {
+			resetInspectorTarget();
+		}
+		prevDetailKeyRef.current = detailKey;
+	}, [detailKey, resetInspectorTarget]);
 
 	const forceAllTurns = find.open || searchParams.has("find");
 	const activeStart =
@@ -985,7 +1011,10 @@ export function SessionDetailPage() {
 				/>
 			) : null}
 			{childSessions.length > 0 ? (
-				<SubagentsPopover childSessions={childSessions} />
+				<SubagentsPopover
+					childSessions={childSessions}
+					sessionCwd={summary?.cwd}
+				/>
 			) : null}
 			{(data && summary) || childSessions.length > 0 ? (
 				<span
@@ -1175,6 +1204,8 @@ export function SessionDetailPage() {
 
 					<InspectorSidebar
 						sessionCwd={summary?.cwd}
+						harness={summary?.harness}
+						childSessions={childSessions}
 						canStepPrev={canStepPrev}
 						canStepNext={canStepNext}
 						stepPositionLabel={stepPositionLabel}

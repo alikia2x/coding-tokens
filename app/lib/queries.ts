@@ -46,6 +46,8 @@ export const queryKeys = {
 	heatmap: ["heatmap"] as const,
 	session: (harness: string, sessionId: string) =>
 		["session", harness, sessionId] as const,
+	filePreview: (path: string, cwd?: string | null) =>
+		["filePreview", path, cwd ?? null] as const,
 	search: (query: string) => ["search", query] as const,
 	sessionsSearch: (from: number | null, until: number | null, query: string) =>
 		["sessionsSearch", from, until, query] as const,
@@ -126,6 +128,20 @@ export function useSessionDetail(harness: string, sessionId: string) {
 		enabled: Boolean(harness && sessionId),
 		staleTime: 5 * 60_000,
 		retry: 1,
+	});
+}
+
+export function useFilePreview(
+	path: string | null | undefined,
+	cwd?: string | null,
+) {
+	const trimmed = path?.trim() ?? "";
+	return useQuery({
+		queryKey: queryKeys.filePreview(trimmed, cwd),
+		queryFn: () => api.filePreview(trimmed, cwd),
+		enabled: Boolean(trimmed),
+		staleTime: 60_000,
+		retry: false,
 	});
 }
 

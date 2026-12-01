@@ -8,10 +8,8 @@ import type {
 import { cn } from "cn";
 import { ChevronRight, PanelRightOpen, Wrench } from "lucide-react";
 import { memo, useMemo, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { CodeViewer } from "~/components/code/code-viewer";
-import { ScrollArea } from "~/components/ui/scroll-area";
+import { ChatMarkdown } from "~/components/markdown/chat-markdown";
 import { TurnWorkGroup } from "~/components/work-group";
 import {
 	formatCost,
@@ -28,8 +26,6 @@ import { useAppStore } from "~/lib/store";
 type Block =
 	| { kind: "item"; item: DetailItem }
 	| { kind: "work"; items: DetailItem[] };
-
-const REMARK_PLUGINS = [remarkGfm];
 
 function blocksOf(items: DetailItem[]): Block[] {
 	const blocks: Block[] = [];
@@ -59,41 +55,6 @@ function roleLabelKey(role: DetailItem["role"]): TranslationKey {
 	if (role === "developer") return "session.developer";
 	return "common.other";
 }
-
-const markdownComponents: Components = {
-	pre: ({ node: _node, children }) => <>{children}</>,
-	code: ({ node: _node, className, children, ...props }) => {
-		const match = /language-([^\s]+)/u.exec(className ?? "");
-		const text = String(children ?? "").replace(/\n$/u, "");
-		if (match || text.includes("\n")) {
-			return (
-				<CodeViewer
-					code={text}
-					language={match?.[1] ?? "plain"}
-					showLineNumbers={false}
-					stripPrefixes={false}
-					showHeader={Boolean(match?.[1])}
-					maxHeightClass="max-h-80"
-					className="my-2.5"
-				/>
-			);
-		}
-		return (
-			<code className={className} {...props}>
-				{children}
-			</code>
-		);
-	},
-	table: ({ node: _node, className, ...props }) => (
-		<ScrollArea
-			className="chat-markdown-table"
-			overflow="x"
-			contentClassName="pb-2.5"
-		>
-			<table className={className} {...props} />
-		</ScrollArea>
-	),
-};
 
 const SystemMetaBlock = memo(function SystemMetaBlock({
 	item,
@@ -167,9 +128,13 @@ const SystemMetaBlock = memo(function SystemMetaBlock({
 const MessageBlock = memo(function MessageBlock({
 	item,
 	harness,
+	sessionCwd,
+	childSessions,
 }: {
 	item: DetailItem;
 	harness?: HarnessName;
+	sessionCwd?: string | null;
+	childSessions?: LinkedSessionSummary[];
 }) {
 	if (
 		item.role === "system" ||
@@ -181,14 +146,12 @@ const MessageBlock = memo(function MessageBlock({
 	}
 
 	const body = item.text ? (
-		<div className="chat-markdown">
-			<ReactMarkdown
-				remarkPlugins={REMARK_PLUGINS}
-				components={markdownComponents}
-			>
-				{item.text}
-			</ReactMarkdown>
-		</div>
+		<ChatMarkdown
+			content={item.text}
+			sessionCwd={sessionCwd}
+			childSessions={childSessions}
+			harness={harness}
+		/>
 	) : null;
 
 	if (item.role === "user") {
@@ -259,6 +222,8 @@ export const SessionTurn = memo(function SessionTurn({
 							key={`${block.item.order}-${block.item.id}`}
 							item={block.item}
 							harness={harness}
+							sessionCwd={sessionCwd}
+							childSessions={childSessions}
 						/>
 					),
 				)}
