@@ -95,7 +95,7 @@ export function ContributionHeatmap({
 
 	return (
 		<div>
-			<div className="flex flex-wrap items-center justify-between gap-2">
+			<div className="flex select-none flex-wrap items-center justify-between gap-2">
 				<div className="flex items-baseline gap-2.5">
 					<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
 						{t("heatmap.title")}
@@ -152,7 +152,7 @@ export function ContributionHeatmap({
 				</div>
 			</div>
 			<div
-				className="mt-3.5 grid gap-[3px]"
+				className="mt-3.5 grid select-none gap-[3px]"
 				style={{
 					gridTemplateColumns: `24px repeat(${weeks.length}, minmax(0, 1fr))`,
 				}}
@@ -188,7 +188,7 @@ export function ContributionHeatmap({
 									key={day.date}
 									// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-focusable heatmap day cell
 									tabIndex={0}
-									className="aspect-square w-full rounded-[3px] ring-1 ring-inset ring-foreground/[0.045] transition-[transform,box-shadow] duration-100 hover:z-10 hover:scale-115 hover:ring-foreground/60 focus-visible:z-10 focus-visible:scale-115 focus-visible:ring-foreground"
+									className="aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-100 hover:z-10 hover:scale-115 hover:ring-1 hover:ring-foreground/60 focus-visible:z-10 focus-visible:scale-115 focus-visible:ring-1 focus-visible:ring-foreground"
 									style={{ background: color(day) }}
 									onMouseEnter={() => setHovered(day)}
 									onMouseLeave={() => setHovered(null)}
@@ -202,7 +202,7 @@ export function ContributionHeatmap({
 					</Fragment>
 				))}
 			</div>
-			<div className="mt-2.5 flex items-center gap-2 text-[10.5px] text-muted-foreground">
+			<div className="mt-2.5 flex select-none items-center gap-2 text-[10.5px] text-muted-foreground">
 				<span>{t("common.less")}</span>
 				<span
 					aria-hidden

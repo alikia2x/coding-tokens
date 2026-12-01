@@ -33,7 +33,7 @@ export function TopModels({
 	const max = rawMax > 0 ? rawMax : 1;
 	return (
 		<div>
-			<div className="flex items-baseline justify-between gap-2">
+			<div className="flex select-none items-baseline justify-between gap-2">
 				<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
 					{t("overview.topModels")}
 				</h2>

@@ -375,10 +375,19 @@ export function PricingCatalogDialog({
 											className="flex items-center justify-between gap-3 py-2.5 pl-3 pr-4 text-[12px]"
 										>
 											<div className="min-w-0">
-												<div className="flex items-center gap-2">
+												<div className="flex flex-wrap items-center gap-1.5">
 													<span className="truncate font-medium">
 														{rule.model}
 													</span>
+													{rule.mode === "alias" &&
+													rule.mergeUsage !== false ? (
+														<Badge
+															variant="info"
+															className="h-4 px-1.5 text-[10px]"
+														>
+															{t("pricing.editor.mergeUsage")}
+														</Badge>
+													) : null}
 													{rule.overrideRecorded ? (
 														<Badge
 															variant="secondary"

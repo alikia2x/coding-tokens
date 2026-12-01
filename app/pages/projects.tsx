@@ -250,7 +250,7 @@ export function ProjectsPage() {
 			)}
 			{!isInitialLoading && rows.length > 0 && (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(200px,1.25fr)_88px_64px_72px_84px_116px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
+					<div className="hidden select-none grid-cols-[minmax(200px,1.25fr)_88px_64px_72px_84px_116px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
 						<ColumnSortButton
 							label={t("common.project")}
 							active={sort.key === "name"}

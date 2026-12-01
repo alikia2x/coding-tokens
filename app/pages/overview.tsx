@@ -57,7 +57,10 @@ export function OverviewPage() {
 	const range = useResolvedRange();
 	const { settings, update: updateSettings } = useSettings();
 	const [searchParams, setSearchParams] = useSearchParams();
-	const rangeSignature = `${range.key}:${range.from ?? ""}:${range.until ?? ""}`;
+	const rangeSignature =
+		range.key === "custom"
+			? `custom:${range.from ?? ""}:${range.until ?? ""}`
+			: range.key;
 	const metric = useAppStore((state) => state.overview.metric);
 	const bucketSelection = useAppStore(
 		(state) => state.overview.bucketSelection,
@@ -134,11 +137,11 @@ export function OverviewPage() {
 
 	return (
 		<PageContainer className="page-enter">
-			<div className="flex flex-wrap items-baseline justify-between gap-3">
+			<div className="flex select-none flex-wrap items-baseline justify-between gap-3">
 				<h1 className="text-[22px] font-semibold tracking-[-0.025em]">
 					{t("nav.overview")}
 				</h1>
-				<span className="text-[11.5px] text-muted-foreground tabular">
+				<span className="whitespace-nowrap text-[11.5px] text-muted-foreground tabular">
 					{t("common.updated")} {formatRelativeTime(data.indexedAt)}
 				</span>
 			</div>
@@ -318,7 +321,7 @@ export function OverviewPage() {
 											{localizeLabel(t, project.name)}
 										</span>
 										<div className="flex shrink-0 items-center gap-3 text-[12px] tabular">
-											<span className="w-16 shrink-0 text-right text-[12px] text-muted-foreground">
+											<span className="w-16 shrink-0 whitespace-nowrap text-right text-[12px] text-muted-foreground">
 												{formatTokens(tokensCount)}
 											</span>
 											<span className="min-w-[78px] shrink-0 whitespace-nowrap text-right text-[12px] font-medium">
@@ -336,13 +339,13 @@ export function OverviewPage() {
 												}}
 											/>
 										</div>
-										<span className="w-14 shrink-0 text-right text-[12px] text-muted-foreground tabular">
+										<span className="shrink-0 whitespace-nowrap text-right text-[12px] text-muted-foreground tabular">
 											{t("count.sessions", {
 												count: project.totals.sessions,
 												formatted: formatNumber(project.totals.sessions),
 											})}
 										</span>
-										<span className="w-16 shrink-0 text-right text-[11px] text-muted-foreground">
+										<span className="min-w-16 shrink-0 whitespace-nowrap text-right text-[11px] text-muted-foreground">
 											{formatRelativeTime(project.lastActivityAt)}
 										</span>
 									</div>
@@ -393,10 +396,10 @@ export function OverviewPage() {
 									</div>
 								</div>
 								<div className="shrink-0 text-right">
-									<div className="text-[12px] font-medium tabular">
+									<div className="whitespace-nowrap text-[12px] font-medium tabular">
 										{formatCost(session.totals.costUsd)}
 									</div>
-									<div className="text-[10.5px] text-muted-foreground">
+									<div className="whitespace-nowrap text-[10.5px] text-muted-foreground">
 										{formatRelativeTime(session.lastActivityAt)}
 									</div>
 								</div>

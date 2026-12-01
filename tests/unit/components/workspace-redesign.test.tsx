@@ -771,6 +771,13 @@ describe("Workspace Redesign UI Suite", () => {
 		expect(container.textContent).toContain("Live tracking & sync");
 		expect(container.textContent).toContain("Explore & pricing");
 
+		const syncTab = Array.from(container.querySelectorAll("nav button")).find(
+			(button) => button.textContent?.includes("Live tracking & sync"),
+		);
+		expect(syncTab).toBeDefined();
+		click(syncTab);
+		await sleep(30);
+
 		const liveSwitch = container.querySelector(
 			"button[aria-label='Live session tracking']",
 		);
@@ -780,6 +787,23 @@ describe("Workspace Redesign UI Suite", () => {
 		expect(savedPatches.some((p) => p.liveTrackingEnabled === false)).toBe(
 			true,
 		);
+
+		const workspaceTab = Array.from(
+			container.querySelectorAll("nav button"),
+		).find((button) => button.textContent?.includes("Workspace"));
+		expect(workspaceTab).toBeDefined();
+		click(workspaceTab);
+		await sleep(30);
+
+		const sidebarSwitch = container.querySelector(
+			"button[aria-label='Open session list sidebar']",
+		);
+		expect(sidebarSwitch).not.toBeNull();
+		click(sidebarSwitch);
+		await sleep(40);
+		expect(
+			savedPatches.some((p) => p.defaultSessionSidebarOpen === false),
+		).toBe(true);
 	});
 
 	test("RefreshButton shows circular SVG progress while indexing and calls cancel when cancellable", async () => {

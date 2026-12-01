@@ -76,6 +76,7 @@ export function ModelPricingDialog({
 	const [cacheWriteStr, setCacheWriteStr] = useState("");
 	const [reasoningStr, setReasoningStr] = useState("");
 	const [aliasTarget, setAliasTarget] = useState("");
+	const [mergeUsage, setMergeUsage] = useState(true);
 	const [overrideRecorded, setOverrideRecorded] = useState(false);
 	const [catalogQuery, setCatalogQuery] = useState("");
 	const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -112,6 +113,7 @@ export function ModelPricingDialog({
 			rule?.mode === "rates" ? rateToInput(rule.rates?.reasoning) : "",
 		);
 		setAliasTarget(rule?.mode === "alias" ? (rule.aliasTarget ?? "") : "");
+		setMergeUsage(rule?.mode === "alias" ? (rule.mergeUsage ?? true) : true);
 		setOverrideRecorded(rule?.overrideRecorded ?? false);
 		setCatalogQuery("");
 		setDebouncedQuery("");
@@ -217,6 +219,7 @@ export function ModelPricingDialog({
 					model: trimmedName,
 					mode: "alias",
 					aliasTarget: aliasTarget.trim(),
+					mergeUsage,
 					overrideRecorded,
 				});
 				onOpenChange(false);
@@ -466,6 +469,21 @@ export function ModelPricingDialog({
 								</p>
 							) : null}
 						</ScrollArea>
+						<div className="flex items-start justify-between gap-3 rounded-md border px-3 py-2.5">
+							<div className="space-y-0.5">
+								<Label htmlFor="merge-usage" className="text-[12px]">
+									{t("pricing.editor.mergeUsage")}
+								</Label>
+								<p className="text-[11px] text-muted-foreground">
+									{t("pricing.editor.mergeUsageHint")}
+								</p>
+							</div>
+							<Switch
+								id="merge-usage"
+								checked={mergeUsage}
+								onCheckedChange={setMergeUsage}
+							/>
+						</div>
 					</div>
 				) : null}
 
@@ -585,7 +603,7 @@ export function ModelPricingDialog({
 				) : null}
 
 				{mode !== "auto" &&
-				(isNewRule ||
+				(!pricing ||
 					(pricing?.recordedRequests ?? 0) > 0 ||
 					Boolean(existingRule?.overrideRecorded)) ? (
 					<div className="flex items-start justify-between gap-3 rounded-md border px-3 py-2.5">

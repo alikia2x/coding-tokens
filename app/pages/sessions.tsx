@@ -203,7 +203,7 @@ export function SessionsPage() {
 									<SlidersHorizontal className="size-3.5" />
 									<span>{t("common.filters")}</span>
 									{activePopoverFiltersCount > 0 ? (
-										<span className="rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info tabular">
+										<span className="select-none rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info tabular">
 											{activePopoverFiltersCount}
 										</span>
 									) : null}
@@ -358,7 +358,7 @@ export function SessionsPage() {
 				</div>
 
 				<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-					<div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+					<div className="no-scrollbar flex select-none items-center gap-1 overflow-x-auto">
 						<button
 							type="button"
 							onClick={() => updateSessionFilters({ harness: null })}
@@ -403,7 +403,7 @@ export function SessionsPage() {
 						})}
 					</div>
 
-					<div className="flex shrink-0 items-center gap-2.5 text-[11px] text-muted-foreground tabular">
+					<div className="flex shrink-0 select-none items-center gap-2.5 text-[11px] text-muted-foreground tabular">
 						<span>
 							{t("count.sessions", {
 								count: filtered.length,
@@ -464,7 +464,7 @@ export function SessionsPage() {
 							</span>
 						))}
 						{includeInternal ? (
-							<span className="inline-flex items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90">
+							<span className="inline-flex select-none items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90">
 								<span>{t("sessions.internalShown")}</span>
 								<Button
 									type="button"
@@ -479,7 +479,7 @@ export function SessionsPage() {
 							</span>
 						) : null}
 						{showEmpty ? (
-							<span className="inline-flex items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90">
+							<span className="inline-flex select-none items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90">
 								<span>{t("sessions.empty")}</span>
 								<Button
 									type="button"

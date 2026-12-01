@@ -262,7 +262,7 @@ export function HarnessesPage() {
 				/>
 			) : (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
+					<div className="hidden select-none grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
 						<ColumnSortButton
 							label={t("common.harness")}
 							active={sort.key === "name"}
@@ -423,7 +423,7 @@ function HarnessRow({
 				<div>
 					<div className="grid gap-6 px-4 pb-4 pt-1 lg:grid-cols-[1.05fr_1fr]">
 						<div>
-							<div className="text-[11.5px] font-medium text-muted-foreground">
+							<div className="select-none text-[11.5px] font-medium text-muted-foreground">
 								{t("harnesses.dataSources")}
 							</div>
 							<div className="mt-1.5 space-y-1">
@@ -472,7 +472,7 @@ function HarnessRow({
 						</div>
 
 						<div>
-							<div className="flex items-center justify-between text-[11.5px]">
+							<div className="flex select-none items-center justify-between text-[11.5px]">
 								<span className="font-medium text-muted-foreground">
 									{t("overview.topModels")}
 								</span>

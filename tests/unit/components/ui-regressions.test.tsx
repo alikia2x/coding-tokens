@@ -131,7 +131,9 @@ const { useAppStore } = await import("~/lib/store");
 const { ModelPricingDialog } = await import(
 	"~/components/pricing/model-pricing-dialog"
 );
-const { CommandSearch } = await import("~/components/command-search");
+const { CommandSearch, CommandSearchDialog } = await import(
+	"~/components/command-search"
+);
 const { DetailLevelControl } = await import(
 	"~/components/detail-level-control"
 );
@@ -436,7 +438,12 @@ describe("UI Component Regressions Suite", () => {
 							React.createElement(
 								TooltipProvider,
 								null,
-								React.createElement(CommandSearch),
+								React.createElement(
+									React.Fragment,
+									null,
+									React.createElement(CommandSearch),
+									React.createElement(CommandSearchDialog),
+								),
 							),
 						),
 					),

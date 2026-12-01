@@ -1,7 +1,7 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import { HARNESS_LABELS, type ModelReportRow } from "@shared/types";
 import { cn } from "cn";
-import { Pencil, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Sparkline } from "~/components/charts/sparkline";
@@ -15,6 +15,7 @@ import { PricingStatusPill } from "~/components/pricing/pricing-status-pill";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ColumnSortButton, SortControl } from "~/components/ui/sort-control";
@@ -222,7 +223,7 @@ export function ModelsPage() {
 								formatted: formatNumber(rows.length),
 							})}
 						</span>
-						{unpricedModelCount > 0 ? (
+						{unpricedModelCount > 0 || unpricedOnly ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
 									<button
@@ -230,18 +231,27 @@ export function ModelsPage() {
 										onClick={() => setUnpricedOnly(!unpricedOnly)}
 										aria-pressed={unpricedOnly}
 										className={cn(
-											"inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+											"inline-flex select-none items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
 											unpricedOnly
 												? "bg-warning text-background"
 												: "bg-warning-surface text-warning hover:opacity-90",
 										)}
 									>
-										{t("models.unpricedCount", {
-											formatted: formatNumber(unpricedModelCount),
-										})}
+										<span>
+											{unpricedModelCount > 0
+												? t("models.unpricedCount", {
+														formatted: formatNumber(unpricedModelCount),
+													})
+												: t("models.unpricedZero")}
+										</span>
+										{unpricedOnly ? <X className="size-3 shrink-0" /> : null}
 									</button>
 								</TooltipTrigger>
-								<TooltipContent>{t("models.filterUnpriced")}</TooltipContent>
+								<TooltipContent>
+									{unpricedOnly
+										? t("models.showAllModels")
+										: t("models.filterUnpriced")}
+								</TooltipContent>
 							</Tooltip>
 						) : null}
 					</span>
@@ -321,11 +331,25 @@ export function ModelsPage() {
 					className="mt-4"
 					title={t("empty.modelsInRange")}
 					description={t("empty.widenSearch")}
+					action={
+						unpricedOnly || query.trim() ? (
+							<Button
+								variant="subtle"
+								size="sm"
+								onClick={() => {
+									setUnpricedOnly(false);
+									setQuery("");
+								}}
+							>
+								{t("models.showAllModels")}
+							</Button>
+						) : undefined
+					}
 				/>
 			)}
 			{!isInitialLoading && rows.length > 0 && (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(200px,1fr)_72px_68px_80px_88px_96px_120px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
+					<div className="hidden select-none grid-cols-[minmax(200px,1fr)_72px_68px_80px_88px_96px_120px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
 						<ColumnSortButton
 							label={t("common.model")}
 							active={sort.key === "model"}
@@ -378,11 +402,10 @@ export function ModelsPage() {
 						{rows.map((row) => {
 							const isUnpriced = isRowUnpriced(row);
 							const pricingSource = row.pricing?.source;
-							const notableSource =
-								isUnpriced ||
-								pricingSource === "custom" ||
-								pricingSource === "custom_alias"
-									? pricingSource
+							const notableSource = isUnpriced
+								? "unpriced"
+								: pricingSource === "custom"
+									? "custom"
 									: null;
 							const shareWidth =
 								row.totals.costUsd > 0
@@ -439,7 +462,7 @@ export function ModelsPage() {
 											<button
 												type="button"
 												onClick={() => setEditingRow(row)}
-												className="inline-flex items-center rounded-full bg-warning-surface px-2 py-0.5 text-[11px] font-medium text-warning transition-opacity hover:opacity-85"
+												className="inline-flex select-none items-center rounded-full bg-warning-surface px-2 py-0.5 text-[11px] font-medium text-warning transition-opacity hover:opacity-85"
 											>
 												{t("models.setPrice")}
 											</button>
@@ -450,9 +473,8 @@ export function ModelsPage() {
 														type="button"
 														onClick={() => setEditingRow(row)}
 														aria-label={t("models.editPrice")}
-														className="-mx-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium tabular transition-colors hover:bg-hover"
+														className="-mx-1.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-medium tabular transition-colors hover:bg-hover"
 													>
-														<Pencil className="size-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
 														<span>{formatCost(row.totals.costUsd)}</span>
 													</button>
 												</TooltipTrigger>

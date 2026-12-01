@@ -87,6 +87,12 @@ type Mode = "time" | "dimension";
 type Bucket = "hour" | "day" | "week" | "month";
 type Chart = "bar" | "line" | "area";
 
+function isExploreBucket(value: string | null): value is Bucket {
+	return (
+		value === "hour" || value === "day" || value === "week" || value === "month"
+	);
+}
+
 const EXPLORE_URL_KEYS = [
 	"mode",
 	"metric",
@@ -158,16 +164,29 @@ export function ExplorePage() {
 	const { code } = useDateLocale();
 
 	const storeExplore = useAppStore((state) => state.explore);
+	const bucketSelection = useAppStore((state) => state.explore.bucketSelection);
 	const setExploreField = useAppStore((state) => state.setExploreField);
+	const setExploreBucketSelection = useAppStore(
+		(state) => state.setExploreBucketSelection,
+	);
 	const applyExploreUrlState = useAppStore(
 		(state) => state.applyExploreUrlState,
 	);
 	const resetExploreState = useAppStore((state) => state.resetExploreState);
+	const rangeSignature =
+		range.key === "custom"
+			? `custom:${range.from ?? ""}:${range.until ?? ""}`
+			: range.key;
+	const prevRangeSignatureRef = useRef<string | null>(null);
 	const ownSyncRef = useRef<string | null>(null);
 	const mountedRef = useRef(false);
 
 	const buildExploreParams = useCallback(
-		(base: URLSearchParams, slice: ExploreSlice): URLSearchParams => {
+		(
+			base: URLSearchParams,
+			slice: ExploreSlice,
+			activeRangeSignature: string,
+		): URLSearchParams => {
 			const next = new URLSearchParams();
 			for (const key of ["range", "from", "to"]) {
 				const value = base.get(key);
@@ -176,7 +195,9 @@ export function ExplorePage() {
 			if (slice.mode) next.set("mode", slice.mode);
 			if (slice.metric) next.set("metric", slice.metric);
 			if (slice.dimension) next.set("dimension", slice.dimension);
-			if (slice.bucket) next.set("bucket", slice.bucket);
+			if (slice.bucketSelection?.signature === activeRangeSignature) {
+				next.set("bucket", slice.bucketSelection.unit);
+			}
 			if (slice.breakdown) next.set("breakdown", slice.breakdown);
 			if (slice.chart) next.set("chart", slice.chart);
 			for (const item of slice.harnesses) next.append("harness", item);
@@ -189,6 +210,29 @@ export function ExplorePage() {
 
 	useLayoutEffect(() => {
 		const rawSearch = searchParams.toString();
+		const rangeChanged =
+			prevRangeSignatureRef.current !== null &&
+			prevRangeSignatureRef.current !== rangeSignature;
+		prevRangeSignatureRef.current = rangeSignature;
+
+		if (rangeChanged) {
+			if (useAppStore.getState().explore.bucketSelection) {
+				setExploreBucketSelection(null);
+			}
+			if (searchParams.has("bucket")) {
+				setSearchParams(
+					(previous) => {
+						const next = new URLSearchParams(previous);
+						next.delete("bucket");
+						ownSyncRef.current = next.toString();
+						return next;
+					},
+					{ replace: true },
+				);
+				return;
+			}
+		}
+
 		if (ownSyncRef.current === rawSearch) {
 			ownSyncRef.current = null;
 			mountedRef.current = true;
@@ -199,11 +243,15 @@ export function ExplorePage() {
 			(!mountedRef.current || navigationType !== "POP")
 		) {
 			mountedRef.current = true;
+			const urlBucket = searchParams.get("bucket");
 			applyExploreUrlState({
 				mode: (searchParams.get("mode") as Mode | null) ?? null,
 				metric: (searchParams.get("metric") as Metric | null) ?? null,
 				dimension: (searchParams.get("dimension") as Dimension | null) ?? null,
-				bucket: (searchParams.get("bucket") as Bucket | null) ?? null,
+				bucket: null,
+				bucketSelection: isExploreBucket(urlBucket)
+					? { signature: rangeSignature, unit: urlBucket }
+					: null,
 				breakdown:
 					(searchParams.get("breakdown") as (Dimension | "none") | null) ??
 					null,
@@ -216,7 +264,7 @@ export function ExplorePage() {
 		}
 		mountedRef.current = true;
 		const current = useAppStore.getState().explore;
-		const mirrored = buildExploreParams(searchParams, current);
+		const mirrored = buildExploreParams(searchParams, current, rangeSignature);
 		const mirroredStr = mirrored.toString();
 		if (mirroredStr !== rawSearch) {
 			ownSyncRef.current = mirroredStr;
@@ -225,7 +273,9 @@ export function ExplorePage() {
 	}, [
 		searchParams,
 		navigationType,
+		rangeSignature,
 		applyExploreUrlState,
+		setExploreBucketSelection,
 		buildExploreParams,
 		setSearchParams,
 	]);
@@ -234,7 +284,12 @@ export function ExplorePage() {
 	const metric = (storeExplore.metric ?? settings.exploreMetric) as Metric;
 	const dimension = (storeExplore.dimension ??
 		settings.exploreDimension) as Dimension;
-	const bucket = (storeExplore.bucket ?? settings.exploreBucket) as Bucket;
+	const bucketOverride: Bucket | undefined =
+		bucketSelection?.signature === rangeSignature
+			? bucketSelection.unit
+			: settings.exploreBucket && settings.exploreBucket !== "auto"
+				? (settings.exploreBucket as Bucket)
+				: undefined;
 	const breakdown = (storeExplore.breakdown ?? settings.exploreBreakdown) as
 		| Dimension
 		| "none";
@@ -251,12 +306,15 @@ export function ExplorePage() {
 		mode,
 		metric: activeMetric,
 		dimension,
-		bucket,
+		bucket: bucketOverride,
 		breakdown,
 		harnesses,
 		projects: projectValues,
 		models: modelValues,
 	});
+	const displayBucket = (explore.data?.bucket ??
+		bucketOverride ??
+		"day") as Bucket;
 
 	const harnessOptions = useMemo<FacetOption[]>(() => {
 		if (status.data?.harnesses?.length) {
@@ -326,7 +384,7 @@ export function ExplorePage() {
 	}, [models.data, modelValues, t]);
 
 	function setValue(
-		key: "mode" | "metric" | "dimension" | "bucket" | "breakdown" | "chart",
+		key: "mode" | "metric" | "dimension" | "breakdown" | "chart",
 		value: string,
 	): void {
 		setExploreField(key, value as ExploreSlice[typeof key]);
@@ -338,14 +396,12 @@ export function ExplorePage() {
 			mode: "exploreMode",
 			metric: "exploreMetric",
 			dimension: "exploreDimension",
-			bucket: "exploreBucket",
 			breakdown: "exploreBreakdown",
 			chart: "exploreChart",
 		}[key] as
 			| "exploreMode"
 			| "exploreMetric"
 			| "exploreDimension"
-			| "exploreBucket"
 			| "exploreBreakdown"
 			| "exploreChart"
 			| undefined;
@@ -397,20 +453,20 @@ export function ExplorePage() {
 			const start = explore.data?.starts[index];
 			const hasStart = typeof start === "number" && Number.isFinite(start);
 			const axisLabel = hasStart
-				? formatBucketLabelFor(start, bucket, code)
+				? formatBucketLabelFor(start, displayBucket, code)
 				: label;
 			const row: Record<string, string | number> = {
 				key: hasStart ? String(start) : `${label}::${index}`,
 				label: axisLabel,
 				tooltipLabel: hasStart
-					? formatBucketTooltipLabelFor(start, bucket, code)
+					? formatBucketTooltipLabelFor(start, displayBucket, code)
 					: label,
 			};
 			for (const series of explore.data?.series ?? [])
 				row[series.key] = series.points[index]?.value ?? 0;
 			return row;
 		});
-	}, [explore.data, mode, activeMetric, bucket, code, t]);
+	}, [explore.data, mode, activeMetric, displayBucket, code, t]);
 
 	const labelByKey = useMemo(
 		() =>
@@ -564,8 +620,24 @@ export function ExplorePage() {
 								</SelectContent>
 							</Select>
 							<Select
-								value={bucket}
-								onValueChange={(value) => setValue("bucket", value)}
+								value={displayBucket}
+								onValueChange={(value) => {
+									const next = new URLSearchParams(searchParams);
+									if (value === "auto") {
+										setExploreBucketSelection(null);
+										next.delete("bucket");
+									} else if (isExploreBucket(value)) {
+										setExploreBucketSelection({
+											signature: rangeSignature,
+											unit: value,
+										});
+										next.set("bucket", value);
+									} else {
+										return;
+									}
+									ownSyncRef.current = next.toString();
+									setSearchParams(next, { replace: true });
+								}}
 							>
 								<SelectTrigger
 									size="sm"
@@ -578,6 +650,9 @@ export function ExplorePage() {
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="start">
+									<SelectItem value="auto">
+										{t("explore.bucketAuto")}
+									</SelectItem>
 									<SelectItem value="hour">{t("interval.hour")}</SelectItem>
 									<SelectItem value="day">{t("interval.day")}</SelectItem>
 									<SelectItem value="week">{t("interval.week")}</SelectItem>
