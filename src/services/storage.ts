@@ -356,6 +356,85 @@ const MIGRATIONS: Migration[] = [
 			}
 		},
 	},
+	{
+		version: 8,
+		name: "add_subagent_metadata_and_reindex",
+		up: (db) => {
+			const usageCols = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(usage_records)")
+					.all()
+					.map((row) => row.name),
+			);
+			if (!usageCols.has("parent_session_id")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN parent_session_id TEXT;");
+			}
+			if (!usageCols.has("subagent_role")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN subagent_role TEXT;");
+			}
+			if (!usageCols.has("subagent_type")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN subagent_type TEXT;");
+			}
+
+			const tables = new Set(
+				db
+					.query<{ name: string }, []>(
+						"SELECT name FROM sqlite_master WHERE type = 'table'",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (tables.has("session_catalog")) {
+				const catalogCols = new Set(
+					db
+						.query<{ name: string }, []>("PRAGMA table_info(session_catalog)")
+						.all()
+						.map((row) => row.name),
+				);
+				if (!catalogCols.has("parent_session_id")) {
+					db.exec(
+						"ALTER TABLE session_catalog ADD COLUMN parent_session_id TEXT;",
+					);
+				}
+				if (!catalogCols.has("subagent_role")) {
+					db.exec("ALTER TABLE session_catalog ADD COLUMN subagent_role TEXT;");
+				}
+				if (!catalogCols.has("subagent_type")) {
+					db.exec("ALTER TABLE session_catalog ADD COLUMN subagent_type TEXT;");
+				}
+				db.exec(
+					"CREATE INDEX IF NOT EXISTS session_catalog_parent ON session_catalog (harness, parent_session_id);",
+				);
+			}
+
+			db.exec("DELETE FROM source_state;");
+			if (tables.has("session_file_stamps")) {
+				db.exec("DELETE FROM session_file_stamps;");
+			}
+		},
+	},
+	{
+		version: 9,
+		name: "rebuild_subagent_catalog_titles",
+		up: (db) => {
+			db.exec(
+				"DELETE FROM source_state WHERE harness IN ('antigravity', 'codex', 'dsh', 'opencode');",
+			);
+			const tables = new Set(
+				db
+					.query<{ name: string }, []>(
+						"SELECT name FROM sqlite_master WHERE type = 'table'",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (tables.has("session_file_stamps")) {
+				db.exec(
+					"DELETE FROM session_file_stamps WHERE harness IN ('antigravity', 'codex', 'dsh', 'opencode');",
+				);
+			}
+		},
+	},
 ];
 
 export function runMigrations(db: Database): void {
@@ -493,6 +572,7 @@ export class DefaultStorageService implements StorageService {
 
 		let sql = `
 			SELECT harness, session_id, message_id, turn_id, is_subagent, is_review,
+				parent_session_id, subagent_role, subagent_type,
 				cwd, model, pricing_model, raw_model, timestamp, input_tokens,
 				output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
 				cost_usd, raw_cost_usd, cost_estimated
@@ -531,6 +611,9 @@ export class DefaultStorageService implements StorageService {
 					turn_id: string | null;
 					is_subagent: number;
 					is_review: number;
+					parent_session_id: string | null;
+					subagent_role: string | null;
+					subagent_type: string | null;
 					cwd: string | null;
 					model: string;
 					pricing_model: string | null;
@@ -556,6 +639,11 @@ export class DefaultStorageService implements StorageService {
 			turnId: row.turn_id ?? undefined,
 			isSubagent: row.is_subagent === 1 || undefined,
 			isReview: row.is_review === 1 || undefined,
+			...(row.parent_session_id
+				? { parentSessionId: row.parent_session_id }
+				: {}),
+			...(row.subagent_role ? { subagentRole: row.subagent_role } : {}),
+			...(row.subagent_type ? { subagentType: row.subagent_type } : {}),
 			cwd: row.cwd,
 			model: row.model,
 			pricingModel: row.pricing_model ?? undefined,
@@ -577,10 +665,11 @@ export class DefaultStorageService implements StorageService {
 		const insert = db.prepare(
 			`INSERT OR REPLACE INTO usage_records (
 				harness, session_id, message_id, turn_id, is_subagent, is_review,
+				parent_session_id, subagent_role, subagent_type,
 				cwd, model, pricing_model, raw_model, timestamp, input_tokens,
 				output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
 				cost_usd, raw_cost_usd, cost_estimated
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
 
 		db.transaction(() => {
@@ -599,6 +688,9 @@ export class DefaultStorageService implements StorageService {
 					r.turnId ?? null,
 					r.isSubagent ? 1 : 0,
 					r.isReview ? 1 : 0,
+					r.parentSessionId ?? null,
+					r.subagentRole ?? null,
+					r.subagentType ?? null,
 					r.cwd,
 					r.model,
 					r.pricingModel ?? null,
@@ -884,10 +976,11 @@ export class DefaultStorageService implements StorageService {
 		const insertRecord = db.prepare(
 			`INSERT OR REPLACE INTO usage_records (
 				harness, session_id, message_id, turn_id, is_subagent, is_review,
+				parent_session_id, subagent_role, subagent_type,
 				cwd, model, pricing_model, raw_model, timestamp, input_tokens,
 				output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
 				cost_usd, raw_cost_usd, cost_estimated
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
 		const removeRecords = db.prepare(
 			"DELETE FROM usage_records WHERE harness = ?",
@@ -937,6 +1030,9 @@ export class DefaultStorageService implements StorageService {
 					r.turnId ?? null,
 					r.isSubagent ? 1 : 0,
 					r.isReview ? 1 : 0,
+					r.parentSessionId ?? null,
+					r.subagentRole ?? null,
+					r.subagentType ?? null,
 					r.cwd,
 					r.model,
 					r.pricingModel ?? null,

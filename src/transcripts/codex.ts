@@ -9,6 +9,7 @@ import {
 	codexSessionFiles as codexDiscoverySessionFiles,
 	getCodexRolloutFiles,
 	getCodexRoots,
+	parseCodexSubagentMeta,
 } from "../providers/codex/discovery";
 import { normalizedCwd, objectOrEmpty, textOrNull, timestampMs } from "../util";
 import {
@@ -25,6 +26,7 @@ import {
 	type TranscriptRole,
 	type TranscriptSession,
 	textFromContent,
+	typeOf,
 } from "./shared";
 
 /**
@@ -43,8 +45,25 @@ export function codexSessionFiles(
 
 function isCodexSubagentRollout(events: Record<string, unknown>[]): boolean {
 	const metadata = events.find((event) => event.type === "session_meta");
-	const source = objectOrEmpty(objectOrEmpty(metadata?.payload).source);
-	return source.subagent !== undefined && source.subagent !== null;
+	return parseCodexSubagentMeta(objectOrEmpty(metadata?.payload)).isSubagent;
+}
+
+function codexFallbackSubagentTitle(
+	session: TranscriptSession,
+): string | undefined {
+	if (!session.isSubagent) return undefined;
+	if (
+		session.subagentType === "guardian" ||
+		session.subagentType === "guardian_review"
+	) {
+		return "Guardian review";
+	}
+	if (session.isReview) return "Review subagent";
+	if (session.subagentType === "memory_consolidation") {
+		return "Memory consolidation";
+	}
+	if (session.subagentRole) return `Subagent: ${session.subagentRole}`;
+	return "Subagent";
 }
 
 function codexThreadTitles(codexHome: string): Map<string, string> {
@@ -143,6 +162,31 @@ function codexMessagePhase(phaseValue: unknown): TranscriptItem["phase"] {
 	return "unknown";
 }
 
+function codexBlockTexts(value: unknown): string {
+	if (typeof value === "string") return value.trim();
+	if (!Array.isArray(value)) return "";
+	const parts: string[] = [];
+	for (const entry of value) {
+		const block = objectOrEmpty(entry);
+		const text =
+			textOrNull(block.thinking) ??
+			textOrNull(block.text) ??
+			textOrNull(block.reasoning);
+		if (text?.trim()) parts.push(text.trim());
+	}
+	return parts.join("\n\n").trim();
+}
+
+function extractCodexReasoningText(
+	item: Record<string, unknown>,
+): string | null {
+	const contentText = codexBlockTexts(item.content);
+	if (contentText) return contentText;
+	const summaryText = codexBlockTexts(item.summary);
+	if (summaryText) return summaryText;
+	return textOrNull(textOrNull(item.text)?.trim());
+}
+
 function addCodexMessage(
 	session: TranscriptSession,
 	role: TranscriptRole,
@@ -151,6 +195,29 @@ function addCodexMessage(
 	turnId: string,
 	fileIdPrefix: string,
 ): TranscriptItem | null {
+	if (role === "assistant" && Array.isArray(payload.content)) {
+		for (const [blockIdx, rawBlock] of payload.content.entries()) {
+			const block = objectOrEmpty(rawBlock);
+			if (!isReasoningType(typeOf(block))) continue;
+			const reasoningText = (
+				textOrNull(block.thinking) ??
+				textOrNull(block.text) ??
+				textOrNull(block.reasoning)
+			)?.trim();
+			if (!reasoningText) continue;
+			addItem(session, {
+				id:
+					textOrNull(block.id) ??
+					`${textOrNull(payload.id) ?? `${fileIdPrefix}:message-${session.items.length}`}-reasoning-${blockIdx}`,
+				turnId,
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: reasoningText,
+				timestamp,
+			});
+		}
+	}
 	const text = textFromContent(payload.content);
 	if (!text) return null;
 	return addItem(session, {
@@ -182,6 +249,11 @@ function mergeCodexSession(
 	existing.startedAt = mergeStartedAt(existing.startedAt, incoming.startedAt);
 	existing.cwd ??= incoming.cwd;
 	existing.title ??= incoming.title;
+	if (incoming.isSubagent) existing.isSubagent = true;
+	if (incoming.isReview) existing.isReview = true;
+	existing.parentSessionId ??= incoming.parentSessionId;
+	existing.subagentRole ??= incoming.subagentRole;
+	existing.subagentType ??= incoming.subagentType;
 	const itemIndexes = new Map(
 		existing.items.map((item, index) => [
 			`${item.role}:${item.kind}:${item.id}`,
@@ -254,6 +326,18 @@ export function readCodexTranscripts(
 						textOrNull(payload.title) ??
 						textOrNull(payload.display_title) ??
 						session.title;
+					const subagentMeta = parseCodexSubagentMeta(payload);
+					if (subagentMeta.isSubagent) session.isSubagent = true;
+					if (subagentMeta.isReview) session.isReview = true;
+					if (subagentMeta.parentSessionId) {
+						session.parentSessionId = subagentMeta.parentSessionId;
+					}
+					if (subagentMeta.subagentRole) {
+						session.subagentRole = subagentMeta.subagentRole;
+					}
+					if (subagentMeta.subagentType) {
+						session.subagentType = subagentMeta.subagentType;
+					}
 				}
 
 				if (type === "task_started") {
@@ -331,6 +415,24 @@ export function readCodexTranscripts(
 								timestamp,
 							});
 						}
+					}
+					continue;
+				}
+
+				if (isReasoningType(itemType)) {
+					const reasoningText = extractCodexReasoningText(item);
+					if (reasoningText) {
+						addItem(session, {
+							id:
+								textOrNull(item.id) ??
+								`${fileIdPrefix}:reasoning-${session.items.length}`,
+							turnId,
+							role: "assistant",
+							kind: "reasoning",
+							phase: "intermediate",
+							text: reasoningText,
+							timestamp,
+						});
 					}
 					continue;
 				}
@@ -430,7 +532,8 @@ export function readCodexTranscripts(
 		const title =
 			cleaned ||
 			firstUser?.text ||
-			(raw && !isInjectedUserMessage("codex", raw) ? raw : undefined);
+			(raw && !isInjectedUserMessage("codex", raw) ? raw : undefined) ||
+			codexFallbackSubagentTitle(session);
 		if (title) {
 			const compact = title.replaceAll(/\s+/gu, " ").trim();
 			const characters = Array.from(compact);

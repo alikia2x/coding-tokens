@@ -37,6 +37,7 @@ const DOM_KEYS = [
 	"MutationObserver",
 	"requestAnimationFrame",
 	"cancelAnimationFrame",
+	"CSS",
 ] as const;
 
 const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
@@ -98,6 +99,8 @@ function applyHappyDomGlobals() {
 		win.MutationObserver as unknown as typeof MutationObserver;
 	globalThis.requestAnimationFrame = rafStub;
 	globalThis.cancelAnimationFrame = cafStub;
+	globalThis.CSS =
+		(win as unknown as { CSS?: typeof CSS }).CSS ?? ({} as typeof CSS);
 }
 
 function restoreHappyDomGlobals() {
@@ -116,11 +119,15 @@ applyHappyDomGlobals();
 const React = await import("react");
 const ReactDOM = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
-const { MemoryRouter } = await import("react-router");
+const { MemoryRouter, Route, Routes } = await import("react-router");
 const { QueryClient, QueryClientProvider } = await import(
 	"@tanstack/react-query"
 );
 const { ToolChain } = await import("~/components/tool-chain");
+const { SessionTurn } = await import("~/components/session-turn");
+const { SessionUsagePanel } = await import("~/components/session-usage-panel");
+const { SessionDetailPage } = await import("~/pages/session-detail");
+const { useAppStore } = await import("~/lib/store");
 const { ModelPricingDialog } = await import(
 	"~/components/pricing/model-pricing-dialog"
 );
@@ -192,7 +199,7 @@ describe("UI Component Regressions Suite", () => {
 		});
 	}
 
-	test("ToolChain preserves manual expand/collapse state across parent re-renders", async () => {
+	test("ToolChain lazy-mounts rows and preserves expand/collapse state across parent re-renders", async () => {
 		const items: DetailItem[] = [
 			{
 				id: "tool-1",
@@ -208,6 +215,16 @@ describe("UI Component Regressions Suite", () => {
 				toolCallId: "tc-1",
 				category: "read",
 				status: null,
+				operations: [
+					{
+						verb: "read",
+						rawName: "read_file",
+						target: "README.md",
+						detailKind: "file_read",
+						filePath: "README.md",
+						lineRange: "L1-20",
+					},
+				],
 				timestamp: 1000,
 				durationMs: null,
 				truncated: false,
@@ -226,11 +243,15 @@ describe("UI Component Regressions Suite", () => {
 				React.createElement(
 					SettingsProvider,
 					null,
-					React.createElement("div", { "data-tick": String(tick) }),
-					React.createElement(ToolChain, {
-						items: [...items],
-						level: "agent",
-					}),
+					React.createElement(
+						MemoryRouter,
+						null,
+						React.createElement("div", { "data-tick": String(tick) }),
+						React.createElement(ToolChain, {
+							items: [...items],
+							level: "agent_full",
+						}),
+					),
 				),
 			);
 		}
@@ -238,19 +259,22 @@ describe("UI Component Regressions Suite", () => {
 		root.render(React.createElement(ParentWrapper));
 		await sleep(40);
 
-		const details = container.querySelector("details") as HTMLDetailsElement;
-		expect(details).not.toBeNull();
-		expect(details.open).toBe(false);
+		const toggleBtn = container.querySelector(
+			"button[aria-expanded]",
+		) as HTMLButtonElement | null;
+		expect(toggleBtn).not.toBeNull();
+		// Collapsed by default even for agent_full; child row is NOT in DOM
+		expect(toggleBtn?.getAttribute("aria-expanded")).toBe("false");
+		expect(container.textContent).not.toContain("README.md");
 
-		// Manually open the <details> disclosure
-		details.open = true;
-		details.dispatchEvent(
-			new win.Event("toggle", { bubbles: false }) as unknown as Event,
-		);
+		// Manually expand ToolChain
+		click(toggleBtn);
 		await sleep(30);
-		expect(details.open).toBe(true);
+		expect(toggleBtn?.getAttribute("aria-expanded")).toBe("true");
+		expect(container.textContent).toContain("README.md");
+		expect(container.textContent).toContain("L1-20");
 
-		// Re-render parent with same level and fresh items array
+		// Re-render parent with fresh items array
 		(triggerRerender as (() => void) | null)?.();
 		await sleep(40);
 
@@ -258,17 +282,16 @@ describe("UI Component Regressions Suite", () => {
 			(container.querySelector("div[data-tick]") as HTMLElement | null)?.dataset
 				.tick,
 		).toBe("1");
-		expect(details.open).toBe(true);
+		expect(toggleBtn?.getAttribute("aria-expanded")).toBe("true");
+		expect(container.textContent).toContain("README.md");
 
 		// Now manually collapse it and re-render again
-		details.open = false;
-		details.dispatchEvent(
-			new win.Event("toggle", { bubbles: false }) as unknown as Event,
-		);
+		click(toggleBtn);
 		await sleep(30);
 		(triggerRerender as (() => void) | null)?.();
 		await sleep(40);
-		expect(details.open).toBe(false);
+		expect(toggleBtn?.getAttribute("aria-expanded")).toBe("false");
+		expect(container.textContent).not.toContain("README.md");
 	});
 
 	test("ModelPricingDialog preserves unsaved user edits during background data refetches", async () => {
@@ -554,5 +577,563 @@ describe("UI Component Regressions Suite", () => {
 		const polyline = container.querySelector("polyline");
 		expect(polyline).not.toBeNull();
 		expect(polyline?.getAttribute("points")).toBe("0,17 48,1 96,13");
+	});
+
+	test("ToolChain renders structured diff/subagent link and lazy-mounts Raw I/O", async () => {
+		const items: DetailItem[] = [
+			{
+				id: "edit-call",
+				order: 1,
+				turnId: "t1",
+				role: "tool",
+				kind: "tool_call",
+				phase: "intermediate",
+				text: null,
+				name: "edit_file",
+				inputText:
+					'{"file_path":"src/app.ts","old_string":"a","new_string":"b\\nc"}',
+				outputText: null,
+				toolCallId: "tc-edit",
+				category: "write",
+				status: null,
+				operations: [
+					{
+						verb: "edit",
+						rawName: "edit_file",
+						target: "src/app.ts",
+						detailKind: "file_edit",
+						filePath: "src/app.ts",
+						diff: {
+							added: 2,
+							removed: 1,
+							targetPreview: "const x = 1;",
+							replacementPreview: "const x = 2;\nconst y = 3;",
+						},
+					},
+				],
+				timestamp: 1000,
+				durationMs: 120,
+				truncated: false,
+			},
+			{
+				id: "spawn-call",
+				order: 2,
+				turnId: "t1",
+				role: "tool",
+				kind: "tool_call",
+				phase: "intermediate",
+				text: null,
+				name: "spawn_agent",
+				inputText: '{"Role":"Researcher"}',
+				outputText: null,
+				toolCallId: "tc-spawn",
+				category: "other",
+				status: null,
+				operations: [
+					{
+						verb: "subagent",
+						rawName: "spawn_agent",
+						target: "Researcher",
+						detailKind: "subagent",
+						subagent: {
+							sessionId: "sub-123",
+							harness: "codex",
+							role: "Researcher",
+							prompt: "Investigate auth flow",
+						},
+					},
+				],
+				timestamp: 1100,
+				durationMs: 50,
+				truncated: false,
+			},
+		];
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						null,
+						React.createElement(ToolChain, {
+							items,
+							harness: "codex",
+							showRawIo: false,
+						}),
+					),
+				),
+			),
+		);
+		await sleep(40);
+
+		// Expand ToolChain
+		click(container.querySelector("button[aria-expanded]"));
+		await sleep(30);
+
+		// Diff counts and clickable subagent link visible on row
+		expect(container.textContent).toContain("+2");
+		expect(container.textContent).toContain("-1");
+		const subLink = container.querySelector(
+			'a[href="/sessions/codex/sub-123"]',
+		) as HTMLAnchorElement | null;
+		expect(subLink).not.toBeNull();
+
+		// Raw JSON not yet mounted
+		expect(container.textContent).not.toContain('"old_string"');
+		expect(container.textContent).not.toContain("const x = 2;");
+
+		// Expand first ToolRow (edit_file)
+		const rowButtons = Array.from(
+			container.querySelectorAll("button[aria-expanded='false']"),
+		);
+		expect(rowButtons.length).toBeGreaterThan(0);
+		click(rowButtons[0]);
+		await sleep(30);
+
+		// Structured diff preview mounted, Raw I/O still NOT mounted
+		expect(container.textContent).toContain("const x = 2;");
+		expect(container.textContent).not.toContain('"old_string"');
+
+		// Toggle per-row Raw I/O
+		const rawBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+			b.textContent?.includes("Raw I/O"),
+		);
+		expect(rawBtn).toBeDefined();
+		click(rawBtn);
+		await sleep(30);
+		expect(container.textContent).toContain('"old_string"');
+	});
+
+	test("SessionTurn lazy-mounts reasoning and system blocks on demand", async () => {
+		const items: DetailItem[] = [
+			{
+				id: "sys-1",
+				order: 1,
+				turnId: "t1",
+				role: "system",
+				kind: "message",
+				phase: "intermediate",
+				text: "SECRET_SYSTEM_PROMPT",
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				timestamp: 1000,
+				durationMs: null,
+				truncated: false,
+			},
+			{
+				id: "reason-1",
+				order: 2,
+				turnId: "t1",
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "DEEP_THINKING_CONTENT",
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				timestamp: 1001,
+				durationMs: 2500,
+				truncated: false,
+			},
+			{
+				id: "msg-1",
+				order: 3,
+				turnId: "t1",
+				role: "assistant",
+				kind: "message",
+				phase: "final",
+				text: "Final answer",
+				name: null,
+				inputText: null,
+				outputText: null,
+				toolCallId: null,
+				category: null,
+				status: null,
+				timestamp: 1002,
+				durationMs: null,
+				truncated: false,
+			},
+		];
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						null,
+						React.createElement(SessionTurn, {
+							turn: {
+								id: "t1",
+								index: 0,
+								startedAt: 1000,
+								endedAt: 4000,
+								requests: 1,
+								totals: {
+									sessions: 1,
+									messages: 1,
+									requests: 1,
+									inputTokens: 100,
+									outputTokens: 50,
+									cacheReadTokens: 0,
+									cacheWriteTokens: 0,
+									reasoningTokens: 20,
+									costUsd: 0.01,
+									estimatedRequests: 0,
+									unpricedRequests: 0,
+								},
+								models: ["gpt-5"],
+							},
+							items,
+						}),
+					),
+				),
+			),
+		);
+		await sleep(40);
+
+		// Reasoning renders as Thought for 2.5s, NOT Other; bodies are NOT in DOM
+		expect(container.textContent).toContain("Thought for 2.5s");
+		expect(container.textContent).toContain("Final answer");
+		expect(container.textContent).not.toContain("DEEP_THINKING_CONTENT");
+		expect(container.textContent).not.toContain("SECRET_SYSTEM_PROMPT");
+
+		// Expand reasoning
+		const thoughtBtn = Array.from(container.querySelectorAll("button")).find(
+			(b) => b.textContent?.includes("Thought for 2.5s"),
+		);
+		expect(thoughtBtn).toBeDefined();
+		click(thoughtBtn);
+		await sleep(30);
+		expect(container.textContent).toContain("DEEP_THINKING_CONTENT");
+	});
+
+	test("SessionUsagePanel displays subagent breakdown when subagentTotals and combinedTotals are present", async () => {
+		const makeTotals = (cost: number, input: number, reqs: number) => ({
+			sessions: 1,
+			messages: 2,
+			requests: reqs,
+			inputTokens: input,
+			outputTokens: 100,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			costUsd: cost,
+			estimatedRequests: 0,
+			unpricedRequests: 0,
+		});
+		const mainTotals = makeTotals(1.25, 1000, 3);
+		const subTotals = makeTotals(0.75, 500, 2);
+		const combinedTotals = makeTotals(2.0, 1500, 5);
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(SessionUsagePanel, {
+						summary: {
+							key: "codex:main-1",
+							harness: "codex",
+							sessionId: "main-1",
+							title: "Main",
+							cwd: "/repo",
+							projectName: "repo",
+							models: ["gpt-5"],
+							startedAt: 1000,
+							lastActivityAt: 2000,
+							durationMs: 1000,
+							totals: mainTotals,
+							isSubagent: false,
+							isReview: false,
+							hasTranscript: true,
+						},
+						stats: {
+							turns: 1,
+							toolCalls: 2,
+							commandCalls: 1,
+							readCalls: 1,
+							writeCalls: 0,
+							otherCalls: 0,
+							models: [{ model: "gpt-5", totals: mainTotals }],
+						},
+						turns: [],
+						subagentTotals: subTotals,
+						combinedTotals,
+						subagentCount: 2,
+					}),
+				),
+			),
+		);
+		await sleep(40);
+
+		expect(container.textContent).toContain("Subagent usage breakdown");
+		expect(container.textContent).toContain("Main session");
+		expect(container.textContent).toContain("Combined total");
+		expect(container.textContent).toContain("$2.00");
+		expect(container.textContent).toContain("$0.75");
+	});
+
+	test("SessionDetailPage filters client-side with zero extra fetches and shows header subagent UX", async () => {
+		useAppStore.getState().resetAll();
+		const detailRequests: string[] = [];
+		const makeTotals = (cost: number) => ({
+			sessions: 1,
+			messages: 2,
+			requests: 1,
+			inputTokens: 100,
+			outputTokens: 50,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			costUsd: cost,
+			estimatedRequests: 0,
+			unpricedRequests: 0,
+		});
+
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/sessions/codex/s-1")) {
+				detailRequests.push(url);
+				return new Response(
+					JSON.stringify({
+						summary: {
+							key: "codex:s-1",
+							harness: "codex",
+							sessionId: "s-1",
+							title: "Parent Session",
+							cwd: "/repo",
+							projectName: "repo",
+							models: ["gpt-5"],
+							startedAt: 1000,
+							lastActivityAt: 5000,
+							durationMs: 4000,
+							totals: makeTotals(0.5),
+							isSubagent: false,
+							isReview: false,
+							hasTranscript: true,
+						},
+						stats: {
+							turns: 1,
+							toolCalls: 1,
+							commandCalls: 0,
+							readCalls: 1,
+							writeCalls: 0,
+							otherCalls: 0,
+							models: [{ model: "gpt-5", totals: makeTotals(0.5) }],
+						},
+						level: "agent_full",
+						items: [
+							{
+								id: "u1",
+								order: 1,
+								turnId: "t1",
+								role: "user",
+								kind: "message",
+								phase: "unknown",
+								text: "Hello",
+								name: null,
+								inputText: null,
+								outputText: null,
+								toolCallId: null,
+								category: null,
+								status: null,
+								timestamp: 1000,
+								truncated: false,
+							},
+							{
+								id: "a-interim",
+								order: 2,
+								turnId: "t1",
+								role: "assistant",
+								kind: "message",
+								phase: "intermediate",
+								text: "INTERIM_REPLY_TEXT",
+								name: null,
+								inputText: null,
+								outputText: null,
+								toolCallId: null,
+								category: null,
+								status: null,
+								timestamp: 2000,
+								truncated: false,
+							},
+							{
+								id: "r1",
+								order: 3,
+								turnId: "t1",
+								role: "assistant",
+								kind: "reasoning",
+								phase: "intermediate",
+								text: "Reasoning trace",
+								name: null,
+								inputText: null,
+								outputText: null,
+								toolCallId: null,
+								category: null,
+								status: null,
+								timestamp: 2500,
+								durationMs: 1200,
+								truncated: false,
+							},
+							{
+								id: "tc1",
+								order: 4,
+								turnId: "t1",
+								role: "tool",
+								kind: "tool_call",
+								phase: "intermediate",
+								text: null,
+								name: "read_file",
+								inputText: '{"path":"a.ts"}',
+								outputText: null,
+								toolCallId: "call-1",
+								category: "read",
+								status: null,
+								operations: [
+									{
+										verb: "read",
+										rawName: "read_file",
+										target: "a.ts",
+										detailKind: "file_read",
+									},
+								],
+								timestamp: 3000,
+								truncated: false,
+							},
+							{
+								id: "a-final",
+								order: 5,
+								turnId: "t1",
+								role: "assistant",
+								kind: "message",
+								phase: "final",
+								text: "FINAL_REPLY_TEXT",
+								name: null,
+								inputText: null,
+								outputText: null,
+								toolCallId: null,
+								category: null,
+								status: null,
+								timestamp: 4000,
+								truncated: false,
+							},
+						],
+						turns: [
+							{
+								id: "t1",
+								index: 0,
+								startedAt: 1000,
+								endedAt: 4000,
+								requests: 1,
+								totals: makeTotals(0.5),
+								models: ["gpt-5"],
+							},
+						],
+						totalItems: 5,
+						truncated: false,
+						warnings: [],
+						childSessions: [
+							{
+								key: "codex:sub-1",
+								harness: "codex",
+								sessionId: "sub-1",
+								title: "Child Explorer",
+								isSubagent: true,
+								isReview: false,
+								subagentRole: "explorer",
+								startedAt: 2000,
+								lastActivityAt: 3000,
+								totals: makeTotals(0.1),
+								hasTranscript: true,
+							},
+						],
+						subagentTotals: makeTotals(0.1),
+						combinedTotals: makeTotals(0.6),
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/sessions/codex/s-1"] },
+						React.createElement(
+							RangeProvider,
+							null,
+							React.createElement(
+								Routes,
+								null,
+								React.createElement(Route, {
+									path: "/sessions/:harness/:sessionId",
+									element: React.createElement(SessionDetailPage),
+								}),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		expect(detailRequests.length).toBe(1);
+		expect(detailRequests[0]).toContain("level=agent_full");
+
+		// Child session card is NOT rendered inline above turns; header Subagents popover button IS rendered
+		expect(container.textContent).not.toContain("Child Explorer");
+		expect(container.textContent).toContain("INTERIM_REPLY_TEXT");
+		expect(container.textContent).toContain("FINAL_REPLY_TEXT");
+
+		// Toggle Interim replies off -> client-side instant filter, zero extra fetches
+		const interimPill = Array.from(container.querySelectorAll("button")).find(
+			(b) => b.textContent?.includes("Interim replies"),
+		);
+		expect(interimPill).toBeDefined();
+		click(interimPill);
+		await sleep(30);
+		expect(container.textContent).not.toContain("INTERIM_REPLY_TEXT");
+		expect(container.textContent).toContain("FINAL_REPLY_TEXT");
+		expect(detailRequests.length).toBe(1);
+
+		// Open Subagents popover in header
+		const subagentsBtn = Array.from(container.querySelectorAll("button")).find(
+			(b) => b.textContent?.includes("Subagents"),
+		);
+		expect(subagentsBtn).toBeDefined();
+		click(subagentsBtn);
+		await sleep(40);
+		expect(document.body.textContent).toContain("Child Explorer");
 	});
 });

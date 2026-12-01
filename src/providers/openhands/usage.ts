@@ -48,6 +48,24 @@ export function readOpenHandsUsageSync(
 				baseState.model_name ?? "claude-3-5-sonnet-20241022",
 			);
 			const sessionTime = timestampMs(baseState.created_at) ?? conv.mtimeMs;
+			const parentSessionId =
+				textOrNull(baseState.parent_conversation_id) ??
+				textOrNull(baseState.parent_session_id) ??
+				textOrNull(baseState.parentSessionId);
+			const isSubagent =
+				baseState.is_subagent === true ||
+				baseState.isSubagent === true ||
+				Boolean(parentSessionId);
+			const subagentRole = isSubagent
+				? (textOrNull(baseState.subagent_role) ??
+					textOrNull(baseState.subagentRole) ??
+					textOrNull(baseState.agent_name))
+				: null;
+			const subagentType = isSubagent
+				? (textOrNull(baseState.subagent_type) ??
+					textOrNull(baseState.subagentType) ??
+					"subagent")
+				: null;
 
 			let hasGranularEvents = false;
 
@@ -91,24 +109,27 @@ export function readOpenHandsUsageSync(
 
 							if (inTokens > 0 || outTokens > 0) {
 								const eventTime = timestampMs(event.timestamp) ?? sessionTime;
-								records.push(
-									usageRecord(
-										{
-											harness: "openhands",
-											sessionId,
-											messageId: `openhands-${sessionId}-${event.id ?? eventFileName}`,
-											turnId: `turn-${event.id ?? eventFileName}`,
-											cwd,
-											model: defaultModel,
-											timestamp: eventTime,
-										},
-										{
-											input: inTokens,
-											output: outTokens,
-											cost,
-										},
-									),
+								const rec = usageRecord(
+									{
+										harness: "openhands",
+										sessionId,
+										messageId: `openhands-${sessionId}-${event.id ?? eventFileName}`,
+										turnId: `turn-${event.id ?? eventFileName}`,
+										...(isSubagent ? { isSubagent: true } : {}),
+										cwd,
+										model: defaultModel,
+										timestamp: eventTime,
+									},
+									{
+										input: inTokens,
+										output: outTokens,
+										cost,
+									},
 								);
+								if (parentSessionId) rec.parentSessionId = parentSessionId;
+								if (subagentRole) rec.subagentRole = subagentRole;
+								if (subagentType) rec.subagentType = subagentType;
+								records.push(rec);
 								hasGranularEvents = true;
 							}
 						}
@@ -128,23 +149,26 @@ export function readOpenHandsUsageSync(
 				const cost = finiteCostOrNull(baseMetrics.accumulated_cost);
 
 				if (inTokens > 0 || outTokens > 0) {
-					records.push(
-						usageRecord(
-							{
-								harness: "openhands",
-								sessionId,
-								messageId: `openhands-base-${sessionId}`,
-								cwd,
-								model: defaultModel,
-								timestamp: sessionTime,
-							},
-							{
-								input: inTokens,
-								output: outTokens,
-								cost,
-							},
-						),
+					const rec = usageRecord(
+						{
+							harness: "openhands",
+							sessionId,
+							messageId: `openhands-base-${sessionId}`,
+							...(isSubagent ? { isSubagent: true } : {}),
+							cwd,
+							model: defaultModel,
+							timestamp: sessionTime,
+						},
+						{
+							input: inTokens,
+							output: outTokens,
+							cost,
+						},
 					);
+					if (parentSessionId) rec.parentSessionId = parentSessionId;
+					if (subagentRole) rec.subagentRole = subagentRole;
+					if (subagentType) rec.subagentType = subagentType;
+					records.push(rec);
 				}
 			}
 		} catch (err) {

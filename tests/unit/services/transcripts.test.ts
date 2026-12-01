@@ -366,6 +366,16 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 					timestamp: null,
 				},
 				{
+					id: "reason-1",
+					order: 2.5,
+					turnId: "1",
+					role: "assistant",
+					kind: "reasoning",
+					phase: "intermediate",
+					text: "Checking file structure\nComparing symbols",
+					timestamp: null,
+				},
+				{
 					id: "call-1",
 					order: 3,
 					turnId: "1",
@@ -414,18 +424,23 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 			"[ASSISTANT] (gpt-4o: 400 input, 80 output, 1 request): The function parses CLI flags.",
 		);
 		expect(compact).not.toContain("Let me inspect the file first.");
+		expect(compact).not.toContain("[REASONING]");
 
-		// agent pairs result tool name and unwraps output
+		// agent pairs result tool name, renders reasoning cleanly, and unwraps output
 		const agentMd = renderSessionMarkdown(mixedSession, { detail: "agent" });
+		expect(agentMd).toContain(
+			"[REASONING]:\n> Checking file structure\n> Comparing symbols",
+		);
 		expect(agentMd).toContain("[TOOL RESULT exec] completed");
 		expect(agentMd).toContain("file.ts");
 		expect(agentMd).not.toContain("[SYSTEM]");
 
-		// agent_full includes system/developer/other events
+		// agent_full includes system/developer/other events and reasoning
 		const fullMd = renderSessionMarkdown(mixedSession, {
 			detail: "agent_full",
 		});
 		expect(fullMd).toContain("[SYSTEM]: You are a helpful coding assistant.");
+		expect(fullMd).toContain("[REASONING]:\n> Checking file structure");
 		expect(fullMd).toContain("[TOOL RESULT exec] completed");
 	});
 

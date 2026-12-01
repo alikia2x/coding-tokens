@@ -4,6 +4,7 @@ import path from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { HarnessName, UsageRecord } from "@shared/types";
 import { openSafeReadonlyDatabase as openPlatformReadonlyDatabase } from "../../src/platform/sqlite";
+import { resolveAntigravitySubagentMeta } from "../../src/providers/antigravity/discovery";
 import { defaultHarnessRegistry } from "../../src/providers/registry";
 import {
 	decodeProto,
@@ -17,6 +18,7 @@ import {
 	readAntigravityStepTimestamp,
 } from "../../src/sources/antigravity";
 import { cleanUserMessage, codexSessionFiles } from "../../src/transcripts";
+import { extractAntigravityUserText } from "../../src/transcripts/antigravity";
 import {
 	normalizedCwd,
 	objectOrEmpty,
@@ -48,6 +50,9 @@ export interface SessionMeta {
 	isSubagent: boolean;
 	isReview: boolean;
 	hasTranscript: boolean;
+	parentSessionId?: string | null;
+	subagentRole?: string | null;
+	subagentType?: string | null;
 	source: SessionSource | null;
 }
 
@@ -88,6 +93,51 @@ export function cleanSessionTitle(
 	return `${characters.slice(0, 159).join("").trimEnd()}…`;
 }
 
+function pickFirstCleanTitle(
+	harness: HarnessName,
+	candidates: Array<string | null | undefined>,
+): string | null {
+	for (const candidate of candidates) {
+		const trimmed = textOrNull(candidate?.trim());
+		if (!trimmed) continue;
+		if (cleanSessionTitle(trimmed, harness) !== "Untitled session") {
+			return trimmed;
+		}
+	}
+	return null;
+}
+
+function subagentFallbackTitle(
+	harness: HarnessName,
+	role?: string | null,
+	type?: string | null,
+	isReview?: boolean,
+): string {
+	if (harness === "codex") {
+		if (type === "guardian" || type === "guardian_review") {
+			return "Guardian review";
+		}
+		if (isReview) return "Review subagent";
+		if (type === "memory_consolidation") return "Memory consolidation";
+		if (role) return `Subagent: ${role}`;
+		if (type && type !== "subagent" && type !== "thread_spawn") {
+			return `Subagent: ${type}`;
+		}
+		return "Subagent";
+	}
+	if (harness === "dsh") {
+		if (role) return `Subagent (${role})`;
+		if (type && type !== "subagent") return `Subagent: ${type}`;
+		return "Subagent";
+	}
+	if (harness === "antigravity") {
+		return `Subagent: ${role ?? type ?? "unnamed"}`;
+	}
+	if (role) return `Subagent: ${role}`;
+	if (type && type !== "subagent") return `Subagent: ${type}`;
+	return "Subagent";
+}
+
 function textFromContent(value: unknown): string {
 	if (typeof value === "string") return value;
 	if (!Array.isArray(value)) return "";
@@ -111,6 +161,9 @@ function entryFrom(
 		startedAt?: number | null;
 		isSubagent?: boolean;
 		isReview?: boolean;
+		parentSessionId?: string | null;
+		subagentRole?: string | null;
+		subagentType?: string | null;
 		source?: SessionSource | null;
 	},
 ): SessionMeta {
@@ -127,6 +180,9 @@ function entryFrom(
 		hasTranscript: source
 			? source.kind === "opencode" || existsSync(source.path)
 			: false,
+		parentSessionId: values.parentSessionId ?? null,
+		subagentRole: values.subagentRole ?? null,
+		subagentType: values.subagentType ?? null,
 		source,
 	};
 }
@@ -155,6 +211,9 @@ function mergeEntry(
 	current.isSubagent ||= candidate.isSubagent;
 	current.isReview ||= candidate.isReview;
 	current.hasTranscript ||= candidate.hasTranscript;
+	current.parentSessionId ??= candidate.parentSessionId ?? null;
+	current.subagentRole ??= candidate.subagentRole ?? null;
+	current.subagentType ??= candidate.subagentType ?? null;
 	current.source ??= candidate.source;
 }
 
@@ -237,19 +296,38 @@ function codexCatalog(
 						const sourcePath = row.rollout_path
 							? resolveRolloutPath(path.resolve(row.rollout_path))
 							: null;
-						const subagent = (row.thread_source ?? "")
-							.toLowerCase()
-							.includes("subagent");
+						const sourceLower = (row.thread_source ?? "").toLowerCase();
+						const isReview =
+							sourceLower === "guardian_review" ||
+							sourceLower === "review" ||
+							(row.title ?? "").toLowerCase() === "guardian review";
+						const subagent =
+							sourceLower.includes("subagent") ||
+							sourceLower === "guardian_review" ||
+							sourceLower === "memory_consolidation" ||
+							isReview;
+						const subagentRole =
+							textOrNull(row.agent_nickname?.trim()) ??
+							textOrNull(row.agent_path?.trim());
+						const subagentType = subagent
+							? (textOrNull(row.thread_source?.trim()) ?? "subagent")
+							: null;
 						const subagentTitle = subagent
-							? `Subagent: ${row.agent_nickname ?? row.agent_path ?? "unnamed"}`
+							? subagentFallbackTitle(
+									"codex",
+									subagentRole,
+									subagentType,
+									isReview,
+								)
 							: null;
 						mergeEntry(
 							entries,
 							entryFrom("codex", row.id, {
-								title:
-									row.title?.trim() ||
-									row.first_user_message?.trim() ||
+								title: pickFirstCleanTitle("codex", [
+									row.title,
+									row.first_user_message,
 									subagentTitle,
+								]),
 								cwd: normalizedCwd(row.cwd),
 								startedAt:
 									typeof row.created_at_ms === "number" &&
@@ -257,10 +335,9 @@ function codexCatalog(
 										? row.created_at_ms
 										: null,
 								isSubagent: subagent,
-								isReview:
-									(row.thread_source ?? "").toLowerCase() ===
-										"guardian_review" ||
-									(row.title ?? "").toLowerCase() === "guardian review",
+								isReview,
+								subagentRole,
+								subagentType,
 								source: sourcePath ? { kind: "file", path: sourcePath } : null,
 							}),
 						);
@@ -362,7 +439,11 @@ function dshCatalog(
 					? zstdDecompressSync(bytes).toString("utf8")
 					: bytes.toString("utf8");
 				const events = parseJsonl(text).map(objectOrEmpty);
-				const header = events.find((event) => event.type === "session") ?? {};
+				const header =
+					events.find(
+						(event) =>
+							event.type === "session" || event.type === "session/start",
+					) ?? {};
 				const sessionId =
 					textOrNull(header.id) ?? path.basename(path.dirname(filePath));
 				if (
@@ -374,9 +455,19 @@ function dshCatalog(
 				if (seen.has(sessionId)) continue;
 				seen.add(sessionId);
 				const origin = (textOrNull(header.origin) ?? "").toLowerCase();
+				const parentSessionId =
+					textOrNull(header.parentSession) ??
+					textOrNull(header.parentSessionId) ??
+					textOrNull(header.parent_session_id);
+				const subagentRole =
+					textOrNull(header.subagentRole) ??
+					textOrNull(header.subagent_role) ??
+					textOrNull(header.role);
+				const subagentType =
+					textOrNull(header.subagentType) ?? textOrNull(header.subagent_type);
 				const isSubagent =
 					origin === "subagent" ||
-					textOrNull(header.parentSession) !== null ||
+					parentSessionId !== null ||
 					(Number(header.delegationDepth) || 0) > 0;
 				const isReview = origin === "review";
 				let title = textOrNull(header.title);
@@ -388,14 +479,24 @@ function dshCatalog(
 					if (!firstUserText && type === "user/message")
 						firstUserText = textFromContent(data.content) || null;
 				}
+				const subagentTitle = isSubagent
+					? subagentFallbackTitle("dsh", subagentRole, subagentType, isReview)
+					: null;
 				mergeEntry(
 					entries,
 					entryFrom("dsh", sessionId, {
-						title: title ?? firstUserText,
+						title: pickFirstCleanTitle("dsh", [
+							title,
+							firstUserText,
+							subagentTitle,
+						]),
 						cwd: normalizedCwd(header.cwd),
 						startedAt: timestampMs(header.createdAt),
 						isSubagent,
 						isReview,
+						parentSessionId,
+						subagentRole,
+						subagentType,
 						source: { kind: "file", path: filePath },
 					}),
 				);
@@ -481,14 +582,20 @@ function openCodeCatalog(
 						) {
 							continue;
 						}
-						const title = row.title ?? openCodeFirstUserText(db, table, row.id);
+						const isSubagent = Boolean(row.parent_id);
+						const title = pickFirstCleanTitle("opencode", [
+							row.title,
+							openCodeFirstUserText(db, table, row.id),
+							isSubagent ? "Subagent" : null,
+						]);
 						mergeEntry(
 							entries,
 							entryFrom("opencode", row.id, {
 								title,
 								cwd: normalizedCwd(row.directory),
 								startedAt: row.time_created,
-								isSubagent: Boolean(row.parent_id),
+								isSubagent,
+								parentSessionId: row.parent_id,
 								source: { kind: "opencode", path: dbPath },
 							}),
 						);
@@ -587,16 +694,19 @@ function commandCodeCatalog(
 
 function antigravityFirstUserMessage(db: Database): string | null {
 	try {
-		const row = db
+		const rows = db
 			.query<{ step_payload: Uint8Array | null }, []>(
-				"SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx LIMIT 1",
+				"SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx LIMIT 5",
 			)
-			.get();
-		if (!row?.step_payload) return null;
-		const payload = decodeProto(row.step_payload);
-		const f19 = protoSub(payload.find((f) => f.field === 19));
-		const text = protoText(f19.find((f) => f.field === 2));
-		return text ? cleanUserMessage("antigravity", text) || null : null;
+			.all();
+		for (const row of rows) {
+			if (!row.step_payload) continue;
+			const payload = decodeProto(row.step_payload);
+			const rawText = extractAntigravityUserText(payload);
+			const cleaned = rawText ? cleanUserMessage("antigravity", rawText) : "";
+			if (cleaned) return cleaned;
+		}
+		return null;
 	} catch {
 		return null;
 	}
@@ -622,62 +732,109 @@ function antigravityCatalog(
 ): void {
 	const seen = new Set<string>();
 	const t3Meta = loadT3AntigravityMeta();
-	for (const root of existingAntigravityRoots()) {
-		let summaries: ReturnType<typeof loadSummaries>;
-		try {
-			summaries = loadSummaries(root);
-		} catch {
-			summaries = new Map();
-		}
-		const files = walkFiles(
-			path.join(root, "conversations"),
-			(_filePath, name) => name.endsWith(".db"),
-		);
-		for (const filePath of files) {
-			const sessionId = path.basename(filePath, ".db");
-			if (seen.has(sessionId)) continue;
-			seen.add(sessionId);
-			if (
-				options?.targetSessionIds &&
-				!options.targetSessionIds.has(sessionId)
-			) {
-				continue;
-			}
-			const summary = summaries.get(sessionId);
+	const roots = existingAntigravityRoots();
+	const emptySummaries = new Map<
+		string,
+		{ title: string; cwd: string | null }
+	>();
+	const summariesByRoot = new Map<string, ReturnType<typeof loadSummaries>>();
+	const getSummaries = (root: string | null) => {
+		if (!root) return emptySummaries;
+		let cached = summariesByRoot.get(root);
+		if (!cached) {
 			try {
-				const { db, cleanup } = openSafeReadonlyDatabase(filePath);
-				try {
-					const blobMeta = readAntigravityBlobMeta(db, sessionId);
-					const cwd =
-						summary?.cwd ?? blobMeta.cwd ?? readAntigravitySidecarCwd(filePath);
-					const startedAt =
-						blobMeta.startedAt ?? antigravityEarliestStepTimestamp(db);
-					const isSubagent =
-						blobMeta.isSubagent || t3Meta.subagents.has(sessionId);
-					const rawTitle =
-						t3Meta.titles.get(sessionId) ??
-						summary?.title ??
-						(isSubagent
-							? `Subagent: ${blobMeta.subagentRole ?? blobMeta.subagentType ?? "unnamed"}`
-							: antigravityFirstUserMessage(db));
-					mergeEntry(
-						entries,
-						entryFrom("antigravity", sessionId, {
-							title: rawTitle,
-							cwd,
-							startedAt,
-							isSubagent,
-							source: { kind: "file", path: filePath },
-						}),
-					);
-				} finally {
-					cleanup();
-				}
-			} catch (error) {
-				warnings.push(
-					`Antigravity: could not read session metadata (${String(error)})`,
-				);
+				cached = loadSummaries(root);
+			} catch {
+				cached = emptySummaries;
 			}
+			summariesByRoot.set(root, cached);
+		}
+		return cached;
+	};
+
+	const fileEntries: Array<{ filePath: string; root: string | null }> = [];
+	if (options?.targetFiles && options.targetFiles.size > 0) {
+		const resolvedRoots = roots.map((root) => ({
+			root,
+			convPrefix: path.resolve(root, "conversations") + path.sep,
+		}));
+		for (const filePath of options.targetFiles) {
+			if (!existsSync(filePath)) continue;
+			const resolved = path.resolve(filePath);
+			const matched = resolvedRoots.find((entry) =>
+				resolved.startsWith(entry.convPrefix),
+			);
+			fileEntries.push({ filePath, root: matched?.root ?? null });
+		}
+	} else {
+		for (const root of roots) {
+			const files = walkFiles(
+				path.join(root, "conversations"),
+				(_filePath, name) => name.endsWith(".db"),
+			);
+			for (const filePath of files) {
+				fileEntries.push({ filePath, root });
+			}
+		}
+	}
+
+	for (const { filePath, root } of fileEntries) {
+		const sessionId = path.basename(filePath, ".db");
+		if (seen.has(sessionId)) continue;
+		seen.add(sessionId);
+		if (options?.targetSessionIds && !options.targetSessionIds.has(sessionId)) {
+			continue;
+		}
+		const summary = getSummaries(root).get(sessionId);
+		try {
+			const { db, cleanup } = openSafeReadonlyDatabase(filePath);
+			try {
+				const blobMeta = readAntigravityBlobMeta(db, sessionId);
+				const subagentMeta = resolveAntigravitySubagentMeta(
+					sessionId,
+					blobMeta,
+					t3Meta,
+				);
+				const isSubagent = subagentMeta.isSubagent;
+				const cwd =
+					summary?.cwd ?? blobMeta.cwd ?? readAntigravitySidecarCwd(filePath);
+				const startedAt =
+					blobMeta.startedAt ?? antigravityEarliestStepTimestamp(db);
+				const t3SubTitle = textOrNull(
+					t3Meta.subagentMeta.get(sessionId)?.title?.trim(),
+				);
+				const roleOrType =
+					subagentMeta.subagentRole ?? subagentMeta.subagentType;
+				const rawTitle = pickFirstCleanTitle("antigravity", [
+					t3Meta.titles.get(sessionId),
+					summary?.title,
+					t3SubTitle,
+					isSubagent
+						? roleOrType
+							? `Subagent: ${roleOrType}`
+							: (antigravityFirstUserMessage(db) ?? "Subagent: unnamed")
+						: antigravityFirstUserMessage(db),
+				]);
+				mergeEntry(
+					entries,
+					entryFrom("antigravity", sessionId, {
+						title: rawTitle,
+						cwd,
+						startedAt,
+						isSubagent,
+						parentSessionId: subagentMeta.parentSessionId,
+						subagentRole: subagentMeta.subagentRole,
+						subagentType: subagentMeta.subagentType,
+						source: { kind: "file", path: filePath },
+					}),
+				);
+			} finally {
+				cleanup();
+			}
+		} catch (error) {
+			warnings.push(
+				`Antigravity: could not read session metadata (${String(error)})`,
+			);
 		}
 	}
 }
@@ -728,6 +885,15 @@ export function buildSessionCatalog(
 		const earliest = timestampBounds(sessionRecords)?.min ?? null;
 		const isSubagent = sessionRecords.some((record) => record.isSubagent);
 		const isReview = sessionRecords.some((record) => record.isReview);
+		const parentSessionId =
+			sessionRecords.find((record) => record.parentSessionId)
+				?.parentSessionId ?? null;
+		const subagentRole =
+			sessionRecords.find((record) => record.subagentRole)?.subagentRole ??
+			null;
+		const subagentType =
+			sessionRecords.find((record) => record.subagentType)?.subagentType ??
+			null;
 		if (current) {
 			current.cwd ??= first?.cwd ?? null;
 			if (earliest !== null) {
@@ -738,16 +904,41 @@ export function buildSessionCatalog(
 			}
 			current.isSubagent ||= isSubagent;
 			current.isReview ||= isReview;
+			current.parentSessionId ??= parentSessionId;
+			current.subagentRole ??= subagentRole;
+			current.subagentType ??= subagentType;
+			if (current.title === "Untitled session" && current.isSubagent) {
+				current.title = cleanSessionTitle(
+					subagentFallbackTitle(
+						current.harness,
+						current.subagentRole,
+						current.subagentType,
+						current.isReview,
+					),
+					current.harness,
+				);
+			}
 			continue;
 		}
 		if (!first) continue;
 		mergeEntry(
 			entries,
 			entryFrom(first.harness, first.sessionId, {
+				title: isSubagent
+					? subagentFallbackTitle(
+							first.harness,
+							subagentRole,
+							subagentType,
+							isReview,
+						)
+					: null,
 				cwd: first.cwd,
 				startedAt: earliest,
 				isSubagent,
 				isReview,
+				parentSessionId,
+				subagentRole,
+				subagentType,
 			}),
 		);
 	}

@@ -460,9 +460,9 @@ describe("search ranking design", () => {
 				mockSource,
 			).exact?.key,
 		).toBe("antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c");
-		expect(
-			resolveSessionById("id:bcaee48d-7594", mockSource).exact?.key,
-		).toBe("antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c");
+		expect(resolveSessionById("id:bcaee48d-7594", mockSource).exact?.key).toBe(
+			"antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c",
+		);
 		expect(resolveSessionById("bcaee48d", mockSource).exact?.key).toBe(
 			"antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c",
 		);

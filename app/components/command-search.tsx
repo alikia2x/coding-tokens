@@ -183,10 +183,7 @@ export function CommandSearch() {
 														<div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
 															<Highlight
 																text={session.sessionId}
-																terms={[
-																	...parsed.terms,
-																	...parsed.filters.id,
-																]}
+																terms={[...parsed.terms, ...parsed.filters.id]}
 															/>
 														</div>
 													) : null}

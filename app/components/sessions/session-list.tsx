@@ -68,6 +68,8 @@ const SessionRow = memo(function SessionRow({
 					<SessionRoleBadge
 						isReview={session.isReview}
 						isSubagent={session.isSubagent}
+						subagentRole={session.subagentRole}
+						subagentType={session.subagentType}
 					/>
 				</div>
 				<div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">

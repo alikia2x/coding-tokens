@@ -1,12 +1,15 @@
+import { existsSync, statSync } from "node:fs";
 import type {
 	DetailItem,
 	GenerationMetrics,
 	HarnessName,
+	LinkedSessionSummary,
 	SessionDetailLevel,
 	SessionDetailPayload,
 	SessionStats,
 	TurnSummary,
 	UsageRecord,
+	UsageTotals,
 } from "@shared/types";
 import { HARNESS_LABELS } from "@shared/types";
 import {
@@ -28,11 +31,18 @@ import {
 	type TranscriptSession,
 } from "../../src/transcripts";
 import { projectNameFor, store } from "./store";
-import { appendAll, summarizeSessionRecords, timestampBounds } from "./totals";
+import {
+	appendAll,
+	emptyTotals,
+	mergeTotals,
+	roundTotals,
+	summarizeSessionRecords,
+	timestampBounds,
+} from "./totals";
 
 const MAX_MESSAGE = 100_000;
-const MAX_TOOL_INPUT = 50_000;
-const MAX_TOOL_OUTPUT = 50_000;
+const MAX_TOOL_INPUT = 16_000;
+const MAX_TOOL_OUTPUT = 16_000;
 
 interface DetailLimits {
 	message: number;
@@ -257,6 +267,221 @@ function sessionStats(
 	};
 }
 
+function computeFamilyTotals(
+	summaryTotals: UsageTotals,
+	childSessions: readonly LinkedSessionSummary[],
+): { subagentTotals?: UsageTotals; combinedTotals?: UsageTotals } {
+	if (!childSessions.length) return {};
+	const sub = emptyTotals();
+	for (const child of childSessions) {
+		mergeTotals(sub, child.totals);
+	}
+	const subagentTotals = roundTotals(sub);
+	const combined = emptyTotals();
+	mergeTotals(combined, summaryTotals);
+	mergeTotals(combined, subagentTotals);
+	const combinedTotals = roundTotals(combined);
+	return { subagentTotals, combinedTotals };
+}
+
+function resolveCatalogSessionForSubagent(
+	sid: string,
+	parentHarness: HarnessName,
+	childById: ReadonlyMap<string, LinkedSessionSummary>,
+): {
+	sessionId: string;
+	harness: HarnessName;
+	title: string;
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	fromChild: boolean;
+} | null {
+	const childMatch = childById.get(sid) ?? childById.get(`agent-${sid}`);
+	if (childMatch) {
+		return {
+			sessionId: childMatch.sessionId,
+			harness: childMatch.harness,
+			title: childMatch.title,
+			subagentRole: childMatch.subagentRole,
+			subagentType: childMatch.subagentType,
+			fromChild: true,
+		};
+	}
+
+	const entry =
+		store.sessionEntry(`${parentHarness}:${sid}`) ??
+		store.sessionEntry(`${parentHarness}:agent-${sid}`);
+	if (entry) {
+		const summary = store.summarize(entry.meta, entry.records, {
+			from: null,
+			until: null,
+		});
+		return {
+			sessionId: summary.sessionId,
+			harness: summary.harness,
+			title: summary.title,
+			subagentRole: summary.subagentRole,
+			subagentType: summary.subagentType,
+			fromChild: false,
+		};
+	}
+
+	for (const meta of store.catalogEntries().values()) {
+		if (meta.sessionId === sid || meta.sessionId === `agent-${sid}`) {
+			const summary = store.summarize(
+				meta,
+				store.sessionEntry(meta.key)?.records ?? [],
+				{ from: null, until: null },
+			);
+			return {
+				sessionId: summary.sessionId,
+				harness: summary.harness,
+				title: summary.title,
+				subagentRole: summary.subagentRole,
+				subagentType: summary.subagentType,
+				fromChild: false,
+			};
+		}
+	}
+
+	return null;
+}
+
+function isSubagentSpawnOp(
+	op: NonNullable<DetailItem["operations"]>[number],
+): boolean {
+	const name = op.rawName.toLowerCase();
+	if (
+		name === "define_subagent" ||
+		name === "manage_subagents" ||
+		name === "list_agents" ||
+		name === "send_message" ||
+		name === "send_input" ||
+		name === "wait_agent" ||
+		name === "close_agent" ||
+		name === "resume_agent" ||
+		name === "interrupt_agent" ||
+		name === "followup_task" ||
+		name === "agent_output"
+	) {
+		return false;
+	}
+	if (name === "swarm") {
+		return !op.subagent?.type || op.subagent.type === "swarm:add";
+	}
+	return true;
+}
+
+function linkSubagentOperations(
+	items: DetailItem[],
+	childSessions: readonly LinkedSessionSummary[],
+	parentHarness: HarnessName,
+): void {
+	const childById = new Map<string, LinkedSessionSummary>();
+	for (const child of childSessions) {
+		childById.set(child.sessionId, child);
+	}
+	const claimedChildIds = new Set<string>();
+
+	// Pass 1: link subagent tool calls that already extracted an explicit sessionId.
+	for (const item of items) {
+		if (!item.operations?.length) continue;
+		for (const op of item.operations) {
+			if (op.detailKind !== "subagent" && op.verb !== "subagent") continue;
+			const sid = op.subagent?.sessionId;
+			if (!sid) continue;
+			const matched = resolveCatalogSessionForSubagent(
+				sid,
+				parentHarness,
+				childById,
+			);
+			if (!matched) continue;
+			if (matched.fromChild) claimedChildIds.add(matched.sessionId);
+			const cleanTitle =
+				matched.title && matched.title !== "Untitled session"
+					? matched.title
+					: op.subagent?.title;
+			const role = op.subagent?.role ?? matched.subagentRole ?? undefined;
+			const type = op.subagent?.type ?? matched.subagentType ?? undefined;
+			op.subagent = {
+				...op.subagent,
+				sessionId: matched.sessionId,
+				harness: matched.harness,
+				...(cleanTitle ? { title: cleanTitle } : {}),
+				...(role ? { role } : {}),
+				...(type ? { type } : {}),
+			};
+		}
+	}
+
+	// Pass 2: match unlinked spawn calls against remaining childSessions by role/type and closest timestamp.
+	if (!childSessions.length) return;
+	for (const item of items) {
+		if (!item.operations?.length) continue;
+		for (const op of item.operations) {
+			if (op.detailKind !== "subagent" && op.verb !== "subagent") continue;
+			if (op.subagent?.sessionId) continue;
+			if (!isSubagentSpawnOp(op)) continue;
+
+			const opRole = op.subagent?.role?.trim().toLowerCase() ?? null;
+			const opType = op.subagent?.type?.trim().toLowerCase() ?? null;
+			const opBaseType = opType?.startsWith("swarm:") ? "swarm" : opType;
+
+			let bestChild: LinkedSessionSummary | null = null;
+			let bestScore = -1;
+			let bestDist = Number.POSITIVE_INFINITY;
+
+			for (const child of childSessions) {
+				if (claimedChildIds.has(child.sessionId)) continue;
+				const childRole = child.subagentRole?.trim().toLowerCase() ?? null;
+				const childType = child.subagentType?.trim().toLowerCase() ?? null;
+				if (
+					opRole &&
+					childRole &&
+					opRole !== childRole &&
+					opRole !== childType
+				) {
+					continue;
+				}
+				let score = 0;
+				if (opRole && childRole && opRole === childRole) score += 4;
+				if (opBaseType && childType && opBaseType === childType) score += 2;
+				if (opBaseType && childRole && opBaseType === childRole) score += 2;
+				if (opRole && childType && opRole === childType) score += 1;
+
+				const childTs = child.startedAt ?? child.lastActivityAt;
+				const dist =
+					item.timestamp !== null && childTs !== null
+						? Math.abs(childTs - item.timestamp)
+						: Number.MAX_SAFE_INTEGER;
+
+				if (score > bestScore || (score === bestScore && dist < bestDist)) {
+					bestScore = score;
+					bestDist = dist;
+					bestChild = child;
+				}
+			}
+
+			if (!bestChild) continue;
+			claimedChildIds.add(bestChild.sessionId);
+			const cleanTitle =
+				bestChild.title && bestChild.title !== "Untitled session"
+					? bestChild.title
+					: op.subagent?.title;
+			const role = op.subagent?.role ?? bestChild.subagentRole ?? undefined;
+			const type = op.subagent?.type ?? bestChild.subagentType ?? undefined;
+			op.subagent = {
+				...(op.subagent ?? {}),
+				sessionId: bestChild.sessionId,
+				harness: bestChild.harness,
+				...(cleanTitle ? { title: cleanTitle } : {}),
+				...(role ? { role } : {}),
+				...(type ? { type } : {}),
+			};
+		}
+	}
+}
+
 function emptyPayload(
 	key: string,
 	level: SessionDetailLevel,
@@ -282,6 +507,10 @@ function emptyPayload(
 				isReview: false,
 				hasTranscript: false,
 			};
+	const family = entry ? store.sessionFamily(entry.meta) : null;
+	const familyTotals = family
+		? computeFamilyTotals(summary.totals, family.childSessions)
+		: {};
 	return {
 		summary,
 		stats: emptyStats(),
@@ -291,6 +520,11 @@ function emptyPayload(
 		totalItems: 0,
 		truncated: false,
 		warnings,
+		...(family?.parentSession ? { parentSession: family.parentSession } : {}),
+		...(family?.childSessions.length
+			? { childSessions: family.childSessions }
+			: {}),
+		...familyTotals,
 	};
 }
 
@@ -313,8 +547,47 @@ export async function loadSessionTranscript(
 	if (!entry) return { ok: false, warnings: ["Session not found"] };
 	const meta = store.ensureSessionSource(entry);
 
-	// Try HarnessProvider from registry first
+	// Try HarnessProvider from registry first.
+	// When meta.source points to a concrete file for a single-session-per-file provider,
+	// pass targetFiles to readTranscripts to avoid redundant full directory scans.
 	const provider = defaultHarnessRegistry.get(meta.harness);
+	if (
+		provider?.readTranscripts &&
+		meta.source?.kind === "file" &&
+		meta.harness !== "opencode"
+	) {
+		try {
+			const targetFiles = new Set<string>();
+			if (provider.resolveSessionFiles) {
+				for (const filePath of provider.resolveSessionFiles(
+					defaultPlatformPathService,
+					meta.sessionId,
+				)) {
+					targetFiles.add(filePath);
+				}
+			}
+			if (existsSync(meta.source.path) && statSync(meta.source.path).isFile()) {
+				targetFiles.add(meta.source.path);
+			}
+			if (targetFiles.size > 0) {
+				const batch = await provider.readTranscripts(
+					defaultPlatformPathService,
+					targetFiles,
+				);
+				const session = batch.sessions.find(
+					(candidate) => candidate.sessionId === meta.sessionId,
+				);
+				if (session) {
+					session.usageRecords = entry.records;
+					return {
+						ok: true,
+						value: { meta, records: entry.records, session, warnings: [] },
+					};
+				}
+			}
+		} catch {}
+	}
+
 	if (provider) {
 		try {
 			const session = await provider.readTranscript(
@@ -518,6 +791,24 @@ export async function sessionDetailPayload(
 		const loaded = await loadSessionTranscript(key);
 		if (!loaded.ok) return emptyPayload(key, level, loaded.warnings);
 		const { meta, records, session, warnings } = loaded.value;
+		const effectiveMeta = {
+			...meta,
+			parentSessionId: meta.parentSessionId ?? session.parentSessionId ?? null,
+			subagentRole: meta.subagentRole ?? session.subagentRole ?? null,
+			subagentType: meta.subagentType ?? session.subagentType ?? null,
+			isSubagent: meta.isSubagent || Boolean(session.isSubagent),
+			isReview: meta.isReview || Boolean(session.isReview),
+		};
+		const family = store.sessionFamily(effectiveMeta);
+		const summary = {
+			...store.summarize(effectiveMeta, records, { from: null, until: null }),
+			projectName: projectNameFor(effectiveMeta.cwd),
+			title:
+				effectiveMeta.title !== "Untitled session"
+					? effectiveMeta.title
+					: (session.title ?? effectiveMeta.title),
+		};
+
 		const rawTurns = buildTurns(session, records);
 		const { turns, toolDurations, metrics } = computeSessionGenerationMetrics(
 			session,
@@ -536,15 +827,15 @@ export async function sessionDetailPayload(
 				),
 			)
 			.sort((left, right) => left.order - right.order);
+		linkSubagentOperations(items, family.childSessions, effectiveMeta.harness);
+
+		const familyTotals = computeFamilyTotals(
+			summary.totals,
+			family.childSessions,
+		);
+
 		return {
-			summary: {
-				...store.summarize(meta, records, { from: null, until: null }),
-				projectName: projectNameFor(meta.cwd),
-				title:
-					meta.title !== "Untitled session"
-						? meta.title
-						: (session.title ?? meta.title),
-			},
+			summary,
 			stats: sessionStats(session, records, turns, metrics),
 			level,
 			items,
@@ -552,6 +843,11 @@ export async function sessionDetailPayload(
 			totalItems: session.items.length,
 			truncated: items.some((item) => item.truncated),
 			warnings,
+			...(family.parentSession ? { parentSession: family.parentSession } : {}),
+			...(family.childSessions.length
+				? { childSessions: family.childSessions }
+				: {}),
+			...familyTotals,
 		};
 	} catch (error) {
 		return emptyPayload(key, level, [

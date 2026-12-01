@@ -22,7 +22,12 @@ export type TranscriptRole =
 	| "developer"
 	| "other";
 
-export type TranscriptKind = "message" | "tool_call" | "tool_result" | "other";
+export type TranscriptKind =
+	| "message"
+	| "reasoning"
+	| "tool_call"
+	| "tool_result"
+	| "other";
 
 export type ToolCategory = "command" | "read" | "write" | "other";
 
@@ -50,6 +55,11 @@ export interface TranscriptSession {
 	cwd: string | null;
 	startedAt: number | null;
 	title?: string;
+	isSubagent?: boolean;
+	isReview?: boolean;
+	parentSessionId?: string | null;
+	subagentRole?: string | null;
+	subagentType?: string | null;
 	usageRecords?: UsageRecord[];
 	items: TranscriptItem[];
 }
@@ -71,12 +81,21 @@ export interface TranscriptFilters {
 	until?: number;
 }
 
+export interface TranscriptSessionMeta {
+	isSubagent?: boolean;
+	isReview?: boolean;
+	parentSessionId?: string | null;
+	subagentRole?: string | null;
+	subagentType?: string | null;
+}
+
 export function newSession(
 	harness: HarnessName,
 	sessionId: string,
 	cwd: string | null,
 	startedAt: number | null,
 	title?: string,
+	meta?: TranscriptSessionMeta,
 ): TranscriptSession {
 	return {
 		harness,
@@ -84,6 +103,17 @@ export function newSession(
 		cwd,
 		startedAt,
 		title,
+		...(meta?.isSubagent !== undefined ? { isSubagent: meta.isSubagent } : {}),
+		...(meta?.isReview !== undefined ? { isReview: meta.isReview } : {}),
+		...(meta?.parentSessionId !== undefined
+			? { parentSessionId: meta.parentSessionId }
+			: {}),
+		...(meta?.subagentRole !== undefined
+			? { subagentRole: meta.subagentRole }
+			: {}),
+		...(meta?.subagentType !== undefined
+			? { subagentType: meta.subagentType }
+			: {}),
 		items: [],
 	};
 }
@@ -413,7 +443,8 @@ export function selectItemsForDetail(
 		(item) =>
 			(item.role !== "user" ||
 				!isInjectedUserMessage(session.harness, item.text ?? "")) &&
-			(item.kind !== "other" || Boolean(item.text?.trim())),
+			((item.kind !== "other" && item.kind !== "reasoning") ||
+				Boolean(item.text?.trim())),
 	);
 
 	if (detail === "user_only") {
@@ -474,6 +505,7 @@ export function selectItemsForDetail(
 			(item) =>
 				(item.kind === "message" &&
 					(item.role === "user" || item.role === "assistant")) ||
+				item.kind === "reasoning" ||
 				item.kind === "tool_call" ||
 				item.kind === "tool_result",
 		);

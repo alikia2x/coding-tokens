@@ -84,8 +84,18 @@ export interface HarnessesSlice {
 	open: string[];
 }
 
+export interface SessionDetailFilters {
+	showTools: boolean;
+	showReasoning: boolean;
+	showIntermediate: boolean;
+	showSystem: boolean;
+	showOther: boolean;
+	showRawIo: boolean;
+}
+
 export interface SessionDetailSlice {
 	turnLimits: Record<string, number>;
+	filters: SessionDetailFilters;
 }
 
 export interface AppState {
@@ -137,6 +147,9 @@ export interface AppState {
 	setHarnessesQuery: (query: string) => void;
 	toggleHarnessOpen: (harness: string) => void;
 	setSessionTurnLimit: (sessionKey: string, limit: number) => void;
+	toggleSessionFilter: (key: keyof SessionDetailFilters) => void;
+	setSessionFilter: (key: keyof SessionDetailFilters, value: boolean) => void;
+	resetSessionFilters: () => void;
 	resetAll: () => void;
 }
 
@@ -189,8 +202,18 @@ const DEFAULT_HARNESSES: HarnessesSlice = {
 	open: [],
 };
 
+const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
+	showTools: true,
+	showReasoning: true,
+	showIntermediate: true,
+	showSystem: false,
+	showOther: false,
+	showRawIo: false,
+};
+
 const DEFAULT_SESSION_DETAIL: SessionDetailSlice = {
 	turnLimits: {},
+	filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
 };
 
 export const useAppStore = create<AppState>((set) => ({
@@ -367,6 +390,36 @@ export const useAppStore = create<AppState>((set) => ({
 			},
 		})),
 
+	toggleSessionFilter: (key) =>
+		set((state) => ({
+			sessionDetail: {
+				...state.sessionDetail,
+				filters: {
+					...state.sessionDetail.filters,
+					[key]: !state.sessionDetail.filters[key],
+				},
+			},
+		})),
+
+	setSessionFilter: (key, value) =>
+		set((state) => ({
+			sessionDetail: {
+				...state.sessionDetail,
+				filters: {
+					...state.sessionDetail.filters,
+					[key]: value,
+				},
+			},
+		})),
+
+	resetSessionFilters: () =>
+		set((state) => ({
+			sessionDetail: {
+				...state.sessionDetail,
+				filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
+			},
+		})),
+
 	resetAll: () =>
 		set({
 			scrollOffsets: {},
@@ -376,6 +429,9 @@ export const useAppStore = create<AppState>((set) => ({
 			projectsPage: { ...DEFAULT_PROJECTS },
 			modelsPage: { ...DEFAULT_MODELS },
 			harnessesPage: { ...DEFAULT_HARNESSES },
-			sessionDetail: { ...DEFAULT_SESSION_DETAIL },
+			sessionDetail: {
+				turnLimits: {},
+				filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
+			},
 		}),
 }));

@@ -1,9 +1,13 @@
 import type {
 	DetailItem,
+	HarnessName,
+	LinkedSessionSummary,
 	SessionDetailLevel,
 	TurnSummary,
 } from "@shared/types";
-import { ChevronRight, Wrench } from "lucide-react";
+import { cn } from "cn";
+import { Brain, ChevronRight, Wrench } from "lucide-react";
+import { useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ToolChain } from "~/components/tool-chain";
@@ -66,30 +70,91 @@ const markdownComponents: Components = {
 	),
 };
 
-function MessageBlock({ item }: { item: DetailItem }) {
+function ReasoningBlock({ item }: { item: DetailItem }) {
 	const t = useT();
-	if (
-		item.role === "system" ||
-		item.role === "developer" ||
-		item.kind === "other"
-	) {
-		return (
-			<details
-				className="group py-2 text-[11px] outline-none"
-				data-item-id={item.id}
+	const [open, setOpen] = useState(false);
+	const label =
+		item.durationMs && item.durationMs > 0
+			? t("session.thoughtFor", { duration: formatLatency(item.durationMs) })
+			: t("session.thought");
+
+	return (
+		<div className="py-1.5" data-item-id={item.id}>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen((value) => !value)}
+				className="flex w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] text-muted-foreground outline-none transition-colors hover:bg-surface/60 hover:text-foreground focus-visible:outline-none"
 			>
-				<summary className="flex cursor-pointer select-none items-center gap-2 text-muted-foreground outline-none focus-visible:outline-none">
-					<Wrench className="size-3.5" />
-					{t(roleLabelKey(item.role))}
-					<ChevronRight className="ml-auto size-3.5 transition-transform group-open:rotate-90" />
-				</summary>
+				<Brain className="size-3.5 shrink-0 text-muted-foreground/75" />
+				<span className="truncate font-medium">{label}</span>
+				<ChevronRight
+					className={cn(
+						"ml-auto size-3.5 shrink-0 text-muted-foreground/70 transition-transform",
+						open && "rotate-90",
+					)}
+				/>
+			</button>
+			{open && item.text ? (
+				<div className="mt-1 ml-3 border-l border-border/50 pl-3">
+					<div className="chat-markdown text-[12.5px] leading-6 text-muted-foreground">
+						<ReactMarkdown
+							remarkPlugins={REMARK_PLUGINS}
+							components={markdownComponents}
+						>
+							{item.text}
+						</ReactMarkdown>
+					</div>
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+function SystemMetaBlock({ item }: { item: DetailItem }) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+
+	return (
+		<div className="py-1.5 text-[11px]" data-item-id={item.id}>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen((value) => !value)}
+				className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md px-1.5 py-1 text-left text-muted-foreground outline-none transition-colors hover:bg-surface/60 hover:text-foreground focus-visible:outline-none"
+			>
+				<Wrench className="size-3.5 shrink-0" />
+				<span>{t(roleLabelKey(item.role))}</span>
+				<ChevronRight
+					className={cn(
+						"ml-auto size-3.5 shrink-0 transition-transform",
+						open && "rotate-90",
+					)}
+				/>
+			</button>
+			{open && item.text ? (
 				<ScrollArea className="mt-2 max-h-80" contentClassName="pr-3 pb-2.5">
 					<pre className="m-0 whitespace-pre-wrap font-mono text-[10px] leading-4 text-muted-foreground">
 						{item.text}
 					</pre>
 				</ScrollArea>
-			</details>
-		);
+			) : null}
+		</div>
+	);
+}
+
+function MessageBlock({ item }: { item: DetailItem }) {
+	if (item.kind === "reasoning") {
+		return <ReasoningBlock item={item} />;
+	}
+
+	if (
+		item.role === "system" ||
+		item.role === "developer" ||
+		item.kind === "other" ||
+		item.role === "other"
+	) {
+		return <SystemMetaBlock item={item} />;
 	}
 
 	const body = item.text ? (
@@ -128,11 +193,16 @@ function MessageBlock({ item }: { item: DetailItem }) {
 export function SessionTurn({
 	turn,
 	items,
-	level,
+	harness,
+	showRawIo = false,
+	childSessions,
 }: {
 	turn: TurnSummary;
 	items: DetailItem[];
-	level: SessionDetailLevel;
+	harness?: HarnessName;
+	showRawIo?: boolean;
+	childSessions?: LinkedSessionSummary[];
+	level?: SessionDetailLevel;
 }) {
 	const t = useT();
 	const blocks = blocksOf(items);
@@ -143,7 +213,7 @@ export function SessionTurn({
 	const turnTokens = totalTokens(turn.totals);
 
 	return (
-		<section className="py-3 first:pt-1">
+		<section className="session-turn-section py-3 first:pt-1">
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1 text-[10px] text-muted-foreground">
 				<span className="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">
 					{turnLabel}
@@ -187,7 +257,9 @@ export function SessionTurn({
 						<ToolChain
 							key={`tools-${block.items[0]?.order ?? index}`}
 							items={block.items}
-							level={level}
+							harness={harness}
+							showRawIo={showRawIo}
+							childSessions={childSessions}
 						/>
 					) : (
 						<MessageBlock

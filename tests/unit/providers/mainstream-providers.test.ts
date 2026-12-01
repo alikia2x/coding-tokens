@@ -141,8 +141,14 @@ describe("Milestone 3 Mainstream Providers Suite (100 Tests: Features 11-20)", (
 			expect(transcript?.items.length).toBeGreaterThanOrEqual(2);
 			const userMsg = transcript?.items.find((i) => i.role === "user");
 			expect(userMsg?.text).toContain("Implement the login endpoint");
+			const reasoningMsg = transcript?.items.find(
+				(i) => i.role === "assistant" && i.kind === "reasoning",
+			);
+			expect(reasoningMsg?.text).toContain(
+				"I should check auth config and write the endpoint.",
+			);
 			const assistantMsg = transcript?.items.find(
-				(i) => i.role === "assistant",
+				(i) => i.role === "assistant" && i.kind === "message",
 			);
 			expect(assistantMsg?.text).toContain("I will create auth.ts.");
 		});

@@ -78,6 +78,12 @@ export interface UsageRecord {
 	isSubagent?: boolean;
 	/** Marks internal review traffic such as Codex guardian reviews. */
 	isReview?: boolean;
+	/** Parent session id when this record belongs to a subagent session. */
+	parentSessionId?: string | null;
+	/** Subagent role or nickname (e.g. "explorer", "reviewer"). */
+	subagentRole?: string | null;
+	/** Subagent type or origin kind (e.g. "thread_spawn", "task"). */
+	subagentType?: string | null;
 	cwd: string | null;
 	model: string;
 	/** Original model identifier from the harness log before display normalization. */
@@ -188,6 +194,9 @@ export interface SessionSummary {
 	isSubagent: boolean;
 	isReview: boolean;
 	hasTranscript: boolean;
+	parentSessionId?: string | null;
+	subagentRole?: string | null;
+	subagentType?: string | null;
 }
 
 export interface UsageBucket {
@@ -464,6 +473,22 @@ export type ToolVerb =
 	| "skill"
 	| "other";
 
+export interface ToolDiffInfo {
+	added: number;
+	removed: number;
+	targetPreview?: string;
+	replacementPreview?: string;
+}
+
+export interface ToolSubagentRef {
+	sessionId?: string;
+	harness?: HarnessName;
+	role?: string;
+	type?: string;
+	title?: string;
+	prompt?: string;
+}
+
 export interface ToolOperation {
 	verb: ToolVerb;
 	rawName: string;
@@ -471,6 +496,29 @@ export interface ToolOperation {
 	fullTarget?: string;
 	meta?: string;
 	errorBadge?: string;
+	detailKind?:
+		| "file_read"
+		| "file_write"
+		| "file_edit"
+		| "search"
+		| "command"
+		| "subagent"
+		| "web"
+		| "todo"
+		| "mcp"
+		| "other";
+	filePath?: string;
+	lineRange?: string;
+	diff?: ToolDiffInfo;
+	contentPreview?: string;
+	command?: string;
+	cwd?: string;
+	exitCode?: number;
+	outputPreview?: string;
+	query?: string;
+	scope?: string;
+	matchSummary?: string;
+	subagent?: ToolSubagentRef;
 }
 
 export interface GenerationMetrics {
@@ -489,7 +537,7 @@ export interface DetailItem {
 	order: number;
 	turnId: string;
 	role: "user" | "assistant" | "tool" | "system" | "developer" | "other";
-	kind: "message" | "tool_call" | "tool_result" | "other";
+	kind: "message" | "reasoning" | "tool_call" | "tool_result" | "other";
 	phase: "final" | "intermediate" | "unknown";
 	text: string | null;
 	name: string | null;
@@ -519,6 +567,21 @@ export interface TurnSummary {
 	models: string[];
 }
 
+export interface LinkedSessionSummary {
+	key: string;
+	harness: HarnessName;
+	sessionId: string;
+	title: string;
+	isSubagent: boolean;
+	isReview: boolean;
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	startedAt: number | null;
+	lastActivityAt: number | null;
+	totals: UsageTotals;
+	hasTranscript: boolean;
+}
+
 export interface SessionDetailPayload {
 	summary: SessionSummary;
 	stats: SessionStats;
@@ -528,6 +591,10 @@ export interface SessionDetailPayload {
 	totalItems: number;
 	truncated: boolean;
 	warnings: string[];
+	parentSession?: LinkedSessionSummary | null;
+	childSessions?: LinkedSessionSummary[];
+	subagentTotals?: UsageTotals;
+	combinedTotals?: UsageTotals;
 }
 
 export interface SearchSessionResult {

@@ -43,6 +43,40 @@ export function readCommandCodeUsageSync(
 			if (!header) continue;
 			const sessionId =
 				textOrNull(header.id) ?? path.basename(filePath, ".jsonl");
+			let metadata: Record<string, unknown> = {};
+			try {
+				metadata = objectOrEmpty(
+					JSON.parse(
+						readFileSync(filePath.replace(/\.jsonl$/u, ".meta.json"), "utf8"),
+					),
+				);
+			} catch {
+				// Older Command Code sessions may not have a metadata sidecar.
+			}
+			const parentSessionId =
+				textOrNull(header.parentSessionId) ??
+				textOrNull(header.parent_session_id) ??
+				textOrNull(metadata.parentSessionId) ??
+				textOrNull(metadata.parent_session_id);
+			const isSubagent =
+				header.isSubagent === true ||
+				header.origin === "subagent" ||
+				metadata.isSubagent === true ||
+				metadata.origin === "subagent" ||
+				Boolean(parentSessionId);
+			const subagentRole = isSubagent
+				? (textOrNull(header.subagentRole) ??
+					textOrNull(header.subagent_role) ??
+					textOrNull(metadata.subagentRole) ??
+					textOrNull(metadata.subagent_role))
+				: null;
+			const subagentType = isSubagent
+				? (textOrNull(header.subagentType) ??
+					textOrNull(header.subagent_type) ??
+					textOrNull(metadata.subagentType) ??
+					textOrNull(metadata.subagent_type) ??
+					"subagent")
+				: null;
 			const cwd =
 				normalizedCwd(header.cwd) ??
 				`Unknown directory (${path.basename(path.dirname(filePath))})`;
@@ -66,27 +100,30 @@ export function readCommandCodeUsageSync(
 				const outputTokens =
 					rawOutput < reasoning ? rawOutput + reasoning : rawOutput;
 
-				records.push(
-					usageRecord(
-						{
-							harness: "commandcode",
-							sessionId,
-							messageId:
-								textOrNull(row.id) ?? `${path.basename(filePath)}:${index}`,
-							cwd,
-							model: modelName(row.model),
-							timestamp: timestampMs(row.timestamp) ?? sessionTime,
-						},
-						{
-							input: usage.inputTokens,
-							output: outputTokens,
-							cacheRead: usage.cacheReadTokens,
-							cacheWrite: usage.cacheWriteTokens,
-							reasoning,
-							cost: usage.costUsd,
-						},
-					),
+				const rec = usageRecord(
+					{
+						harness: "commandcode",
+						sessionId,
+						messageId:
+							textOrNull(row.id) ?? `${path.basename(filePath)}:${index}`,
+						...(isSubagent ? { isSubagent: true } : {}),
+						cwd,
+						model: modelName(row.model),
+						timestamp: timestampMs(row.timestamp) ?? sessionTime,
+					},
+					{
+						input: usage.inputTokens,
+						output: outputTokens,
+						cacheRead: usage.cacheReadTokens,
+						cacheWrite: usage.cacheWriteTokens,
+						reasoning,
+						cost: usage.costUsd,
+					},
 				);
+				if (parentSessionId) rec.parentSessionId = parentSessionId;
+				if (subagentRole) rec.subagentRole = subagentRole;
+				if (subagentType) rec.subagentType = subagentType;
+				records.push(rec);
 			}
 		} catch (error) {
 			result.warnings.push(

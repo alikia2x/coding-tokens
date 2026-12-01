@@ -1,4 +1,9 @@
-import type { SessionStats, SessionSummary, TurnSummary } from "@shared/types";
+import type {
+	SessionStats,
+	SessionSummary,
+	TurnSummary,
+	UsageTotals,
+} from "@shared/types";
 import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -48,15 +53,28 @@ export function SessionUsagePanel({
 	summary,
 	stats,
 	turns,
+	subagentTotals,
+	combinedTotals,
+	subagentCount = 0,
 }: {
 	summary: SessionSummary;
 	stats: SessionStats;
 	turns: TurnSummary[];
+	subagentTotals?: UsageTotals;
+	combinedTotals?: UsageTotals;
+	subagentCount?: number;
 }) {
 	const t = useT();
 	const [open, setOpen] = useState(true);
 	const totals = summary.totals;
 	const tokens = totalTokens(totals);
+	const hasSubagentBreakdown = Boolean(
+		subagentTotals &&
+			combinedTotals &&
+			(subagentCount > 0 ||
+				subagentTotals.requests > 0 ||
+				totalTokens(subagentTotals) > 0),
+	);
 	const cacheDenominator =
 		totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
 	const cacheHit =
@@ -105,7 +123,12 @@ export function SessionUsagePanel({
 			>
 				<span className="text-[12px] font-medium">{t("session.usage")}</span>
 				<span className="flex items-center gap-2 text-[11px] text-muted-foreground tabular">
-					{formatCost(totals.costUsd)}
+					<span>{formatCost(totals.costUsd)}</span>
+					{hasSubagentBreakdown && combinedTotals ? (
+						<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground/85">
+							{t("session.combinedTotal")} {formatCost(combinedTotals.costUsd)}
+						</span>
+					) : null}
 					<ChevronDown
 						className={cn(
 							"size-3.5 transition-transform duration-150",
@@ -136,6 +159,39 @@ export function SessionUsagePanel({
 								value={formatDuration(summary.durationMs)}
 							/>
 						</div>
+
+						{hasSubagentBreakdown && subagentTotals && combinedTotals ? (
+							<div className="mt-4 rounded-md border border-border/70 bg-surface/40 px-3 py-2.5">
+								<div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+									<span className="font-medium">
+										{t("session.subagentUsage")}
+									</span>
+									{subagentCount > 0 ? (
+										<span className="tabular">
+											{t("count.subagents", {
+												count: subagentCount,
+												formatted: formatNumber(subagentCount),
+											})}
+										</span>
+									) : null}
+								</div>
+								<div className="mt-2 grid gap-3 sm:grid-cols-3">
+									<BreakdownCard
+										label={t("session.mainSession")}
+										totals={totals}
+									/>
+									<BreakdownCard
+										label={t("session.subagents")}
+										totals={subagentTotals}
+									/>
+									<BreakdownCard
+										label={t("session.combinedTotal")}
+										totals={combinedTotals}
+										emphasized
+									/>
+								</div>
+							</div>
+						) : null}
 
 						{hasGenerationMetrics && metrics ? (
 							<div className="mt-5 border-t pt-4">
@@ -508,6 +564,48 @@ function Stat({
 					{detail}
 				</div>
 			) : null}
+		</div>
+	);
+}
+
+function BreakdownCard({
+	label,
+	totals,
+	emphasized = false,
+}: {
+	label: string;
+	totals: UsageTotals;
+	emphasized?: boolean;
+}) {
+	const t = useT();
+	const tokens = totalTokens(totals);
+	return (
+		<div
+			className={cn(
+				"rounded border px-2.5 py-2",
+				emphasized
+					? "border-border bg-card/80"
+					: "border-border/60 bg-background/60",
+			)}
+		>
+			<div className="text-[10px] text-muted-foreground">{label}</div>
+			<div className="mt-0.5 text-[14px] font-medium leading-5 tabular">
+				{formatCost(totals.costUsd)}
+			</div>
+			<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground tabular">
+				<span>
+					{t("count.tokens", {
+						count: tokens,
+						formatted: formatTokens(tokens),
+					})}
+				</span>
+				<span>
+					{t("count.requests", {
+						count: totals.requests,
+						formatted: formatNumber(totals.requests),
+					})}
+				</span>
+			</div>
 		</div>
 	);
 }

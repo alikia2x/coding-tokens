@@ -21,6 +21,7 @@ import {
 	codexSessionFiles,
 	getCodexRolloutFiles,
 	getCodexRoots,
+	parseCodexSubagentMeta,
 } from "./discovery";
 
 export function tokenCount(
@@ -126,11 +127,21 @@ export function readCodexUsageSync(
 			const declaredSessionId =
 				textOrNull(metadataPayload.id) ??
 				textOrNull(metadataPayload.session_id);
-			const source = objectOrEmpty(metadataPayload.source);
-			const subagent = objectOrEmpty(source.subagent);
-			const isSubagent = Object.keys(subagent).length > 0;
-			const isReview =
-				subagent.other === "guardian" || subagent.other === "guardian_review";
+			const subagentMeta = parseCodexSubagentMeta(metadataPayload);
+			const { isSubagent, isReview } = subagentMeta;
+			const subagentFields = {
+				...(subagentMeta.isSubagent ? { isSubagent: true } : {}),
+				...(subagentMeta.isReview ? { isReview: true } : {}),
+				...(subagentMeta.parentSessionId
+					? { parentSessionId: subagentMeta.parentSessionId }
+					: {}),
+				...(subagentMeta.subagentRole
+					? { subagentRole: subagentMeta.subagentRole }
+					: {}),
+				...(subagentMeta.subagentType
+					? { subagentType: subagentMeta.subagentType }
+					: {}),
+			};
 			const hasUsageRecords = events.some(
 				(value) => eventType(objectOrEmpty(value)) === "token_usage_record",
 			);
@@ -194,8 +205,7 @@ export function readCodexUsageSync(
 								cwd,
 								model,
 								timestamp: timestampMs(event.timestamp) ?? sessionTimestamp,
-								...(isSubagent ? { isSubagent: true } : {}),
-								...(isReview ? { isReview: true } : {}),
+								...subagentFields,
 							},
 							sourceUsage(usage),
 						),
@@ -231,8 +241,7 @@ export function readCodexUsageSync(
 								cwd,
 								model,
 								timestamp: eventTime,
-								...(isSubagent ? { isSubagent: true } : {}),
-								...(isReview ? { isReview: true } : {}),
+								...subagentFields,
 							},
 							sourceUsage(lastUsage),
 						),
@@ -255,8 +264,7 @@ export function readCodexUsageSync(
 							cwd: fallbackCwd,
 							model: fallbackModel,
 							timestamp: fallbackTime,
-							...(isSubagent ? { isSubagent: true } : {}),
-							...(isReview ? { isReview: true } : {}),
+							...subagentFields,
 						},
 						sourceUsage(fallbackTotal),
 					),

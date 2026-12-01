@@ -31,6 +31,24 @@ function parseOpenHandsConversation(
 	const cwd = normalizedCwd(baseState.workspace_path ?? conv.cwd);
 	const startedAt = timestampMs(baseState.created_at) ?? conv.mtimeMs;
 	const agentName = textOrNull(baseState.agent_name) ?? "CodeActAgent";
+	const parentSessionId =
+		textOrNull(baseState.parent_conversation_id) ??
+		textOrNull(baseState.parent_session_id) ??
+		textOrNull(baseState.parentSessionId);
+	const isSubagent =
+		baseState.is_subagent === true ||
+		baseState.isSubagent === true ||
+		Boolean(parentSessionId);
+	const subagentRole = isSubagent
+		? (textOrNull(baseState.subagent_role) ??
+			textOrNull(baseState.subagentRole) ??
+			textOrNull(baseState.agent_name))
+		: null;
+	const subagentType = isSubagent
+		? (textOrNull(baseState.subagent_type) ??
+			textOrNull(baseState.subagentType) ??
+			"subagent")
+		: null;
 
 	const session = newSession(
 		"openhands",
@@ -38,6 +56,14 @@ function parseOpenHandsConversation(
 		cwd,
 		startedAt,
 		`OpenHands: ${agentName}`,
+		isSubagent
+			? {
+					isSubagent: true,
+					...(parentSessionId ? { parentSessionId } : {}),
+					...(subagentRole ? { subagentRole } : {}),
+					...(subagentType ? { subagentType } : {}),
+				}
+			: undefined,
 	);
 
 	if (conv.eventsDir && existsSync(conv.eventsDir)) {

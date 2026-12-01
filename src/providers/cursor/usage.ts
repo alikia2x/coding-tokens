@@ -221,7 +221,13 @@ export async function readCursorUsage(
 				if (!composerId) continue;
 
 				const cwd = wsMap.get(composerId)?.cwd ?? null;
-				const unifiedMode = composerData.unifiedMode ?? "agent";
+				const composerParentId =
+					textOrNull(composerData.parentComposerId) ??
+					textOrNull(composerData.parentSessionId);
+				const composerIsSubagent =
+					composerData.isSubagent === true || Boolean(composerParentId);
+				const composerRole = textOrNull(composerData.subagentRole);
+				const composerType = textOrNull(composerData.subagentType);
 				const rawModel =
 					composerData.modelConfig?.modelName ??
 					composerData.model ??
@@ -293,6 +299,13 @@ export async function readCursorUsage(
 						};
 
 						if (hasTokenUsage(usageFields)) {
+							const isBubbleSubagent = bubble.isSubagent ?? composerIsSubagent;
+							const bubbleRole =
+								textOrNull(bubble.subagentRole) ?? composerRole;
+							const bubbleType =
+								textOrNull(bubble.subagentType) ??
+								composerType ??
+								(isBubbleSubagent ? "subagent" : null);
 							const rec = usageRecord(
 								{
 									harness: "cursor",
@@ -307,7 +320,7 @@ export async function readCursorUsage(
 										timestampMs(bubble.timestamp) ??
 										timestampMs(bubble.createdAt) ??
 										composerCreatedAt,
-									isSubagent: bubble.isSubagent ?? false,
+									isSubagent: isBubbleSubagent,
 								},
 								{
 									input: inTokens,
@@ -317,6 +330,9 @@ export async function readCursorUsage(
 									reasoning,
 								},
 							);
+							if (composerParentId) rec.parentSessionId = composerParentId;
+							if (isBubbleSubagent && bubbleRole) rec.subagentRole = bubbleRole;
+							if (isBubbleSubagent && bubbleType) rec.subagentType = bubbleType;
 							result.records.push(rec);
 						}
 					}
@@ -370,7 +386,7 @@ export async function readCursorUsage(
 								cwd,
 								model: resolvedModel,
 								timestamp: composerCreatedAt,
-								isSubagent: unifiedMode === "agent",
+								isSubagent: composerIsSubagent,
 							},
 							{
 								input: inTokens,
@@ -380,6 +396,13 @@ export async function readCursorUsage(
 								reasoning,
 							},
 						);
+						if (composerParentId) rec.parentSessionId = composerParentId;
+						if (composerIsSubagent && composerRole) {
+							rec.subagentRole = composerRole;
+						}
+						if (composerIsSubagent) {
+							rec.subagentType = composerType ?? "subagent";
+						}
 						result.records.push(rec);
 					}
 					if (composerData.text) {

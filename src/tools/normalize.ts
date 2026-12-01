@@ -102,6 +102,76 @@ export function singleLinePreview(value: string, max = 140): string {
 	return `${line.slice(0, max - 1)}…`;
 }
 
+function truncatePreview(value: string, max: number): string {
+	if (value.length <= max) return value;
+	return `${value.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function splitDiffLines(value: string): string[] {
+	if (!value) return [];
+	const normalized = value.replaceAll("\r\n", "\n");
+	const trimmed = normalized.endsWith("\n")
+		? normalized.slice(0, -1)
+		: normalized;
+	if (trimmed.length === 0) return normalized.length > 0 ? [""] : [];
+	return trimmed.split("\n");
+}
+
+function countTextLines(value: string): number {
+	return splitDiffLines(value).length;
+}
+
+function computeLineDiffCounts(
+	oldText: string,
+	newText: string,
+): { added: number; removed: number } {
+	const oldLines = splitDiffLines(oldText);
+	const newLines = splitDiffLines(newText);
+
+	let prefix = 0;
+	const minLen = Math.min(oldLines.length, newLines.length);
+	while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+		prefix += 1;
+	}
+
+	let suffix = 0;
+	while (
+		suffix < minLen - prefix &&
+		oldLines[oldLines.length - 1 - suffix] ===
+			newLines[newLines.length - 1 - suffix]
+	) {
+		suffix += 1;
+	}
+
+	const oldMid = oldLines.slice(prefix, oldLines.length - suffix);
+	const newMid = newLines.slice(prefix, newLines.length - suffix);
+	const m = oldMid.length;
+	const n = newMid.length;
+
+	if (m === 0) return { added: n, removed: 0 };
+	if (n === 0) return { added: 0, removed: m };
+	if (m * n > 250_000) return { added: n, removed: m };
+
+	let prev = new Int32Array(n + 1);
+	let curr = new Int32Array(n + 1);
+	for (let i = 0; i < m; i += 1) {
+		const lineA = oldMid[i];
+		for (let j = 0; j < n; j += 1) {
+			if (lineA === newMid[j]) {
+				curr[j + 1] = (prev[j] ?? 0) + 1;
+			} else {
+				const up = prev[j + 1] ?? 0;
+				const left = curr[j] ?? 0;
+				curr[j + 1] = up >= left ? up : left;
+			}
+		}
+		[prev, curr] = [curr, prev];
+		curr.fill(0);
+	}
+	const lcs = prev[n] ?? 0;
+	return { added: n - lcs, removed: m - lcs };
+}
+
 function parseInput(input: unknown): {
 	obj: Record<string, unknown> | null;
 	rawText: string | null;
@@ -181,6 +251,101 @@ export function unwrapToolOutput(
 	} catch {
 		return String(output);
 	}
+}
+
+function extractExitCode(
+	output: unknown,
+	outputText?: string | null,
+): number | undefined {
+	const obj = parseOutputObject(output);
+	if (obj) {
+		const meta = objectOrEmpty(obj.metadata);
+		const candidate =
+			meta.exit_code ??
+			meta.exitCode ??
+			meta.exit ??
+			obj.exitCode ??
+			obj.exit_code ??
+			obj.exit;
+		if (typeof candidate === "number" && Number.isFinite(candidate)) {
+			return candidate;
+		}
+	}
+	const text =
+		outputText ??
+		(typeof output === "string"
+			? output
+			: (textOrNull(obj?.output) ?? textOrNull(obj?.result)));
+	if (text) {
+		const match = text.match(
+			/(?:The command|Command|Process) exited with code (\d+)|\[exit code:\s*(\d+)\]|exit_code:\s*(\d+)|(?:^|\n)Exit code:\s*(\d+)/iu,
+		);
+		const rawCode = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4];
+		if (rawCode !== undefined) {
+			const parsed = Number(rawCode);
+			if (Number.isFinite(parsed)) return parsed;
+		}
+	}
+	return undefined;
+}
+
+function cleanCommandOutputPreview(
+	result: ToolResultLike | undefined,
+): string | undefined {
+	if (!result) return undefined;
+	const unwrapped = unwrapToolOutput(result.output, result.text);
+	if (!unwrapped) return undefined;
+	let cleaned = unwrapped.replace(/\n\[exit code:\s*\d+\]\s*$/u, "").trim();
+	const codexOutputMatch = cleaned.match(
+		/^Chunk ID:[^\n]*\nWall time:[^\n]*\nProcess exited with code \d+\n(?:Original token count:[^\n]*\n)?Output:\n([\s\S]*)$/u,
+	);
+	if (codexOutputMatch?.[1] !== undefined) {
+		cleaned = codexOutputMatch[1].trim();
+	}
+	if (!cleaned) return undefined;
+	return truncatePreview(cleaned, 2000);
+}
+
+function cleanFileReadPreview(
+	result: ToolResultLike | undefined,
+	errorBadge?: string,
+): string | undefined {
+	if (!result || errorBadge) return undefined;
+	const unwrapped = unwrapToolOutput(result.output, result.text);
+	if (!unwrapped) return undefined;
+	let cleaned = unwrapped
+		.replace(
+			/^(?:Created At:[^\n]*\n)?(?:Completed At:[^\n]*\n)?(?:File Path:[^\n]*\n)?(?:Total Lines:\s*\d+\n)?(?:Total Bytes:\s*\d+\n)?(?:Showing lines \d+(?:-| to )\d+[^:\n]*:?\n)?/iu,
+			"",
+		)
+		.replace(/^<(?:file|content)>\r?\n/iu, "")
+		.replace(/\r?\n<\/(?:file|content)>\s*$/iu, "")
+		.replace(/\r?\n\(End of file[^)]*\)\s*$/iu, "");
+	cleaned = cleaned.replace(/^\n+|\n+$/gu, "");
+	if (!cleaned.trim()) return undefined;
+	return truncatePreview(cleaned, 2000);
+}
+
+function cleanSearchMatchSummary(
+	result: ToolResultLike | undefined,
+): string | undefined {
+	if (!result) return undefined;
+	const unwrapped = unwrapToolOutput(result.output, result.text);
+	if (!unwrapped) return undefined;
+	const trimmed = unwrapped.trim();
+	if (!trimmed) return undefined;
+	return truncatePreview(trimmed, 1000);
+}
+
+function cleanResultOutputPreview(
+	result: ToolResultLike | undefined,
+): string | undefined {
+	if (!result) return undefined;
+	const unwrapped = unwrapToolOutput(result.output, result.text);
+	if (!unwrapped) return undefined;
+	const trimmed = unwrapped.trim();
+	if (!trimmed) return undefined;
+	return truncatePreview(trimmed, 2000);
 }
 
 export function extractErrorBadge(
@@ -267,6 +432,140 @@ function strField(
 	return null;
 }
 
+function optionalStrField(
+	obj: Record<string, unknown> | null,
+	rawText: string | null,
+	keys: readonly string[],
+): string | undefined {
+	if (obj) {
+		for (const key of keys) {
+			const val = obj[key];
+			if (typeof val === "string") return val;
+		}
+	}
+	if (rawText) {
+		for (const key of keys) {
+			const pattern = new RegExp(
+				`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`,
+				"u",
+			);
+			const match = rawText.match(pattern);
+			if (match?.[1] !== undefined) {
+				try {
+					const decoded: unknown = JSON.parse(`"${match[1]}"`);
+					if (typeof decoded === "string") return decoded;
+				} catch {
+					return match[1];
+				}
+			}
+		}
+	}
+	return undefined;
+}
+
+const SUBAGENT_ID_KEYS = [
+	"conversationId",
+	"conversation_id",
+	"agent_id",
+	"agentId",
+	"thread_id",
+	"threadId",
+	"session_id",
+	"sessionId",
+	"child_session_id",
+	"childSessionId",
+	"task_id",
+	"taskId",
+] as const;
+
+function findSubagentIdInObject(
+	obj: Record<string, unknown> | null,
+	depth = 0,
+): string | undefined {
+	if (!obj || depth > 3) return undefined;
+	for (const key of SUBAGENT_ID_KEYS) {
+		const val = obj[key];
+		if (typeof val === "string" && val.trim()) return val.trim();
+	}
+	for (const nestedKey of ["data", "result", "output", "metadata"]) {
+		const nested = obj[nestedKey];
+		if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+			const found = findSubagentIdInObject(
+				nested as Record<string, unknown>,
+				depth + 1,
+			);
+			if (found) return found;
+		}
+	}
+	return undefined;
+}
+
+function extractSubagentIdFromText(text: string): string | undefined {
+	const jsonObj = parseOutputObject(text);
+	if (jsonObj) {
+		const fromObj = findSubagentIdInObject(jsonObj);
+		if (fromObj) return fromObj;
+	}
+	const keyAlt = SUBAGENT_ID_KEYS.join("|");
+	const jsonPropMatch = text.match(
+		new RegExp(`"(?:${keyAlt})"\\s*:\\s*"([A-Za-z0-9_.:-]{3,})"`, "u"),
+	);
+	if (jsonPropMatch?.[1]) return jsonPropMatch[1];
+	const kvMatch = text.match(
+		new RegExp(`\\b(?:${keyAlt})\\s*[:=]\\s*([A-Za-z0-9_.:-]{4,})`, "u"),
+	);
+	if (kvMatch?.[1]) return kvMatch[1];
+	return undefined;
+}
+
+function extractSubagentSessionId(
+	obj: Record<string, unknown> | null,
+	rawText: string | null,
+	result?: ToolResultLike,
+): string | undefined {
+	if (result) {
+		const outObj = parseOutputObject(result.output);
+		const fromOutObj = findSubagentIdInObject(outObj);
+		if (fromOutObj) return fromOutObj;
+		const unwrapped = unwrapToolOutput(result.output, result.text);
+		if (unwrapped) {
+			const fromText = extractSubagentIdFromText(unwrapped);
+			if (fromText) return fromText;
+		}
+		if (result.text && result.text !== unwrapped) {
+			const fromRawText = extractSubagentIdFromText(result.text);
+			if (fromRawText) return fromRawText;
+		}
+	}
+	const fromCallObj = findSubagentIdInObject(obj);
+	if (fromCallObj) return fromCallObj;
+	const fromCall =
+		strField(obj, rawText, ["Recipient", "id"]) ??
+		firstStringFromArray(obj?.ids).first;
+	return fromCall ?? undefined;
+}
+
+function extractSubagentResultNickname(
+	result?: ToolResultLike,
+): string | undefined {
+	if (!result) return undefined;
+	const outObj = parseOutputObject(result.output);
+	if (outObj) {
+		const nick = textOrNull(outObj.nickname) ?? textOrNull(outObj.name);
+		if (nick) return nick;
+	}
+	const unwrapped = unwrapToolOutput(result.output, result.text);
+	if (unwrapped) {
+		const parsed = parseOutputObject(unwrapped);
+		if (parsed) {
+			return (
+				textOrNull(parsed.nickname) ?? textOrNull(parsed.name) ?? undefined
+			);
+		}
+	}
+	return undefined;
+}
+
 function numField(
 	obj: Record<string, unknown> | null,
 	rawText: string | null,
@@ -328,6 +627,17 @@ function formatLineMeta(
 	return undefined;
 }
 
+function formatLineRange(
+	obj: Record<string, unknown> | null,
+	rawText: string | null,
+	lineMeta: string | undefined,
+): string | undefined {
+	if (lineMeta) return lineMeta.replace(/^#/u, "");
+	const limit = numField(obj, rawText, ["limit"]);
+	if (limit !== null) return `L1-${limit}`;
+	return undefined;
+}
+
 export function verbForTool(
 	name: string,
 	category?: ToolCategory | null,
@@ -360,7 +670,7 @@ export function verbForTool(
 	)
 		return "command";
 	if (
-		/subagent|delegate_task|spawn_agent|send_input|close_agent|resume_agent|wait_agent|list_agents|interrupt_agent|followup_task|send_message|^agent$|^task$|agent_output/u.test(
+		/subagent|delegate_task|spawn_agent|send_input|close_agent|resume_agent|wait_agent|list_agents|interrupt_agent|followup_task|send_message|^swarm$|^agent$|^task$|agent_output/u.test(
 			lower,
 		)
 	)
@@ -394,34 +704,137 @@ function patchOperations(
 	errorBadge?: string,
 ): ToolOperation[] {
 	const ops: ToolOperation[] = [];
-	for (const match of patchText.matchAll(
-		/\*\*\* (Add|Update|Delete) File: (.+)/gu,
-	)) {
-		const action = match[1];
-		const file = match[2]?.trim();
-		if (!file) continue;
-		ops.push({
-			verb: action === "Add" ? "write" : "edit",
-			rawName,
-			target: shortenDisplayPath(file),
-			fullTarget: file,
-			meta: action === "Delete" ? "delete" : undefined,
-			errorBadge,
-		});
-	}
-	if (ops.length > 0) return ops;
+	const lines = patchText.split(/\r?\n/u);
 
-	for (const match of patchText.matchAll(/^\+\+\+ (?:b\/)?(.+)$/gmu)) {
-		const file = match[1]?.trim();
-		if (!file || file === "/dev/null") continue;
+	type PatchSection = {
+		action: "Add" | "Update" | "Delete";
+		file: string;
+		addedLines: string[];
+		removedLines: string[];
+	};
+
+	const flushSection = (section: PatchSection | null) => {
+		if (!section) return;
+		const shortPath = shortenDisplayPath(section.file);
+		if (section.action === "Add") {
+			const content = section.addedLines.join("\n");
+			ops.push({
+				verb: "write",
+				rawName,
+				target: shortPath,
+				fullTarget: section.file,
+				meta: undefined,
+				errorBadge,
+				detailKind: "file_write",
+				filePath: shortPath,
+				diff: { added: section.addedLines.length, removed: 0 },
+				...(content.trim()
+					? { contentPreview: truncatePreview(content, 2000) }
+					: {}),
+			});
+			return;
+		}
+		const targetBody = section.removedLines.join("\n");
+		const replacementBody = section.addedLines.join("\n");
 		ops.push({
 			verb: "edit",
 			rawName,
-			target: shortenDisplayPath(file),
-			fullTarget: file,
+			target: shortPath,
+			fullTarget: section.file,
+			meta: section.action === "Delete" ? "delete" : undefined,
 			errorBadge,
+			detailKind: "file_edit",
+			filePath: shortPath,
+			diff: {
+				added: section.addedLines.length,
+				removed: section.removedLines.length,
+				...(targetBody.trim()
+					? { targetPreview: truncatePreview(targetBody, 800) }
+					: {}),
+				...(replacementBody.trim()
+					? { replacementPreview: truncatePreview(replacementBody, 800) }
+					: {}),
+			},
 		});
+	};
+
+	let current: PatchSection | null = null;
+	for (const line of lines) {
+		const headerMatch = line.match(/^\*\*\* (Add|Update|Delete) File: (.+)$/u);
+		if (headerMatch?.[1] && headerMatch[2]?.trim()) {
+			flushSection(current);
+			current = {
+				action: headerMatch[1] as "Add" | "Update" | "Delete",
+				file: headerMatch[2].trim(),
+				addedLines: [],
+				removedLines: [],
+			};
+			continue;
+		}
+		if (!current) continue;
+		if (line.startsWith("*** End Patch")) {
+			flushSection(current);
+			current = null;
+			break;
+		}
+		if (line.startsWith("*** ")) continue;
+		if (current.action === "Add") {
+			if (line.startsWith("+")) current.addedLines.push(line.slice(1));
+		} else {
+			if (line.startsWith("+") && !line.startsWith("+++")) {
+				current.addedLines.push(line.slice(1));
+			} else if (line.startsWith("-") && !line.startsWith("---")) {
+				current.removedLines.push(line.slice(1));
+			}
+		}
 	}
+	flushSection(current);
+	if (ops.length > 0) return ops;
+
+	let unifiedFile: string | null = null;
+	let unifiedAdded: string[] = [];
+	let unifiedRemoved: string[] = [];
+	const flushUnified = () => {
+		if (!unifiedFile || unifiedFile === "/dev/null") return;
+		const shortPath = shortenDisplayPath(unifiedFile);
+		const targetBody = unifiedRemoved.join("\n");
+		const replacementBody = unifiedAdded.join("\n");
+		ops.push({
+			verb: "edit",
+			rawName,
+			target: shortPath,
+			fullTarget: unifiedFile,
+			errorBadge,
+			detailKind: "file_edit",
+			filePath: shortPath,
+			diff: {
+				added: unifiedAdded.length,
+				removed: unifiedRemoved.length,
+				...(targetBody.trim()
+					? { targetPreview: truncatePreview(targetBody, 800) }
+					: {}),
+				...(replacementBody.trim()
+					? { replacementPreview: truncatePreview(replacementBody, 800) }
+					: {}),
+			},
+		});
+	};
+
+	for (const line of lines) {
+		const plusHeader = line.match(/^\+\+\+ (?:b\/)?(.+)$/u);
+		if (plusHeader?.[1]) {
+			flushUnified();
+			unifiedFile = plusHeader[1].trim();
+			unifiedAdded = [];
+			unifiedRemoved = [];
+			continue;
+		}
+		if (!unifiedFile) continue;
+		if (line.startsWith("--- ")) continue;
+		if (line.startsWith("+")) unifiedAdded.push(line.slice(1));
+		else if (line.startsWith("-")) unifiedRemoved.push(line.slice(1));
+	}
+	flushUnified();
 	return ops;
 }
 
@@ -977,6 +1390,8 @@ function embeddedJsOperations(
 							target: singleLinePreview(cmd, 140),
 							fullTarget: cmd,
 							errorBadge,
+							detailKind: "command",
+							command: cmd,
 						});
 					}
 					continue;
@@ -1007,6 +1422,7 @@ function normalizeWebSearch(
 	obj: Record<string, unknown> | null,
 	rawText: string | null,
 	errorBadge?: string,
+	result?: ToolResultLike,
 ): ToolOperation {
 	if (Array.isArray(obj?.open) && obj.open.length > 0) {
 		const first = objectOrEmpty(obj.open[0]);
@@ -1015,6 +1431,7 @@ function normalizeWebSearch(
 			textOrNull(first.ref_id) ??
 			textOrNull(first.id) ??
 			"";
+		const outputPreview = cleanResultOutputPreview(result);
 		return {
 			verb: "openPage",
 			rawName,
@@ -1022,6 +1439,8 @@ function normalizeWebSearch(
 			fullTarget: target || undefined,
 			meta: obj.open.length > 1 ? `+${obj.open.length - 1}` : undefined,
 			errorBadge,
+			detailKind: "web",
+			...(outputPreview ? { outputPreview } : {}),
 		};
 	}
 
@@ -1034,6 +1453,7 @@ function normalizeWebSearch(
 			"";
 		const refId = textOrNull(first.ref_id) ?? undefined;
 		const target = pattern || refId || "";
+		const matchSummary = cleanSearchMatchSummary(result);
 		return {
 			verb: "search",
 			rawName,
@@ -1046,6 +1466,10 @@ function normalizeWebSearch(
 						? `+${obj.find.length - 1}`
 						: undefined,
 			errorBadge,
+			detailKind: "search",
+			...(pattern ? { query: pattern } : {}),
+			...(refId ? { scope: refId } : {}),
+			...(matchSummary ? { matchSummary } : {}),
 		};
 	}
 
@@ -1057,6 +1481,7 @@ function normalizeWebSearch(
 	if (searchItems && searchItems.length > 0) {
 		const first = objectOrEmpty(searchItems[0]);
 		const q = textOrNull(first.q) ?? textOrNull(first.query) ?? "";
+		const matchSummary = cleanSearchMatchSummary(result);
 		return {
 			verb: "webSearch",
 			rawName,
@@ -1064,6 +1489,9 @@ function normalizeWebSearch(
 			fullTarget: q || undefined,
 			meta: searchItems.length > 1 ? `+${searchItems.length - 1}` : undefined,
 			errorBadge,
+			detailKind: "search",
+			...(q ? { query: q } : {}),
+			...(matchSummary ? { matchSummary } : {}),
 		};
 	}
 
@@ -1071,17 +1499,21 @@ function normalizeWebSearch(
 	const actionType = action ? textOrNull(action.type) : null;
 	if (actionType === "open_page") {
 		const url = textOrNull(action?.url) ?? "";
+		const outputPreview = cleanResultOutputPreview(result);
 		return {
 			verb: "openPage",
 			rawName,
 			target: singleLinePreview(url, 140),
 			fullTarget: url || undefined,
 			errorBadge,
+			detailKind: "web",
+			...(outputPreview ? { outputPreview } : {}),
 		};
 	}
 	if (actionType === "find_in_page") {
 		const pattern = textOrNull(action?.pattern) ?? "";
 		const url = textOrNull(action?.url) ?? undefined;
+		const matchSummary = cleanSearchMatchSummary(result);
 		return {
 			verb: "search",
 			rawName,
@@ -1089,6 +1521,10 @@ function normalizeWebSearch(
 			fullTarget: url ?? (pattern || undefined),
 			meta: url ? singleLinePreview(url, 48) : undefined,
 			errorBadge,
+			detailKind: "search",
+			...(pattern ? { query: pattern } : {}),
+			...(url ? { scope: url } : {}),
+			...(matchSummary ? { matchSummary } : {}),
 		};
 	}
 
@@ -1103,6 +1539,7 @@ function normalizeWebSearch(
 	const extra = actionQueries.first
 		? actionQueries.extraCount
 		: rootQueries.extraCount;
+	const matchSummary = cleanSearchMatchSummary(result);
 	return {
 		verb: "webSearch",
 		rawName,
@@ -1110,6 +1547,9 @@ function normalizeWebSearch(
 		fullTarget: query || undefined,
 		meta: extra > 0 ? `+${extra}` : undefined,
 		errorBadge,
+		detailKind: "search",
+		...(query ? { query } : {}),
+		...(matchSummary ? { matchSummary } : {}),
 	};
 }
 
@@ -1162,6 +1602,7 @@ function summarizeTodos(
 		target,
 		meta: countMeta,
 		errorBadge,
+		detailKind: "todo",
 	};
 }
 
@@ -1371,7 +1812,7 @@ export function normalizeToolOperations(
 	}
 
 	if (rawName === "web__run" || rawName === "web_run") {
-		return [normalizeWebSearch(rawName, obj, rawText, errorBadge)];
+		return [normalizeWebSearch(rawName, obj, rawText, errorBadge, result)];
 	}
 
 	if (
@@ -1398,7 +1839,9 @@ export function normalizeToolOperations(
 	const verb =
 		rawName === "str_replace_editor" && obj?.command === "view"
 			? "read"
-			: rawVerb;
+			: rawName === "str_replace_editor" && obj?.command === "create"
+				? "write"
+				: rawVerb;
 	const multiPaths = firstStringFromArray(obj?.paths);
 	const pathVal =
 		strField(obj, rawText, [
@@ -1425,14 +1868,191 @@ export function normalizeToolOperations(
 		verb === "list"
 	) {
 		const target = pathVal ? shortenDisplayPath(pathVal) : "";
+		const filePath = target || undefined;
 		const multiMeta =
 			multiPaths.extraCount > 0 ? `+${multiPaths.extraCount}` : undefined;
+		const lineMeta = verb === "read" ? formatLineMeta(obj, rawText) : undefined;
 		const meta =
 			verb === "read"
-				? (formatLineMeta(obj, rawText) ??
-					strField(obj, rawText, ["ItemPath"]) ??
-					multiMeta)
+				? (lineMeta ?? strField(obj, rawText, ["ItemPath"]) ?? multiMeta)
 				: multiMeta;
+
+		if (verb === "read") {
+			const lineRange = formatLineRange(obj, rawText, lineMeta);
+			const contentPreview = cleanFileReadPreview(result, errorBadge);
+			return [
+				{
+					verb,
+					rawName,
+					target,
+					fullTarget: pathVal ?? undefined,
+					meta,
+					errorBadge,
+					detailKind: "file_read",
+					...(filePath ? { filePath } : {}),
+					...(lineRange ? { lineRange } : {}),
+					...(contentPreview ? { contentPreview } : {}),
+				},
+			];
+		}
+
+		if (verb === "write") {
+			const written = optionalStrField(obj, rawText, [
+				"CodeContent",
+				"Content",
+				"content",
+				"file_text",
+				"text",
+				"code",
+			]);
+			const diff =
+				written !== undefined
+					? { added: countTextLines(written), removed: 0 }
+					: undefined;
+			const contentPreview =
+				written && written.trim() ? truncatePreview(written, 2000) : undefined;
+			return [
+				{
+					verb,
+					rawName,
+					target,
+					fullTarget: pathVal ?? undefined,
+					meta,
+					errorBadge,
+					detailKind: "file_write",
+					...(filePath ? { filePath } : {}),
+					...(diff ? { diff } : {}),
+					...(contentPreview ? { contentPreview } : {}),
+				},
+			];
+		}
+
+		if (verb === "edit") {
+			const lineRange = formatLineRange(
+				obj,
+				rawText,
+				formatLineMeta(obj, rawText),
+			);
+			const chunks = Array.isArray(obj?.ReplacementChunks)
+				? obj.ReplacementChunks
+				: Array.isArray(obj?.edits)
+					? obj.edits
+					: null;
+			let diff: ToolOperation["diff"];
+			if (chunks && chunks.length > 0) {
+				let added = 0;
+				let removed = 0;
+				const targetParts: string[] = [];
+				const replacementParts: string[] = [];
+				for (const chunk of chunks) {
+					const rec = objectOrEmpty(chunk);
+					const oldStr =
+						optionalStrField(rec, null, [
+							"TargetContent",
+							"targetContent",
+							"old_string",
+							"oldString",
+							"old_str",
+							"old_text",
+							"Target",
+							"target",
+							"search",
+						]) ?? "";
+					const newStr =
+						optionalStrField(rec, null, [
+							"ReplacementContent",
+							"replacementContent",
+							"new_string",
+							"newString",
+							"new_str",
+							"new_text",
+							"Replacement",
+							"replacement",
+							"replace",
+						]) ?? "";
+					const counts = computeLineDiffCounts(oldStr, newStr);
+					added += counts.added;
+					removed += counts.removed;
+					if (oldStr.trim()) targetParts.push(oldStr);
+					if (newStr.trim()) replacementParts.push(newStr);
+				}
+				const targetJoined = targetParts.join("\n---\n");
+				const replacementJoined = replacementParts.join("\n---\n");
+				diff = {
+					added,
+					removed,
+					...(targetJoined.trim()
+						? { targetPreview: truncatePreview(targetJoined, 800) }
+						: {}),
+					...(replacementJoined.trim()
+						? { replacementPreview: truncatePreview(replacementJoined, 800) }
+						: {}),
+				};
+			} else {
+				const oldStr = optionalStrField(obj, rawText, [
+					"TargetContent",
+					"targetContent",
+					"old_string",
+					"oldString",
+					"old_str",
+					"old_text",
+					"Target",
+					"target",
+					"search",
+				]);
+				const newStr = optionalStrField(obj, rawText, [
+					"ReplacementContent",
+					"replacementContent",
+					"new_string",
+					"newString",
+					"new_str",
+					"new_text",
+					"Replacement",
+					"replacement",
+					"replace",
+				]);
+				if (oldStr !== undefined || newStr !== undefined) {
+					const counts = computeLineDiffCounts(oldStr ?? "", newStr ?? "");
+					diff = {
+						added: counts.added,
+						removed: counts.removed,
+						...(oldStr?.trim()
+							? { targetPreview: truncatePreview(oldStr, 800) }
+							: {}),
+						...(newStr?.trim()
+							? { replacementPreview: truncatePreview(newStr, 800) }
+							: {}),
+					};
+				} else {
+					const addedLines = numField(obj, rawText, ["addedLines"]);
+					const removedLines = numField(obj, rawText, ["removedLines"]);
+					if (addedLines !== null || removedLines !== null) {
+						diff = {
+							added: addedLines ?? 0,
+							removed: removedLines ?? 0,
+						};
+					}
+				}
+			}
+			return [
+				{
+					verb,
+					rawName,
+					target,
+					fullTarget: pathVal ?? undefined,
+					meta,
+					errorBadge,
+					detailKind: "file_edit",
+					...(filePath ? { filePath } : {}),
+					...(lineRange ? { lineRange } : {}),
+					...(diff ? { diff } : {}),
+				},
+			];
+		}
+
+		// verb === "list"
+		const query = strField(obj, rawText, ["Pattern", "pattern", "glob"]);
+		const matchSummary = cleanSearchMatchSummary(result);
 		return [
 			{
 				verb,
@@ -1441,6 +2061,10 @@ export function normalizeToolOperations(
 				fullTarget: pathVal ?? undefined,
 				meta,
 				errorBadge,
+				detailKind: "search",
+				...(query ? { query } : {}),
+				...(filePath ? { scope: filePath } : {}),
+				...(matchSummary ? { matchSummary } : {}),
 			},
 		];
 	}
@@ -1457,8 +2081,13 @@ export function normalizeToolOperations(
 				"regex",
 			]) ?? queriesArr.first;
 		const inPath = pathVal ? shortenDisplayPath(pathVal) : undefined;
+		const includeScope =
+			firstStringFromArray(obj?.Includes).first ??
+			strField(obj, rawText, ["include", "file_pattern"]);
+		const scope = inPath ?? includeScope ?? undefined;
 		const extra =
 			queriesArr.extraCount > 0 ? `+${queriesArr.extraCount}` : undefined;
+		const matchSummary = cleanSearchMatchSummary(result);
 		return [
 			{
 				verb,
@@ -1467,11 +2096,27 @@ export function normalizeToolOperations(
 				fullTarget: pathVal ?? query ?? undefined,
 				meta: (query && inPath ? inPath : undefined) ?? extra,
 				errorBadge,
+				detailKind: "search",
+				...(query ? { query } : {}),
+				...(scope ? { scope } : {}),
+				...(matchSummary ? { matchSummary } : {}),
 			},
 		];
 	}
 
 	if (verb === "command") {
+		const cwdRaw = strField(obj, rawText, [
+			"Cwd",
+			"cwd",
+			"workdir",
+			"WorkDir",
+			"working_directory",
+			"workingDirectory",
+		]);
+		const cwd = cwdRaw ? shortenDisplayPath(cwdRaw) : undefined;
+		const exitCode = extractExitCode(result?.output, result?.text);
+		const outputPreview = cleanCommandOutputPreview(result);
+
 		const cmd = commandString(obj, rawText);
 		if (cmd) {
 			const statements = splitShellStatements(cmd);
@@ -1491,10 +2136,16 @@ export function normalizeToolOperations(
 					fullTarget: stmt,
 					meta: index === 0 ? meta : undefined,
 					errorBadge,
+					detailKind: "command" as const,
+					command: stmt,
+					...(cwd ? { cwd } : {}),
+					...(exitCode !== undefined ? { exitCode } : {}),
+					...(index === 0 && outputPreview ? { outputPreview } : {}),
 				}));
 			}
 		}
 		const resolved = resolveCommandTarget(rawName, obj, rawText);
+		const resolvedCmd = cmd ?? resolved.fullTarget ?? resolved.target;
 		return [
 			{
 				verb,
@@ -1503,16 +2154,22 @@ export function normalizeToolOperations(
 				fullTarget: resolved.fullTarget,
 				meta: resolved.meta,
 				errorBadge,
+				detailKind: "command",
+				...(resolvedCmd ? { command: resolvedCmd } : {}),
+				...(cwd ? { cwd } : {}),
+				...(exitCode !== undefined ? { exitCode } : {}),
+				...(outputPreview ? { outputPreview } : {}),
 			},
 		];
 	}
 
 	if (verb === "webSearch" || rawName === "web_search_call") {
-		return [normalizeWebSearch(rawName, obj, rawText, errorBadge)];
+		return [normalizeWebSearch(rawName, obj, rawText, errorBadge, result)];
 	}
 
 	if (verb === "fetchUrl" || verb === "openPage") {
 		const url = strField(obj, rawText, ["Url", "url"]);
+		const outputPreview = cleanResultOutputPreview(result);
 		return [
 			{
 				verb,
@@ -1520,6 +2177,8 @@ export function normalizeToolOperations(
 				target: url ? singleLinePreview(url, 140) : "",
 				fullTarget: url ?? undefined,
 				errorBadge,
+				detailKind: "web",
+				...(outputPreview ? { outputPreview } : {}),
 			},
 		];
 	}
@@ -1535,6 +2194,7 @@ export function normalizeToolOperations(
 				target: singleLinePreview(skillName, 120),
 				meta: args ? singleLinePreview(args, 48) : undefined,
 				errorBadge,
+				detailKind: "other",
 			},
 		];
 	}
@@ -1543,6 +2203,8 @@ export function normalizeToolOperations(
 		const subagents = Array.isArray(obj?.Subagents)
 			? objectOrEmpty(obj.Subagents[0])
 			: null;
+		const isSwarm = rawName.toLowerCase() === "swarm";
+		const swarmAction = isSwarm ? strField(obj, rawText, ["action"]) : null;
 		const candidate =
 			(subagents
 				? (textOrNull(subagents.Role) ?? textOrNull(subagents.TypeName))
@@ -1557,28 +2219,71 @@ export function normalizeToolOperations(
 				"subagent_type",
 				"agent_type",
 				"TypeName",
+				"title",
+				"name",
 				"Recipient",
 				"agent_id",
 				"id",
 			]);
-		const fallbackMsg = strField(obj, rawText, [
-			"message",
-			"Message",
-			"Prompt",
-			"prompt",
-			"Action",
-		]);
+		const fallbackMsg =
+			(subagents ? textOrNull(subagents.Prompt) : null) ??
+			strField(obj, rawText, [
+				"brief",
+				"message",
+				"Message",
+				"Prompt",
+				"prompt",
+				"instruction",
+				"Action",
+			]);
 		const usableMsg =
 			fallbackMsg && !/^gAAAAA[A-Za-z0-9_-]{20,}$/u.test(fallbackMsg)
 				? fallbackMsg
 				: null;
 		const desc = candidate ?? usableMsg;
+
+		const sessionId = extractSubagentSessionId(obj, rawText, result);
+		const role =
+			(subagents ? textOrNull(subagents.Role) : null) ??
+			strField(obj, rawText, ["Role", "role", "task_name", "name"]) ??
+			undefined;
+		const type = isSwarm
+			? swarmAction
+				? `swarm:${swarmAction}`
+				: "swarm"
+			: ((subagents ? textOrNull(subagents.TypeName) : null) ??
+				strField(obj, rawText, [
+					"TypeName",
+					"subagent_type",
+					"agent_type",
+					"type",
+				]) ??
+				undefined);
+		const title =
+			strField(obj, rawText, [
+				"title",
+				"description",
+				"toolSummary",
+				"task_name",
+			]) ??
+			extractSubagentResultNickname(result) ??
+			undefined;
+		const prompt = usableMsg ? truncatePreview(usableMsg, 400) : undefined;
+		const subagent = {
+			...(sessionId ? { sessionId } : {}),
+			...(role ? { role } : {}),
+			...(type ? { type } : {}),
+			...(title ? { title } : {}),
+			...(prompt ? { prompt } : {}),
+		};
 		return [
 			{
 				verb,
 				rawName,
 				target: desc ? singleLinePreview(desc, 120) : rawName,
 				errorBadge,
+				detailKind: "subagent",
+				...(Object.keys(subagent).length > 0 ? { subagent } : {}),
 			},
 		];
 	}
@@ -1604,6 +2309,7 @@ export function normalizeToolOperations(
 			(combined || mcpName) && summary && summary !== target
 				? singleLinePreview(summary, 60)
 				: undefined;
+		const outputPreview = cleanResultOutputPreview(result);
 		return [
 			{
 				verb,
@@ -1611,6 +2317,8 @@ export function normalizeToolOperations(
 				target,
 				meta,
 				errorBadge,
+				detailKind: "mcp",
+				...(outputPreview ? { outputPreview } : {}),
 			},
 		];
 	}
@@ -1643,6 +2351,7 @@ export function normalizeToolOperations(
 				rawName,
 				target: questionText ? singleLinePreview(questionText, 120) : "",
 				errorBadge,
+				detailKind: "other",
 			},
 		];
 	}
@@ -1659,6 +2368,7 @@ export function normalizeToolOperations(
 					fullTarget: filePath,
 					meta: obj.files.length > 1 ? `+${obj.files.length - 1}` : undefined,
 					errorBadge,
+					detailKind: "other",
 				},
 			];
 		}
@@ -1677,6 +2387,7 @@ export function normalizeToolOperations(
 					rawName,
 					target: parts.join(" · "),
 					errorBadge,
+					detailKind: "other",
 				},
 			];
 		}
@@ -1716,6 +2427,7 @@ export function normalizeToolOperations(
 			rawName,
 			target: fallback,
 			errorBadge,
+			detailKind: "other",
 		},
 	];
 }

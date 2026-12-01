@@ -4,7 +4,12 @@ import {
 	type PlatformPathService,
 } from "../platform/paths";
 import { openSafeReadonlyDatabase, tablesIn } from "../platform/sqlite";
-import { getOpenCodeDbPaths } from "../providers/opencode/discovery";
+import {
+	getOpenCodeDbPaths,
+	type OpenCodeSubagentMeta,
+	parseOpenCodeSubagentMeta,
+	tableColumns,
+} from "../providers/opencode/discovery";
 import { normalizedCwd, objectOrEmpty, textOrNull, timestampMs } from "../util";
 import {
 	addItem,
@@ -19,9 +24,22 @@ import {
 	type TranscriptReadResult,
 	type TranscriptRole,
 	type TranscriptSession,
+	type TranscriptSessionMeta,
 	textFromContent,
 	typeOf,
 } from "./shared";
+
+function transcriptMetaFromSubagent(
+	meta: OpenCodeSubagentMeta,
+): TranscriptSessionMeta | undefined {
+	if (!meta.isSubagent) return undefined;
+	return {
+		isSubagent: true,
+		...(meta.parentSessionId ? { parentSessionId: meta.parentSessionId } : {}),
+		...(meta.subagentRole ? { subagentRole: meta.subagentRole } : {}),
+		...(meta.subagentType ? { subagentType: meta.subagentType } : {}),
+	};
+}
 
 function finishPhase(finish: string | null): TranscriptItem["phase"] {
 	if (finish === "stop") return "final";
@@ -98,6 +116,42 @@ function openCodeToolPart(
 	}
 }
 
+function extractOpenCodeReasoningText(
+	part: Record<string, unknown>,
+): string | null {
+	const raw =
+		textOrNull(part.text) ??
+		textOrNull(part.thinking) ??
+		textOrNull(part.reasoning);
+	const trimmed = raw?.trim();
+	return trimmed ? trimmed : null;
+}
+
+function emitOpenCodeReasoningPart(
+	session: TranscriptSession,
+	part: Record<string, unknown>,
+	fallbackId: string,
+	turnId: string,
+	fallbackTimestamp: number | null,
+): void {
+	const reasoningText = extractOpenCodeReasoningText(part);
+	if (!reasoningText) return;
+	const partTime = objectOrEmpty(part.time);
+	const partTs =
+		timestampMs(partTime.start) ??
+		timestampMs(partTime.created) ??
+		fallbackTimestamp;
+	addItem(session, {
+		id: textOrNull(part.id) ?? fallbackId,
+		turnId,
+		role: "assistant",
+		kind: "reasoning",
+		phase: "intermediate",
+		text: reasoningText,
+		timestamp: partTs,
+	});
+}
+
 function addOpenCodeContent(
 	session: TranscriptSession,
 	id: string,
@@ -109,6 +163,19 @@ function addOpenCodeContent(
 	extraParts: Record<string, unknown>[] = [],
 ): void {
 	const blocks = contentBlocks(content);
+	const allParts = [...blocks, ...extraParts];
+	if (role === "assistant") {
+		for (const [partIdx, block] of allParts.entries()) {
+			if (!isReasoningType(typeOf(block))) continue;
+			emitOpenCodeReasoningPart(
+				session,
+				block,
+				`${id}-reasoning-${partIdx}`,
+				turnId,
+				timestamp,
+			);
+		}
+	}
 	const inlineText = textFromContent(content);
 	const extraText = extraParts
 		.filter((part) => typeOf(part) === "text")
@@ -127,7 +194,7 @@ function addOpenCodeContent(
 			text,
 			timestamp,
 		});
-	for (const block of [...blocks, ...extraParts]) {
+	for (const block of allParts) {
 		if (typeOf(block) === "tool")
 			openCodeToolPart(session, block, turnId, timestamp);
 	}
@@ -138,6 +205,7 @@ function readOpenCodeV2(
 	sessions: TranscriptSession[],
 	hasPartTable: boolean,
 	hasSessionPartTable: boolean,
+	targetSessionId?: string,
 ): Set<string> {
 	const map = new Map(sessions.map((session) => [session.sessionId, session]));
 	const currentTurnBySession = new Map<string, number>();
@@ -145,13 +213,38 @@ function readOpenCodeV2(
 		string,
 		{ data: string; time_created: number }[]
 	>();
-	const partRows = hasPartTable
-		? db
+	let partRows: { message_id: string; data: string; time_created: number }[] =
+		[];
+	if (hasPartTable) {
+		const partCols = tableColumns(db, "part");
+		if (targetSessionId) {
+			partRows = partCols.has("session_id")
+				? db
+						.query<
+							{ message_id: string; data: string; time_created: number },
+							[string]
+						>(
+							"SELECT message_id, data, time_created FROM part WHERE session_id = ? ORDER BY time_created, id",
+						)
+						.all(targetSessionId)
+				: db
+						.query<
+							{ message_id: string; data: string; time_created: number },
+							[string]
+						>(
+							"SELECT p.message_id, p.data, p.time_created FROM part AS p " +
+								"JOIN session_message AS sm ON sm.id = p.message_id " +
+								"WHERE sm.session_id = ? ORDER BY p.time_created, p.id",
+						)
+						.all(targetSessionId);
+		} else {
+			partRows = db
 				.query<{ message_id: string; data: string; time_created: number }, []>(
 					"SELECT message_id, data, time_created FROM part ORDER BY time_created, id",
 				)
-				.all()
-		: [];
+				.all();
+		}
+	}
 	for (const part of partRows) {
 		const parts = extraPartsByMessage.get(part.message_id) ?? [];
 		parts.push(part);
@@ -159,11 +252,27 @@ function readOpenCodeV2(
 	}
 	const sessionPartsByMessage = new Map<string, Record<string, unknown>[]>();
 	if (hasSessionPartTable) {
-		for (const row of db
-			.query<{ message_id: string; data: string }, []>(
-				"SELECT message_id, data FROM session_part ORDER BY ordinal, time_created",
-			)
-			.all()) {
+		const sessionPartCols = tableColumns(db, "session_part");
+		const spRows = targetSessionId
+			? sessionPartCols.has("session_id")
+				? db
+						.query<{ message_id: string; data: string }, [string]>(
+							"SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY ordinal, time_created",
+						)
+						.all(targetSessionId)
+				: db
+						.query<{ message_id: string; data: string }, [string]>(
+							"SELECT sp.message_id, sp.data FROM session_part AS sp " +
+								"JOIN session_message AS sm ON sm.id = sp.message_id " +
+								"WHERE sm.session_id = ? ORDER BY sp.ordinal, sp.time_created",
+						)
+						.all(targetSessionId)
+			: db
+					.query<{ message_id: string; data: string }, []>(
+						"SELECT message_id, data FROM session_part ORDER BY ordinal, time_created",
+					)
+					.all();
+		for (const row of spRows) {
 			try {
 				const parsed = objectOrEmpty(JSON.parse(row.data));
 				const list = sessionPartsByMessage.get(row.message_id) ?? [];
@@ -174,35 +283,68 @@ function readOpenCodeV2(
 			}
 		}
 	}
-	const rows = db
-		.query<
-			{
-				id: string;
-				type: string;
-				data: string;
-				session_id: string;
-				time_created: number;
-				directory: string | null;
-				title: string | null;
-				started_at: number | null;
-			},
-			[]
-		>(
-			"SELECT sm.id, sm.type, sm.data, sm.session_id, sm.time_created, " +
-				"s.directory, s.title, s.time_created AS started_at " +
-				"FROM session_message AS sm JOIN session_v2 AS s ON s.id = sm.session_id " +
-				"ORDER BY sm.session_id, sm.seq",
-		)
-		.all();
+	const v2Cols = tableColumns(db, "session_v2");
+	const smCols = tableColumns(db, "session_message");
+	const selectCols = [
+		"sm.id",
+		"sm.type",
+		"sm.data",
+		"sm.session_id",
+		"sm.time_created",
+		v2Cols.has("directory") ? "s.directory" : "NULL AS directory",
+		v2Cols.has("title") ? "s.title" : "NULL AS title",
+		v2Cols.has("time_created")
+			? "s.time_created AS started_at"
+			: "NULL AS started_at",
+		v2Cols.has("parent_id") ? "s.parent_id" : "NULL AS parent_id",
+		v2Cols.has("fork_session_id")
+			? "s.fork_session_id"
+			: "NULL AS fork_session_id",
+		v2Cols.has("agent") ? "s.agent" : "NULL AS agent",
+	].join(", ");
+	const orderBy = smCols.has("seq")
+		? "ORDER BY sm.session_id, sm.seq"
+		: "ORDER BY sm.session_id, sm.time_created";
+	type V2Row = {
+		id: string;
+		type: string;
+		data: string;
+		session_id: string;
+		time_created: number;
+		directory: string | null;
+		title: string | null;
+		started_at: number | null;
+		parent_id: string | null;
+		fork_session_id: string | null;
+		agent: string | null;
+	};
+	const baseV2Query =
+		`SELECT ${selectCols} FROM session_message AS sm ` +
+		"JOIN session_v2 AS s ON s.id = sm.session_id";
+	const rows = targetSessionId
+		? db
+				.query<V2Row, [string]>(
+					`${baseV2Query} WHERE sm.session_id = ? ${orderBy}`,
+				)
+				.all(targetSessionId)
+		: db.query<V2Row, []>(`${baseV2Query} ${orderBy}`).all();
 	for (const row of rows) {
 		let session = map.get(row.session_id);
 		if (!session) {
+			const subagentMeta = parseOpenCodeSubagentMeta({
+				id: row.session_id,
+				parent_id: row.parent_id,
+				fork_session_id: row.fork_session_id,
+				agent: row.agent,
+				title: row.title,
+			});
 			session = newSession(
 				"opencode",
 				row.session_id,
 				normalizedCwd(row.directory),
 				timestampMs(row.started_at),
 				textOrNull(row.title) ?? undefined,
+				transcriptMetaFromSubagent(subagentMeta),
 			);
 			map.set(row.session_id, session);
 			sessions.push(session);
@@ -212,6 +354,10 @@ function readOpenCodeV2(
 			data = objectOrEmpty(JSON.parse(row.data));
 		} catch {
 			continue;
+		}
+		if (session.isSubagent && !session.subagentRole) {
+			const msgAgent = textOrNull(data.agent)?.trim();
+			if (msgAgent) session.subagentRole = msgAgent;
 		}
 		const dataTime = objectOrEmpty(data.time);
 		const timestamp = timestampMs(dataTime.created) ?? row.time_created;
@@ -258,7 +404,21 @@ function readOpenCodeV2(
 			const finish = textOrNull(data.finish);
 			const inlineBlocks = contentBlocks(data.content);
 			const sessionParts = sessionPartsByMessage.get(row.id) ?? [];
-			const extraParts = inlineBlocks.length === 0 ? sessionParts : [];
+			const partTableParts = (extraPartsByMessage.get(row.id) ?? []).map(
+				(extra) => {
+					try {
+						return objectOrEmpty(JSON.parse(extra.data));
+					} catch {
+						return {};
+					}
+				},
+			);
+			const extraParts =
+				inlineBlocks.length === 0
+					? sessionParts.length > 0
+						? sessionParts
+						: partTableParts
+					: [];
 			addOpenCodeContent(
 				session,
 				row.id,
@@ -269,6 +429,21 @@ function readOpenCodeV2(
 				finishPhase(finish),
 				extraParts,
 			);
+			for (const part of extraParts) {
+				const partType = typeOf(part);
+				if (partType !== "patch" && partType !== "file" && partType !== "agent")
+					continue;
+				const partTime = objectOrEmpty(part.time);
+				addItem(session, {
+					id: `${row.id}-${partType}-${session.items.length}`,
+					turnId,
+					role: "other",
+					kind: "other",
+					phase: "unknown",
+					text: `${partType}\n${JSON.stringify(part, null, 2)}`,
+					timestamp: timestampMs(partTime.created) ?? assistantTimestamp,
+				});
+			}
 			continue;
 		}
 		if (row.type === "system" || row.type === "synthetic") {
@@ -314,26 +489,53 @@ function readOpenCodeLegacy(
 	sessions: TranscriptSession[],
 	knownSessions: Set<string>,
 	hasPartTable: boolean,
+	targetSessionId?: string,
 ): void {
-	const rows = db
-		.query<
-			{
-				id: string;
-				data: string;
-				session_id: string;
-				time_created: number;
-				directory: string | null;
-				title: string | null;
-				started_at: number | null;
-			},
-			[]
-		>(
-			"SELECT m.id, m.data, m.session_id, m.time_created, s.directory, s.title, " +
-				"s.time_created AS started_at FROM message AS m " +
-				"JOIN session AS s ON s.id = m.session_id ORDER BY m.session_id, m.time_created",
-		)
-		.all();
-	const grouped = new Map<string, typeof rows>();
+	if (targetSessionId && knownSessions.has(targetSessionId)) return;
+	const legacyCols = tableColumns(db, "session");
+	const selectCols = [
+		"m.id",
+		"m.data",
+		"m.session_id",
+		"m.time_created",
+		legacyCols.has("directory") ? "s.directory" : "NULL AS directory",
+		legacyCols.has("title") ? "s.title" : "NULL AS title",
+		legacyCols.has("time_created")
+			? "s.time_created AS started_at"
+			: "NULL AS started_at",
+		legacyCols.has("parent_id") ? "s.parent_id" : "NULL AS parent_id",
+		legacyCols.has("fork_session_id")
+			? "s.fork_session_id"
+			: "NULL AS fork_session_id",
+		legacyCols.has("agent") ? "s.agent" : "NULL AS agent",
+	].join(", ");
+	type LegacyRow = {
+		id: string;
+		data: string;
+		session_id: string;
+		time_created: number;
+		directory: string | null;
+		title: string | null;
+		started_at: number | null;
+		parent_id: string | null;
+		fork_session_id: string | null;
+		agent: string | null;
+	};
+	const baseLegacyQuery =
+		`SELECT ${selectCols} FROM message AS m ` +
+		"JOIN session AS s ON s.id = m.session_id";
+	const rows = targetSessionId
+		? db
+				.query<LegacyRow, [string]>(
+					`${baseLegacyQuery} WHERE m.session_id = ? ORDER BY m.session_id, m.time_created`,
+				)
+				.all(targetSessionId)
+		: db
+				.query<LegacyRow, []>(
+					`${baseLegacyQuery} ORDER BY m.session_id, m.time_created`,
+				)
+				.all();
+	const grouped = new Map<string, LegacyRow[]>();
 	for (const row of rows) {
 		if (knownSessions.has(row.session_id)) continue;
 		const list = grouped.get(row.session_id) ?? [];
@@ -343,12 +545,20 @@ function readOpenCodeLegacy(
 	for (const [sessionId, messages] of grouped) {
 		const first = messages[0];
 		if (!first) continue;
+		const subagentMeta = parseOpenCodeSubagentMeta({
+			id: sessionId,
+			parent_id: first.parent_id,
+			fork_session_id: first.fork_session_id,
+			agent: first.agent,
+			title: first.title,
+		});
 		const session = newSession(
 			"opencode",
 			sessionId,
 			normalizedCwd(first.directory),
 			timestampMs(first.started_at),
 			textOrNull(first.title) ?? undefined,
+			transcriptMetaFromSubagent(subagentMeta),
 		);
 		let turn = 0;
 		for (const message of messages) {
@@ -357,6 +567,10 @@ function readOpenCodeLegacy(
 				data = objectOrEmpty(JSON.parse(message.data));
 			} catch {
 				continue;
+			}
+			if (session.isSubagent && !session.subagentRole) {
+				const msgAgent = textOrNull(data.agent)?.trim();
+				if (msgAgent) session.subagentRole = msgAgent;
 			}
 			const role = textOrNull(data.role);
 			const parts = (
@@ -404,6 +618,16 @@ function readOpenCodeLegacy(
 				});
 			} else if (role === "assistant") {
 				const finish = textOrNull(data.finish);
+				for (const [partIdx, part] of parts.entries()) {
+					if (!isReasoningType(typeOf(part))) continue;
+					emitOpenCodeReasoningPart(
+						session,
+						part,
+						`${message.id}-reasoning-${partIdx}`,
+						turnId,
+						timestamp,
+					);
+				}
 				if (text)
 					addItem(session, {
 						id: message.id,
@@ -453,6 +677,7 @@ function readOpenCodeLegacy(
 export function readOpenCodeTranscripts(
 	targetFiles?: ReadonlySet<string>,
 	paths: PlatformPathService = defaultPlatformPathService,
+	targetSessionId?: string,
 ): TranscriptReadResult {
 	const dbPaths = getOpenCodeDbPaths(paths).filter(
 		(dbPath) => !targetFiles || targetFiles.has(dbPath),
@@ -476,6 +701,7 @@ export function readOpenCodeTranscripts(
 						result.sessions,
 						tables.has("part"),
 						tables.has("session_part"),
+						targetSessionId,
 					);
 				if (tables.has("session") && tables.has("message"))
 					readOpenCodeLegacy(
@@ -483,6 +709,7 @@ export function readOpenCodeTranscripts(
 						result.sessions,
 						known,
 						tables.has("part"),
+						targetSessionId,
 					);
 			} finally {
 				handle.close();

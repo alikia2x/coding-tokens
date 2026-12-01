@@ -953,3 +953,428 @@ describe("cross-harness transcript tool parsing", () => {
 		}
 	});
 });
+
+describe("reasoning classification, catalog fallbacks, and AGY single-session lookup", () => {
+	test("emits clean kind: reasoning across Codex, DSH, OpenCode (V2 + legacy), Command Code, Claude, Continue, and Antigravity", async () => {
+		const { Database } = await import("bun:sqlite");
+		const { readClaudeTranscriptsSync } = await import(
+			"./providers/claude/transcripts"
+		);
+		const { readContinueTranscriptsSync } = await import(
+			"./providers/continue/transcripts"
+		);
+		const { MockOsEnvProvider } = await import("./platform/env");
+		const { DefaultPlatformPathService } = await import("./platform/paths");
+
+		// 1. Codex response_item reasoning + assistant message reasoning block
+		withCodexHome((codexHome) => {
+			writeRollout(
+				codexHome,
+				`rollout-2026-01-05T10-00-00-${SESSION_ID}.jsonl`,
+				[
+					{
+						timestamp: "2026-01-05T10:00:00.000Z",
+						type: "session_meta",
+						payload: { id: SESSION_ID, cwd: "/tmp/project" },
+					},
+					{
+						timestamp: "2026-01-05T10:00:01.000Z",
+						type: "response_item",
+						payload: {
+							type: "reasoning",
+							id: "rs-1",
+							summary: [{ type: "summary_text", text: "Plan database steps" }],
+						},
+					},
+					{
+						timestamp: "2026-01-05T10:00:02.000Z",
+						type: "response_item",
+						payload: {
+							type: "message",
+							id: "msg-1",
+							role: "assistant",
+							phase: "final_answer",
+							content: [{ type: "output_text", text: "Done." }],
+						},
+					},
+				],
+			);
+			const session = readTranscriptSources(["codex"])[0]?.sessions[0];
+			const reasoning = session?.items.filter((i) => i.kind === "reasoning");
+			expect(reasoning).toHaveLength(1);
+			expect(reasoning?.[0]).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "Plan database steps",
+			});
+		});
+
+		// 2. DSH reasoning block
+		const prevDsh = process.env.DSH_HOME;
+		const dshTmp = mkdtempSync(path.join(tmpdir(), "ct-dsh-reason-"));
+		try {
+			process.env.DSH_HOME = dshTmp;
+			const dir = path.join(dshTmp, "sessions", "--tmp-proj--", "dsh-reason-1");
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				path.join(dir, "session.jsonl"),
+				jsonl([
+					{ type: "session", id: "dsh-reason-1", cwd: "/tmp/proj" },
+					{
+						type: "assistant/message",
+						id: "dsh-a1",
+						time: "2026-04-01T10:00:01.000Z",
+						data: {
+							turn: 1,
+							message: {
+								content: [
+									{ type: "reasoning", text: "Check constraints first" },
+									{ type: "text", text: "All good." },
+								],
+							},
+						},
+					},
+				]),
+				"utf8",
+			);
+			const session = readTranscriptSources(["dsh"])[0]?.sessions[0];
+			const reasoning = session?.items.filter((i) => i.kind === "reasoning");
+			expect(reasoning).toHaveLength(1);
+			expect(reasoning?.[0]).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "Check constraints first",
+			});
+		} finally {
+			if (prevDsh === undefined) delete process.env.DSH_HOME;
+			else process.env.DSH_HOME = prevDsh;
+			rmSync(dshTmp, { recursive: true, force: true });
+		}
+
+		// 3. OpenCode V2 and Legacy reasoning parts + patch/file kept as kind: other
+		const prevOc = process.env.OPENCODE_DB;
+		const ocTmp = mkdtempSync(path.join(tmpdir(), "ct-oc-reason-"));
+		const ocDbPath = path.join(ocTmp, "opencode.db");
+		try {
+			process.env.OPENCODE_DB = ocDbPath;
+			const db = new Database(ocDbPath);
+			db.run(
+				"CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER)",
+			);
+			db.run(
+				"CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+			);
+			db.run(
+				"CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, time_created INTEGER, data TEXT)",
+			);
+			db.run(
+				"CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER)",
+			);
+			db.run(
+				"CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)",
+			);
+			db.run(
+				"CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)",
+			);
+			db.run(
+				"INSERT INTO session_v2 VALUES ('oc-v2', '/tmp/proj', 'V2', 1000)",
+			);
+			db.run(
+				"INSERT INTO session_message VALUES ('v2-u', 'oc-v2', 'user', 1, 1001, '{\"text\":\"Hi\"}')",
+			);
+			db.run(
+				"INSERT INTO session_message VALUES ('v2-a', 'oc-v2', 'assistant', 2, 1002, '{\"finish\":\"stop\"}')",
+			);
+			db.run(
+				"INSERT INTO session_part VALUES ('v2-a', 'oc-v2', 0, 'reasoning', 1002, ?)",
+				[JSON.stringify({ type: "reasoning", text: "V2 reasoning step" })],
+			);
+			db.run(
+				"INSERT INTO session_part VALUES ('v2-a', 'oc-v2', 1, 'text', 1003, ?)",
+				[JSON.stringify({ type: "text", text: "V2 answer" })],
+			);
+			db.run(
+				"INSERT INTO session_part VALUES ('v2-a', 'oc-v2', 2, 'patch', 1004, ?)",
+				[JSON.stringify({ type: "patch", hash: "abc" })],
+			);
+
+			db.run("INSERT INTO session VALUES ('oc-leg', '/tmp/proj', 'Leg', 2000)");
+			db.run(
+				'INSERT INTO message VALUES (\'leg-a\', \'oc-leg\', 2001, \'{"role":"assistant","finish":"stop"}\')',
+			);
+			db.run("INSERT INTO part VALUES ('lp-r', 'leg-a', 'oc-leg', 2001, ?)", [
+				JSON.stringify({ type: "reasoning", text: "Legacy reasoning step" }),
+			]);
+			db.run("INSERT INTO part VALUES ('lp-t', 'leg-a', 'oc-leg', 2002, ?)", [
+				JSON.stringify({ type: "text", text: "Legacy answer" }),
+			]);
+			db.run("INSERT INTO part VALUES ('lp-p', 'leg-a', 'oc-leg', 2003, ?)", [
+				JSON.stringify({ type: "file", filename: "a.ts" }),
+			]);
+			db.close();
+
+			const ocSessions = readTranscriptSources(["opencode"])[0]?.sessions ?? [];
+			const v2 = ocSessions.find((s) => s.sessionId === "oc-v2");
+			const leg = ocSessions.find((s) => s.sessionId === "oc-leg");
+			expect(v2?.items.find((i) => i.kind === "reasoning")).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "V2 reasoning step",
+			});
+			expect(v2?.items.find((i) => i.kind === "other")?.text).toContain(
+				"patch",
+			);
+			expect(leg?.items.find((i) => i.kind === "reasoning")).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "Legacy reasoning step",
+			});
+			expect(leg?.items.find((i) => i.kind === "other")?.text).toContain(
+				"file",
+			);
+		} finally {
+			if (prevOc === undefined) delete process.env.OPENCODE_DB;
+			else process.env.OPENCODE_DB = prevOc;
+			rmSync(ocTmp, { recursive: true, force: true });
+		}
+
+		// 4. Command Code, Claude, Continue
+		const homeTmp = mkdtempSync(path.join(tmpdir(), "ct-cc-cl-co-"));
+		try {
+			const ccDir = path.join(homeTmp, ".commandcode", "projects", "proj");
+			mkdirSync(ccDir, { recursive: true });
+			writeFileSync(
+				path.join(ccDir, "cc-1.jsonl"),
+				jsonl([
+					{
+						type: "session",
+						id: "cc-1",
+						cwd: "/tmp/proj",
+						timestamp: "2026-04-01T10:00:00.000Z",
+					},
+					{
+						type: "message",
+						id: "cc-a1",
+						timestamp: "2026-04-01T10:00:01.000Z",
+						message: {
+							role: "assistant",
+							content: [
+								{ type: "thinking", thinking: "CC thought" },
+								{ type: "text", text: "CC reply" },
+							],
+						},
+					},
+				]),
+				"utf8",
+			);
+			const clDir = path.join(homeTmp, ".claude", "projects", "-tmp-proj");
+			mkdirSync(clDir, { recursive: true });
+			writeFileSync(
+				path.join(clDir, "cl-1.jsonl"),
+				jsonl([
+					{
+						type: "assistant",
+						uuid: "cl-a1",
+						sessionId: "cl-1",
+						timestamp: "2026-04-01T10:00:01.000Z",
+						message: {
+							role: "assistant",
+							content: [
+								{ type: "thinking", thinking: "Claude thought" },
+								{ type: "text", text: "Claude reply" },
+							],
+						},
+					},
+				]),
+				"utf8",
+			);
+			const coDir = path.join(homeTmp, ".continue", "sessions");
+			mkdirSync(coDir, { recursive: true });
+			writeFileSync(
+				path.join(coDir, "co-1.json"),
+				JSON.stringify({
+					sessionId: "co-1",
+					title: "Continue test",
+					workspaceDirectory: "file:///tmp/proj",
+					dateCreated: "1780000000000",
+					history: [
+						{ message: { role: "user", content: "Help" } },
+						{ message: { role: "thinking", content: "Continue thought" } },
+						{ message: { role: "assistant", content: "Continue reply" } },
+					],
+				}),
+				"utf8",
+			);
+
+			const paths = new DefaultPlatformPathService(
+				new MockOsEnvProvider({
+					platform: "darwin",
+					home: homeTmp,
+					env: {
+						COMMANDCODE_HOME: path.join(homeTmp, ".commandcode"),
+						CLAUDE_HOME: path.join(homeTmp, ".claude"),
+						CONTINUE_HOME: path.join(homeTmp, ".continue"),
+					},
+				}),
+			);
+			const cc = readTranscriptSources(["commandcode"], undefined, paths)[0]
+				?.sessions[0];
+			expect(cc?.items.find((i) => i.kind === "reasoning")).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "CC thought",
+			});
+
+			const cl = readClaudeTranscriptsSync(paths).sessions[0];
+			expect(cl?.items.find((i) => i.kind === "reasoning")).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "Claude thought",
+			});
+
+			const co = readContinueTranscriptsSync(paths).sessions[0];
+			const coReason = co?.items.find((i) => i.kind === "reasoning");
+			expect(coReason).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "Continue thought",
+			});
+			expect(coReason?.status).toBeUndefined();
+		} finally {
+			rmSync(homeTmp, { recursive: true, force: true });
+		}
+
+		// 5. Antigravity reasoning (no "Thinking:\n" prefix), step 101 as kind: other, single-session lookup, and catalog fallback
+		const prevAg = process.env.ANTIGRAVITY_HOME;
+		const agTmp = mkdtempSync(path.join(tmpdir(), "ct-ag-reason-"));
+		const convDir = path.join(agTmp, "conversations");
+		mkdirSync(convDir, { recursive: true });
+		try {
+			process.env.ANTIGRAVITY_HOME = agTmp;
+			const { readAntigravitySingleTranscriptSync } = await import(
+				"./providers/antigravity/transcripts"
+			);
+			const { buildSessionCatalog } = await import("../server/data/catalog");
+
+			const sumDb = new Database(path.join(agTmp, "conversation_summaries.db"));
+			sumDb.run(
+				"CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, last_modified_time TEXT)",
+			);
+			sumDb.run("INSERT INTO conversation_summaries VALUES (?, '', ?, ?)", [
+				"ag-sub-empty",
+				JSON.stringify(["file:///tmp/proj"]),
+				"2026-11-26T12:00:00Z",
+			]);
+			sumDb.close();
+
+			const db = new Database(path.join(convDir, "ag-sub-empty.db"));
+			db.run("CREATE TABLE trajectory_metadata_blob (data BLOB)");
+			db.run(
+				"CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)",
+			);
+			db.run("INSERT INTO trajectory_metadata_blob VALUES (?)", [
+				protoConcat(
+					protoBytes(5, "ag-parent"),
+					protoBytes(7, "file:///tmp/proj"),
+					protoBytes(
+						8,
+						protoConcat(
+							protoBytes(1, "worker"),
+							protoBytes(2, "Code Reviewer"),
+						),
+					),
+					protoVarint(17, 1),
+				),
+			]);
+			const stepMeta = protoConcat(
+				protoBytes(1, protoVarint(1, 1_780_000_000)),
+				protoBytes(6, protoVarint(1, 1_780_000_002)),
+				protoBytes(7, protoVarint(1, 1_780_000_001)),
+				protoBytes(8, protoVarint(1, 1_780_000_005)),
+			);
+			db.run("INSERT INTO steps VALUES (0, 101, 3, ?, ?)", [
+				stepMeta,
+				protoBytes(114, protoBytes(1, "Subagent instructions")),
+			]);
+			db.run("INSERT INTO steps VALUES (1, 15, 3, ?, ?)", [
+				stepMeta,
+				protoBytes(
+					20,
+					protoConcat(
+						protoBytes(3, "Inspecting diff carefully"),
+						protoBytes(1, "Looks clean."),
+					),
+				),
+			]);
+			db.close();
+
+			// Also create a second DB with rich f19.f3 user text and subagent parent without role/type
+			const richDb = new Database(path.join(convDir, "ag-rich-sub.db"));
+			richDb.run("CREATE TABLE trajectory_metadata_blob (data BLOB)");
+			richDb.run(
+				"CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)",
+			);
+			richDb.run("INSERT INTO trajectory_metadata_blob VALUES (?)", [
+				protoConcat(protoBytes(5, "ag-parent"), protoVarint(17, 1)),
+			]);
+			richDb.run("INSERT INTO steps VALUES (0, 14, 3, NULL, ?)", [
+				protoBytes(
+					19,
+					protoBytes(3, protoBytes(1, "Check rich segment subagent title")),
+				),
+			]);
+			richDb.close();
+
+			const agPaths = new DefaultPlatformPathService(
+				new MockOsEnvProvider({
+					platform: "darwin",
+					home: agTmp,
+					env: { ANTIGRAVITY_HOME: agTmp },
+				}),
+			);
+			const single = readAntigravitySingleTranscriptSync(
+				agPaths,
+				"ag-sub-empty",
+			);
+			expect(single).not.toBeNull();
+			expect(single?.items.find((i) => i.role === "system")?.kind).toBe(
+				"other",
+			);
+			const agReasoning = single?.items.find((i) => i.kind === "reasoning");
+			expect(agReasoning).toMatchObject({
+				role: "assistant",
+				kind: "reasoning",
+				phase: "intermediate",
+				text: "Inspecting diff carefully",
+				timestamp: 1_780_000_002_000,
+			});
+			expect(
+				single?.items.find(
+					(i) => i.role === "assistant" && i.kind === "message",
+				),
+			).toMatchObject({
+				text: "Looks clean.",
+				timestamp: 1_780_000_005_000,
+			});
+
+			const cat = buildSessionCatalog([], new Set(["antigravity"]));
+			expect(cat.entries.get("antigravity:ag-sub-empty")?.title).toBe(
+				"Subagent: Code Reviewer",
+			);
+			expect(cat.entries.get("antigravity:ag-rich-sub")?.title).toBe(
+				"Check rich segment subagent title",
+			);
+		} finally {
+			if (prevAg === undefined) delete process.env.ANTIGRAVITY_HOME;
+			else process.env.ANTIGRAVITY_HOME = prevAg;
+			rmSync(agTmp, { recursive: true, force: true });
+		}
+	});
+});

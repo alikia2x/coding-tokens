@@ -15,6 +15,7 @@ import {
 	objectOrEmpty,
 	readJsonlFileSync,
 	textOrNull,
+	timestampMs,
 	walkFiles,
 } from "../../util";
 import type { SessionDiscoveryItem } from "../types";
@@ -24,8 +25,31 @@ export interface DshSessionLog {
 	generation: number;
 }
 
+export interface DshSessionMeta {
+	sessionId: string;
+	cwd: string | null;
+	createdAt: number | null;
+	title?: string;
+	isSubagent: boolean;
+	isReview: boolean;
+	parentSessionId: string | null;
+	subagentRole: string | null;
+	subagentType: string | null;
+}
+
+export interface DshDelegationInfo {
+	parentSessionId: string;
+	childSessionId: string;
+	subagentRole: string | null;
+	subagentType: string | null;
+	description: string | null;
+}
+
+const DSH_LOG_NAME_RE = /^session(?:\.v(\d+))?\.jsonl(?:\.zstd?)?$/u;
+const DSH_ZSTD_RE = /\.zstd?$/u;
+
 export function generationOf(name: string): number {
-	const match = name.match(/^session(?:\.v(\d+))?\.jsonl(?:\.zstd)?$/u);
+	const match = name.match(DSH_LOG_NAME_RE);
 	return match?.[1] ? Number(match[1]) : 0;
 }
 
@@ -43,7 +67,7 @@ export function collectDshLogs(paths: PlatformPathService): DshSessionLog[] {
 	for (const root of existingRoots) {
 		const candidates = walkFiles(
 			path.join(root, "sessions"),
-			(_filePath, name) => /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/u.test(name),
+			(_filePath, name) => DSH_LOG_NAME_RE.test(name),
 		);
 		const bySessionDirectory = new Map<string, DshSessionLog>();
 		for (const filePath of candidates) {
@@ -57,7 +81,7 @@ export function collectDshLogs(paths: PlatformPathService): DshSessionLog[] {
 				!current ||
 				candidate.generation > current.generation ||
 				(candidate.generation === current.generation &&
-					filePath.endsWith(".zstd"))
+					DSH_ZSTD_RE.test(filePath))
 			) {
 				bySessionDirectory.set(key, candidate);
 			}
@@ -68,13 +92,282 @@ export function collectDshLogs(paths: PlatformPathService): DshSessionLog[] {
 	return logs;
 }
 
+function parseJsonObject(value: unknown): Record<string, unknown> {
+	if (typeof value === "string") {
+		try {
+			return objectOrEmpty(JSON.parse(value));
+		} catch {
+			return {};
+		}
+	}
+	return objectOrEmpty(value);
+}
+
+function extractSubagentObj(
+	header: Record<string, unknown>,
+	headerData: Record<string, unknown>,
+): Record<string, unknown> {
+	const fromHeader = objectOrEmpty(header.subagent);
+	if (Object.keys(fromHeader).length > 0) return fromHeader;
+	return objectOrEmpty(headerData.subagent);
+}
+
+export function extractDshSessionMeta(
+	events: Record<string, unknown>[],
+	fallbackSessionId: string,
+): DshSessionMeta {
+	const header =
+		events.find(
+			(event) => event.type === "session" || event.type === "session/start",
+		) ?? {};
+	const headerData = objectOrEmpty(header.data);
+	const subagentObj = extractSubagentObj(header, headerData);
+
+	const sessionId =
+		textOrNull(header.id) ??
+		textOrNull(headerData.id) ??
+		textOrNull(header.sessionId) ??
+		textOrNull(headerData.sessionId) ??
+		fallbackSessionId;
+
+	let cwd = normalizedCwd(header.cwd ?? headerData.cwd);
+	const createdAt =
+		timestampMs(header.createdAt ?? headerData.createdAt ?? header.time) ??
+		null;
+	let title = textOrNull(header.title ?? headerData.title) ?? undefined;
+
+	let metaOrigin: string | null = null;
+	let metaParentSessionId: string | null = null;
+	let metaDelegationDepth = 0;
+	let metaSubagentRole: string | null = null;
+	let metaSubagentType: string | null = null;
+	let metaIsSubagent = false;
+
+	for (const event of events) {
+		const type = textOrNull(event.type) ?? "";
+		const data = objectOrEmpty(event.data);
+		if (type === "session/title") {
+			title = textOrNull(data.title ?? event.title) ?? title;
+		} else if (type === "session/metadata" || type === "subagent/start") {
+			cwd ??= normalizedCwd(data.cwd ?? event.cwd);
+			title ??= textOrNull(data.title ?? event.title) ?? undefined;
+			metaOrigin ??= textOrNull(data.origin ?? event.origin);
+			metaParentSessionId ??= textOrNull(
+				data.parentSessionId ??
+					data.parent_session_id ??
+					data.parentSession ??
+					data.parent_session ??
+					event.parentSessionId ??
+					event.parent_session_id,
+			);
+			metaDelegationDepth = Math.max(
+				metaDelegationDepth,
+				Number(data.delegationDepth ?? data.delegation_depth ?? 0) || 0,
+			);
+			metaSubagentRole ??= textOrNull(
+				data.subagentRole ?? data.subagent_role ?? data.role,
+			);
+			metaSubagentType ??= textOrNull(
+				data.subagentType ?? data.subagent_type ?? data.type,
+			);
+			if (type === "subagent/start" || data.isSubagent === true) {
+				metaIsSubagent = true;
+			}
+		}
+	}
+
+	const origin = (
+		textOrNull(header.origin ?? headerData.origin ?? metaOrigin) ?? ""
+	).toLowerCase();
+	const parentSessionId =
+		textOrNull(
+			header.parentSessionId ??
+				header.parent_session_id ??
+				header.parentSession ??
+				header.parent_session ??
+				headerData.parentSessionId ??
+				headerData.parent_session_id ??
+				headerData.parentSession ??
+				headerData.parent_session ??
+				subagentObj.parentSessionId ??
+				subagentObj.parent_session_id ??
+				subagentObj.parentSession ??
+				subagentObj.parent_session,
+		) ?? metaParentSessionId;
+	const delegationDepth = Math.max(
+		Number(
+			header.delegationDepth ??
+				header.delegation_depth ??
+				headerData.delegationDepth ??
+				headerData.delegation_depth ??
+				0,
+		) || 0,
+		metaDelegationDepth,
+	);
+	const stringSubagent =
+		(typeof header.subagent === "string"
+			? textOrNull(header.subagent)
+			: null) ??
+		(typeof headerData.subagent === "string"
+			? textOrNull(headerData.subagent)
+			: null);
+	const isSubagent =
+		origin === "subagent" ||
+		parentSessionId !== null ||
+		delegationDepth > 0 ||
+		header.isSubagent === true ||
+		header.is_subagent === true ||
+		headerData.isSubagent === true ||
+		headerData.is_subagent === true ||
+		stringSubagent !== null ||
+		Object.keys(subagentObj).length > 0 ||
+		metaIsSubagent;
+	const isReview =
+		origin === "review" ||
+		header.isReview === true ||
+		headerData.isReview === true;
+	const subagentRole =
+		textOrNull(
+			header.subagentRole ??
+				header.subagent_role ??
+				headerData.subagentRole ??
+				headerData.subagent_role ??
+				subagentObj.role ??
+				subagentObj.agentRole ??
+				subagentObj.agent_role ??
+				stringSubagent,
+		) ?? metaSubagentRole;
+	const subagentType =
+		textOrNull(
+			header.subagentType ??
+				header.subagent_type ??
+				headerData.subagentType ??
+				headerData.subagent_type ??
+				subagentObj.type ??
+				subagentObj.subagentType ??
+				subagentObj.subagent_type,
+		) ?? metaSubagentType;
+
+	return {
+		sessionId,
+		cwd,
+		createdAt,
+		title,
+		isSubagent,
+		isReview,
+		parentSessionId,
+		subagentRole,
+		subagentType,
+	};
+}
+
+function extractChildSessionIdFromOutput(output: unknown): string | null {
+	if (typeof output === "string") {
+		const parsed = parseJsonObject(output);
+		if (Object.keys(parsed).length > 0) {
+			return extractChildSessionIdFromOutput(parsed);
+		}
+		const match = output.match(
+			/(?:sessionId|session_id|childSessionId)["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)/u,
+		);
+		return match?.[1] ?? null;
+	}
+	const obj = objectOrEmpty(output);
+	const direct = textOrNull(
+		obj.sessionId ??
+			obj.session_id ??
+			obj.childSessionId ??
+			obj.child_session_id ??
+			obj.subagentSessionId ??
+			obj.subagent_session_id,
+	);
+	if (direct) return direct;
+	if (Array.isArray(output)) {
+		for (const item of output) {
+			const found = extractChildSessionIdFromOutput(item);
+			if (found) return found;
+		}
+	}
+	if (obj.content !== undefined) {
+		return extractChildSessionIdFromOutput(obj.content);
+	}
+	return null;
+}
+
+export function extractDshDelegations(
+	events: Record<string, unknown>[],
+	parentSessionId: string,
+): DshDelegationInfo[] {
+	const pendingCalls = new Map<
+		string,
+		{
+			subagentRole: string | null;
+			subagentType: string | null;
+			description: string | null;
+		}
+	>();
+	const delegations: DshDelegationInfo[] = [];
+
+	for (const event of events) {
+		const type = textOrNull(event.type) ?? "";
+		const data = objectOrEmpty(event.data);
+		if (type === "tool/call") {
+			const name = (textOrNull(data.name) ?? "").toLowerCase();
+			if (
+				name !== "delegate_task" &&
+				name !== "subagent" &&
+				name !== "spawn_agent"
+			) {
+				continue;
+			}
+			const callId = textOrNull(data.callId);
+			if (!callId) continue;
+			const args = parseJsonObject(data.arguments);
+			pendingCalls.set(callId, {
+				subagentRole: textOrNull(
+					args.subagent_role ?? args.subagentRole ?? args.role ?? args.agent,
+				),
+				subagentType:
+					textOrNull(args.subagent_type ?? args.subagentType) ?? name,
+				description: textOrNull(args.description ?? args.title),
+			});
+			continue;
+		}
+		if (type === "tool/result") {
+			const callId = textOrNull(data.callId);
+			if (!callId) continue;
+			const call = pendingCalls.get(callId);
+			if (!call) continue;
+			const message = objectOrEmpty(data.message);
+			const childSessionId =
+				extractChildSessionIdFromOutput(data.result) ??
+				extractChildSessionIdFromOutput(data.metadata) ??
+				extractChildSessionIdFromOutput(message.content) ??
+				extractChildSessionIdFromOutput(data.content);
+			if (childSessionId) {
+				delegations.push({
+					parentSessionId,
+					childSessionId,
+					subagentRole: call.subagentRole,
+					subagentType: call.subagentType,
+					description: call.description,
+				});
+			}
+		}
+	}
+
+	return delegations;
+}
+
 export function readDshSessionHeader(filePath: string): {
 	id?: string;
 	cwd?: string | null;
+	parentSessionId?: string | null;
+	isSubagent?: boolean;
 } | null {
 	try {
 		let headText = "";
-		if (filePath.endsWith(".zstd")) {
+		if (DSH_ZSTD_RE.test(filePath)) {
 			headText = zstdDecompressSync(readFileSync(filePath)).toString("utf8");
 		} else {
 			const fd = openSync(filePath, "r");
@@ -95,10 +388,17 @@ export function readDshSessionHeader(filePath: string): {
 			const trimmed = rawLine.trim();
 			if (!trimmed) continue;
 			const parsed = objectOrEmpty(JSON.parse(trimmed));
-			if (parsed.type !== "session") continue;
+			if (parsed.type !== "session" && parsed.type !== "session/start")
+				continue;
+			const meta = extractDshSessionMeta(
+				[parsed],
+				path.basename(path.dirname(filePath)),
+			);
 			return {
-				id: textOrNull(parsed.id) ?? undefined,
-				cwd: normalizedCwd(parsed.cwd) ?? null,
+				id: meta.sessionId,
+				cwd: meta.cwd,
+				parentSessionId: meta.parentSessionId,
+				isSubagent: meta.isSubagent,
 			};
 		}
 	} catch {}
@@ -111,6 +411,7 @@ export async function discoverDshSessions(
 ): Promise<SessionDiscoveryItem[]> {
 	const logs = collectDshLogs(paths);
 	const items: SessionDiscoveryItem[] = [];
+	const parentIds = new Map<string, string>();
 
 	for (const log of logs) {
 		try {
@@ -134,23 +435,27 @@ export async function discoverDshSessions(
 
 			let sessionId = path.basename(path.dirname(log.filePath));
 			let cwd: string | null = null;
+			let parentSessionId: string | null = null;
 
 			const header = readDshSessionHeader(log.filePath);
 			if (header) {
 				if (header.id) sessionId = header.id;
 				cwd = header.cwd ?? null;
+				parentSessionId = header.parentSessionId ?? null;
 			} else {
 				try {
 					const events = readJsonlFileSync(log.filePath).map(objectOrEmpty);
-					const evHeader = events.find((event) => event.type === "session");
-					if (evHeader) {
-						const id = textOrNull(evHeader.id);
-						if (id) sessionId = id;
-						cwd = normalizedCwd(evHeader.cwd) ?? null;
-					}
+					const meta = extractDshSessionMeta(events, sessionId);
+					sessionId = meta.sessionId;
+					cwd = meta.cwd;
+					parentSessionId = meta.parentSessionId;
 				} catch {
 					// fallback to folder name
 				}
+			}
+
+			if (parentSessionId) {
+				parentIds.set(sessionId, parentSessionId);
 			}
 
 			items.push({
@@ -163,6 +468,21 @@ export async function discoverDshSessions(
 			});
 		} catch {
 			// skip unreadable
+		}
+	}
+
+	if (parentIds.size > 0) {
+		const cwdBySession = new Map<string, string>();
+		for (const item of items) {
+			if (item.cwd) cwdBySession.set(item.sessionId, item.cwd);
+		}
+		for (const item of items) {
+			if (item.cwd) continue;
+			const parentId = parentIds.get(item.sessionId);
+			if (parentId) {
+				const inheritedCwd = cwdBySession.get(parentId);
+				if (inheritedCwd) item.cwd = inheritedCwd;
+			}
 		}
 	}
 

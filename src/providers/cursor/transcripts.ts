@@ -50,12 +50,25 @@ function buildCursorComposerTranscript(
 	}
 
 	const composerCreatedAt = timestampMs(data.createdAt);
+	const parentSessionId =
+		textOrNull(data.parentComposerId) ?? textOrNull(data.parentSessionId);
+	const isSubagent = data.isSubagent === true || Boolean(parentSessionId);
+	const subagentRole = textOrNull(data.subagentRole);
+	const subagentType = textOrNull(data.subagentType);
 	const session = newSession(
 		"cursor",
 		sessionId,
 		wsInfo?.cwd ?? null,
 		composerCreatedAt,
 		data.text?.slice(0, 100) || "Cursor Composer Session",
+		isSubagent
+			? {
+					isSubagent: true,
+					...(parentSessionId ? { parentSessionId } : {}),
+					...(subagentRole ? { subagentRole } : {}),
+					subagentType: subagentType ?? "subagent",
+				}
+			: undefined,
 	);
 
 	let currentTurnId = `turn-${sessionId}-0`;

@@ -23,6 +23,38 @@ interface GooseDbSessionRow {
 	description: string | null;
 	working_dir: string | null;
 	created_at: number | null;
+	parent_session_id?: string | null;
+	parentSessionId?: string | null;
+	session_type?: string | null;
+	subagent_type?: string | null;
+	subagent_role?: string | null;
+	is_subagent?: number | boolean | null;
+}
+
+function extractGooseTranscriptSubagentMeta(sess: Record<string, unknown>) {
+	const parentSessionId =
+		textOrNull(sess.parent_session_id) ?? textOrNull(sess.parentSessionId);
+	const sessionType = textOrNull(sess.session_type);
+	const isSubagent =
+		sess.is_subagent === true ||
+		sess.is_subagent === 1 ||
+		sess.isSubagent === true ||
+		sessionType === "subagent" ||
+		Boolean(parentSessionId);
+	if (!isSubagent) return undefined;
+	const subagentRole =
+		textOrNull(sess.subagent_role) ?? textOrNull(sess.subagentRole);
+	const subagentType =
+		textOrNull(sess.subagent_type) ??
+		textOrNull(sess.subagentType) ??
+		sessionType ??
+		"subagent";
+	return {
+		isSubagent: true,
+		...(parentSessionId ? { parentSessionId } : {}),
+		...(subagentRole ? { subagentRole } : {}),
+		...(subagentType ? { subagentType } : {}),
+	};
 }
 
 interface GooseDbMessageRow {
@@ -43,6 +75,9 @@ function buildGooseDbSession(
 		normalizedCwd(sess.working_dir),
 		timestampMs(sess.created_at),
 		sess.description ?? undefined,
+		extractGooseTranscriptSubagentMeta(
+			sess as unknown as Record<string, unknown>,
+		),
 	);
 
 	let turnIndex = 0;
@@ -113,6 +148,7 @@ function buildGooseLegacySession(
 		normalizedCwd(firstRow.working_dir ?? firstRow.cwd),
 		timestampMs(firstRow.created_at ?? firstRow.timestamp),
 		`Legacy Goose session ${targetSessionId}`,
+		extractGooseTranscriptSubagentMeta(firstRow),
 	);
 
 	let turnIndex = 0;
@@ -166,7 +202,7 @@ export function readGooseSingleTranscriptSync(
 
 				const sess = handle.db
 					.query<GooseDbSessionRow, [string]>(
-						"SELECT id, description, working_dir, created_at FROM sessions WHERE id = ?",
+						"SELECT * FROM sessions WHERE id = ?",
 					)
 					.get(sessionId);
 
@@ -219,9 +255,7 @@ export function readGooseTranscriptsSync(
 				if (!tables.has("sessions") || !tables.has("messages")) continue;
 
 				const dbSessions = handle.db
-					.query<GooseDbSessionRow, []>(
-						"SELECT id, description, working_dir, created_at FROM sessions",
-					)
+					.query<GooseDbSessionRow, []>("SELECT * FROM sessions")
 					.all();
 				const allMessages = handle.db
 					.query<GooseDbMessageRow, []>(

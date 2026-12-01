@@ -4,6 +4,7 @@ import type {
 	CustomModelPriceRule,
 	HarnessInfo,
 	HarnessName,
+	LinkedSessionSummary,
 	ModelPricingMeta,
 	PricingCatalogSearchItem,
 	PricingCatalogSummary,
@@ -1072,7 +1073,58 @@ export class DataStore {
 			isSubagent: meta.isSubagent,
 			isReview: meta.isReview,
 			hasTranscript: meta.hasTranscript,
+			...(meta.parentSessionId
+				? { parentSessionId: meta.parentSessionId }
+				: {}),
+			...(meta.subagentRole ? { subagentRole: meta.subagentRole } : {}),
+			...(meta.subagentType ? { subagentType: meta.subagentType } : {}),
 		};
+	}
+
+	private toLinkedSummary(meta: SessionMeta): LinkedSessionSummary {
+		const records = this.recordsBySession.get(meta.key) ?? [];
+		const summary = this.summarize(meta, records, { from: null, until: null });
+		return {
+			key: summary.key,
+			harness: summary.harness,
+			sessionId: summary.sessionId,
+			title: summary.title,
+			isSubagent: summary.isSubagent,
+			isReview: summary.isReview,
+			...(summary.subagentRole ? { subagentRole: summary.subagentRole } : {}),
+			...(summary.subagentType ? { subagentType: summary.subagentType } : {}),
+			startedAt: summary.startedAt,
+			lastActivityAt: summary.lastActivityAt,
+			totals: summary.totals,
+			hasTranscript: summary.hasTranscript,
+		};
+	}
+
+	sessionFamily(meta: SessionMeta): {
+		parentSession: LinkedSessionSummary | null;
+		childSessions: LinkedSessionSummary[];
+	} {
+		const parentKey = meta.parentSessionId
+			? sessionKey({ harness: meta.harness, sessionId: meta.parentSessionId })
+			: null;
+		const parentMeta = parentKey ? this.catalog.get(parentKey) : undefined;
+		const parentSession = parentMeta ? this.toLinkedSummary(parentMeta) : null;
+
+		const childSessions: LinkedSessionSummary[] = [];
+		for (const candidate of this.catalog.values()) {
+			if (
+				candidate.harness === meta.harness &&
+				candidate.parentSessionId === meta.sessionId
+			) {
+				childSessions.push(this.toLinkedSummary(candidate));
+			}
+		}
+		childSessions.sort(
+			(a, b) =>
+				(a.startedAt ?? a.lastActivityAt ?? 0) -
+				(b.startedAt ?? b.lastActivityAt ?? 0),
+		);
+		return { parentSession, childSessions };
 	}
 
 	messagesFor(records: readonly UsageRecord[]): number {

@@ -130,6 +130,9 @@ export interface AntigravityBlobMeta {
 	cwd: string | null;
 	startedAt: number | null;
 	isSubagent: boolean;
+	parentCascadeId: string | null;
+	rootCascadeId: string | null;
+	delegationDepth: number;
 	subagentType: string | null;
 	subagentRole: string | null;
 }
@@ -141,6 +144,9 @@ export function readAntigravityBlobMeta(
 	let cwd: string | null = null;
 	let startedAt: number | null = null;
 	let isSubagent = false;
+	let parentCascadeId: string | null = null;
+	let rootCascadeId: string | null = null;
+	let delegationDepth = 0;
 	let subagentType: string | null = null;
 	let subagentRole: string | null = null;
 	try {
@@ -165,13 +171,13 @@ export function readAntigravityBlobMeta(
 				tsFields.find((f) => f.field === 2 && f.wire === 0)?.val ?? 0;
 			if (sec) startedAt = sec * 1000 + Math.floor(nano / 1e6);
 
-			const parentCascadeId = protoText(
-				trajFields.find((f) => f.field === 5 && f.wire === 2),
+			parentCascadeId = textOrNull(
+				protoText(trajFields.find((f) => f.field === 5 && f.wire === 2)),
 			);
-			const rootCascadeId = protoText(
-				trajFields.find((f) => f.field === 6 && f.wire === 2),
+			rootCascadeId = textOrNull(
+				protoText(trajFields.find((f) => f.field === 6 && f.wire === 2)),
 			);
-			const delegationDepth =
+			delegationDepth =
 				trajFields.find((f) => f.field === 17 && f.wire === 0)?.val ?? 0;
 			const subagentFields = protoSub(
 				trajFields.find((f) => f.field === 8 && f.wire === 2),
@@ -191,7 +197,16 @@ export function readAntigravityBlobMeta(
 			);
 		}
 	} catch {}
-	return { cwd, startedAt, isSubagent, subagentType, subagentRole };
+	return {
+		cwd,
+		startedAt,
+		isSubagent,
+		parentCascadeId,
+		rootCascadeId,
+		delegationDepth,
+		subagentType,
+		subagentRole,
+	};
 }
 
 export interface AntigravityStepTiming {
@@ -239,9 +254,71 @@ export function readAntigravityStepTimestamp(
 	return readAntigravityStepTiming(metadataBlob).createdAt;
 }
 
+export interface T3AntigravitySubagentInfo {
+	parentSessionId: string | null;
+	title: string | null;
+	subagentType: string | null;
+	subagentRole: string | null;
+}
+
 export interface T3AntigravityMeta {
 	titles: Map<string, string>;
 	subagents: Set<string>;
+	subagentMeta: Map<string, T3AntigravitySubagentInfo>;
+}
+
+export interface AntigravitySubagentMeta {
+	isSubagent: boolean;
+	parentSessionId: string | null;
+	subagentRole: string | null;
+	subagentType: string | null;
+}
+
+export function resolveAntigravitySubagentMeta(
+	sessionId: string,
+	blobMeta: AntigravityBlobMeta,
+	t3Meta: T3AntigravityMeta,
+): AntigravitySubagentMeta {
+	const t3Sub = t3Meta.subagentMeta.get(sessionId);
+	const isSubagent = blobMeta.isSubagent || t3Meta.subagents.has(sessionId);
+	if (!isSubagent) {
+		return {
+			isSubagent: false,
+			parentSessionId: null,
+			subagentRole: null,
+			subagentType: null,
+		};
+	}
+	const rawParent =
+		(blobMeta.parentCascadeId && blobMeta.parentCascadeId !== sessionId
+			? blobMeta.parentCascadeId
+			: null) ??
+		(blobMeta.rootCascadeId && blobMeta.rootCascadeId !== sessionId
+			? blobMeta.rootCascadeId
+			: null) ??
+		(t3Sub?.parentSessionId && t3Sub.parentSessionId !== sessionId
+			? t3Sub.parentSessionId
+			: null);
+	return {
+		isSubagent: true,
+		parentSessionId: rawParent,
+		subagentRole: blobMeta.subagentRole ?? t3Sub?.subagentRole ?? null,
+		subagentType: blobMeta.subagentType ?? t3Sub?.subagentType ?? null,
+	};
+}
+
+function extractNativeIdFromPayloadJson(
+	payloadJson: string | null,
+): string | null {
+	if (!payloadJson) return null;
+	try {
+		const payload = JSON.parse(payloadJson) as {
+			nativeThreadRef?: { nativeId?: unknown };
+		};
+		return textOrNull(payload.nativeThreadRef?.nativeId);
+	} catch {
+		return null;
+	}
 }
 
 export function loadT3AntigravityMeta(
@@ -249,11 +326,12 @@ export function loadT3AntigravityMeta(
 ): T3AntigravityMeta {
 	const titles = new Map<string, string>();
 	const subagents = new Set<string>();
+	const subagentMeta = new Map<string, T3AntigravitySubagentInfo>();
 	if (
 		readPathEnv(paths, "ANTIGRAVITY_HOME") &&
 		!readPathEnv(paths, "T3_USER_DATA_DIR")
 	) {
-		return { titles, subagents };
+		return { titles, subagents, subagentMeta };
 	}
 	for (const userDataDir of t3UserDataDirs(paths)) {
 		const stateDbPath = path.join(userDataDir, "statev2.sqlite");
@@ -276,17 +354,11 @@ export function loadT3AntigravityMeta(
 						)
 						.all();
 					for (const row of rows) {
-						if (!row.payload_json) continue;
-						try {
-							const payload = JSON.parse(row.payload_json) as {
-								nativeThreadRef?: { nativeId?: unknown };
-							};
-							const nativeId = textOrNull(payload.nativeThreadRef?.nativeId);
-							const title = textOrNull(row.title);
-							if (nativeId && title && !titles.has(nativeId)) {
-								titles.set(nativeId, title);
-							}
-						} catch {}
+						const nativeId = extractNativeIdFromPayloadJson(row.payload_json);
+						const title = textOrNull(row.title);
+						if (nativeId && title && !titles.has(nativeId)) {
+							titles.set(nativeId, title);
+						}
 					}
 				}
 				if (
@@ -294,23 +366,58 @@ export function loadT3AntigravityMeta(
 					tables.has("orchestration_v2_projection_provider_threads")
 				) {
 					const subRows = db
-						.query<{ payload_json: string | null }, []>(
-							"SELECT pt.payload_json " +
+						.query<
+							{
+								payload_json: string | null;
+								parent_payload_json: string | null;
+								subagent_payload_json: string | null;
+							},
+							[]
+						>(
+							"SELECT pt.payload_json, pt_parent.payload_json AS parent_payload_json, s.payload_json AS subagent_payload_json " +
 								"FROM orchestration_v2_projection_subagents s " +
 								"JOIN orchestration_v2_projection_provider_threads pt " +
 								"ON pt.thread_id = s.child_thread_id " +
+								"LEFT JOIN orchestration_v2_projection_provider_threads pt_parent " +
+								"ON pt_parent.thread_id = s.thread_id " +
 								"WHERE s.driver = 'antigravity' OR s.provider = 'antigravity'",
 						)
 						.all();
 					for (const row of subRows) {
-						if (!row.payload_json) continue;
-						try {
-							const payload = JSON.parse(row.payload_json) as {
-								nativeThreadRef?: { nativeId?: unknown };
-							};
-							const nativeId = textOrNull(payload.nativeThreadRef?.nativeId);
-							if (nativeId) subagents.add(nativeId);
-						} catch {}
+						const nativeId = extractNativeIdFromPayloadJson(row.payload_json);
+						if (!nativeId) continue;
+						subagents.add(nativeId);
+						const parentNativeId = extractNativeIdFromPayloadJson(
+							row.parent_payload_json,
+						);
+						let title: string | null = null;
+						let subagentType: string | null = null;
+						let subagentRole: string | null = null;
+						if (row.subagent_payload_json) {
+							try {
+								const sp = JSON.parse(row.subagent_payload_json) as {
+									title?: unknown;
+									role?: unknown;
+									subagentRole?: unknown;
+									type?: unknown;
+									subagentType?: unknown;
+									origin?: unknown;
+								};
+								title = textOrNull(sp.title);
+								subagentRole =
+									textOrNull(sp.subagentRole) ?? textOrNull(sp.role);
+								subagentType =
+									textOrNull(sp.subagentType) ??
+									textOrNull(sp.type) ??
+									textOrNull(sp.origin);
+							} catch {}
+						}
+						subagentMeta.set(nativeId, {
+							parentSessionId: parentNativeId,
+							title,
+							subagentType,
+							subagentRole,
+						});
 					}
 				}
 			} finally {
@@ -318,7 +425,7 @@ export function loadT3AntigravityMeta(
 			}
 		} catch {}
 	}
-	return { titles, subagents };
+	return { titles, subagents, subagentMeta };
 }
 
 interface SummaryRow {

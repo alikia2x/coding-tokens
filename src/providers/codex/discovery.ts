@@ -20,6 +20,111 @@ import {
 } from "../../util";
 import type { SessionDiscoveryItem } from "../types";
 
+export interface CodexSubagentMeta {
+	isSubagent: boolean;
+	isReview: boolean;
+	parentSessionId: string | null;
+	subagentRole: string | null;
+	subagentType: string | null;
+	agentNickname: string | null;
+	agentPath: string | null;
+}
+
+const REVIEW_SUBAGENT_TYPES = new Set([
+	"guardian",
+	"guardian_review",
+	"review",
+]);
+
+/**
+ * Extracts normalized subagent metadata from a Codex `session_meta` payload.
+ * Forked user chats (`forked_from_id` with `source: "vscode"` / `thread_source: "user"`)
+ * are not treated as subagents.
+ */
+export function parseCodexSubagentMeta(
+	payload: Record<string, unknown>,
+): CodexSubagentMeta {
+	const source = payload.source;
+	const sourceObj = objectOrEmpty(source);
+	const rawSubagent = sourceObj.subagent;
+	const subagentObj = objectOrEmpty(rawSubagent);
+	const threadSpawn = objectOrEmpty(subagentObj.thread_spawn);
+	const threadSource = textOrNull(payload.thread_source);
+
+	const hasSubagentObject =
+		typeof rawSubagent === "object" &&
+		rawSubagent !== null &&
+		!Array.isArray(rawSubagent) &&
+		Object.keys(subagentObj).length > 0;
+	const hasSubagentString =
+		typeof rawSubagent === "string" && rawSubagent.trim().length > 0;
+	const isSubagent =
+		hasSubagentObject ||
+		hasSubagentString ||
+		threadSource === "subagent" ||
+		threadSource === "guardian_review";
+
+	if (!isSubagent) {
+		return {
+			isSubagent: false,
+			isReview: false,
+			parentSessionId: null,
+			subagentRole: null,
+			subagentType: null,
+			agentNickname: null,
+			agentPath: null,
+		};
+	}
+
+	let subagentType: string | null = null;
+	if (hasSubagentString) {
+		subagentType = (rawSubagent as string).trim();
+	} else if (hasSubagentObject) {
+		if ("thread_spawn" in subagentObj) {
+			subagentType = "thread_spawn";
+		} else {
+			subagentType =
+				textOrNull(subagentObj.other) ?? Object.keys(subagentObj)[0] ?? null;
+		}
+	} else if (threadSource) {
+		subagentType = threadSource;
+	}
+
+	const isReview =
+		(subagentType !== null && REVIEW_SUBAGENT_TYPES.has(subagentType)) ||
+		threadSource === "guardian_review";
+
+	const idField = textOrNull(payload.id);
+	const sessionIdField = textOrNull(payload.session_id);
+	const parentSessionId =
+		textOrNull(threadSpawn.parent_thread_id) ??
+		textOrNull(payload.parent_thread_id) ??
+		textOrNull(payload.parent_session_id) ??
+		(idField && sessionIdField && idField !== sessionIdField
+			? sessionIdField
+			: null);
+
+	const agentNickname =
+		textOrNull(threadSpawn.agent_nickname) ??
+		textOrNull(payload.agent_nickname);
+	const agentPath =
+		textOrNull(threadSpawn.agent_path) ?? textOrNull(payload.agent_path);
+	const subagentRole =
+		textOrNull(threadSpawn.agent_role) ??
+		textOrNull(payload.agent_role) ??
+		agentNickname;
+
+	return {
+		isSubagent: true,
+		isReview,
+		parentSessionId,
+		subagentRole,
+		subagentType,
+		agentNickname,
+		agentPath,
+	};
+}
+
 export function isRollout(name: string): boolean {
 	return name.startsWith("rollout-") && /\.jsonl(?:\.zst)?$/u.test(name);
 }

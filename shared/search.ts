@@ -463,7 +463,9 @@ function filterValues(
 		case "model":
 			return session.models;
 		case "id":
-			return session.key ? [session.sessionId, session.key] : [session.sessionId];
+			return session.key
+				? [session.sessionId, session.key]
+				: [session.sessionId];
 		case "title":
 			return [session.title];
 		case "is":
@@ -731,7 +733,10 @@ export function isSessionIdMatch(
 	const id = session.sessionId.toLowerCase();
 	const key = session.key?.toLowerCase() ?? "";
 	if (id === target || (key && key === target)) return true;
-	if (target.length >= 6 && (id.includes(target) || (key && key.includes(target)))) {
+	if (
+		target.length >= 6 &&
+		(id.includes(target) || (key && key.includes(target)))
+	) {
 		return true;
 	}
 	return false;

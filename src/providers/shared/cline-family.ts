@@ -70,7 +70,14 @@ export interface ClineFamilyTaskHistoryItem {
 	mode?: string;
 }
 
-interface ParsedHistorySummary {
+interface SubagentMetaFields {
+	parentSessionId?: string | null;
+	isSubagent?: boolean;
+	subagentRole?: string | null;
+	subagentType?: string | null;
+}
+
+interface ParsedHistorySummary extends SubagentMetaFields {
 	id: string;
 	ts: number | null;
 	cwd: string | null;
@@ -82,6 +89,37 @@ interface ParsedHistorySummary {
 	cacheReads: number;
 	totalCost: number | null;
 	title?: string;
+}
+
+function extractClineSubagentMeta(
+	obj: Record<string, unknown>,
+	includeMode: boolean,
+): SubagentMetaFields {
+	const parentSessionId =
+		textOrNull(obj.parentTaskId) ??
+		textOrNull(obj.parentSessionId) ??
+		textOrNull(obj.parentId);
+	const isSubagent = obj.isSubagent === true || Boolean(parentSessionId);
+	if (!isSubagent) return {};
+	return {
+		isSubagent: true,
+		...(parentSessionId ? { parentSessionId } : {}),
+		subagentRole:
+			textOrNull(obj.subagentRole) ??
+			(includeMode ? textOrNull(obj.mode) : null),
+		subagentType: textOrNull(obj.subagentType) ?? "task",
+	};
+}
+
+function applyClineSubagentMeta(
+	rec: UsageRecord,
+	meta: SubagentMetaFields,
+): UsageRecord {
+	if (meta.isSubagent) rec.isSubagent = true;
+	if (meta.parentSessionId) rec.parentSessionId = meta.parentSessionId;
+	if (meta.subagentRole) rec.subagentRole = meta.subagentRole;
+	if (meta.subagentType) rec.subagentType = meta.subagentType;
+	return rec;
 }
 
 function safeJsonParse(raw: string): unknown {
@@ -330,6 +368,7 @@ function readTaskHistorySummaryMap(
 					cacheReads: numberOrZero(entry.cacheReads),
 					totalCost: finiteCostOrNull(entry.totalCost),
 					title: textOrNull(entry.task) ?? undefined,
+					...extractClineSubagentMeta(entry, config.includeMode),
 				});
 			}
 		} catch (error) {
@@ -372,12 +411,17 @@ export function readClineFamilyUsageSync(
 		const summary = historySummaryMap.get(taskId);
 		let taskCwd = summary?.cwd ?? null;
 		let taskMode = summary?.mode;
+		let subagentMeta: SubagentMetaFields = summary
+			? {
+					isSubagent: summary.isSubagent,
+					parentSessionId: summary.parentSessionId,
+					subagentRole: summary.subagentRole,
+					subagentType: summary.subagentType,
+				}
+			: {};
 		const metaPath = path.join(taskDir, "task_metadata.json");
 
-		if (
-			existsSync(metaPath) &&
-			(!taskCwd || (config.includeMode && !taskMode))
-		) {
+		if (existsSync(metaPath)) {
 			try {
 				const meta = objectOrEmpty(
 					safeJsonParse(readFileSync(metaPath, "utf8")),
@@ -385,6 +429,17 @@ export function readClineFamilyUsageSync(
 				taskCwd = taskCwd ?? normalizedCwd(meta.cwd);
 				if (config.includeMode) {
 					taskMode = taskMode ?? textOrNull(meta.mode) ?? undefined;
+				}
+				const fileSubMeta = extractClineSubagentMeta(meta, config.includeMode);
+				if (fileSubMeta.isSubagent) {
+					subagentMeta = {
+						...subagentMeta,
+						...fileSubMeta,
+						parentSessionId:
+							subagentMeta.parentSessionId ?? fileSubMeta.parentSessionId,
+						subagentRole: subagentMeta.subagentRole ?? fileSubMeta.subagentRole,
+						subagentType: subagentMeta.subagentType ?? fileSubMeta.subagentType,
+					};
 				}
 			} catch (error) {
 				result.warnings.push(
@@ -470,7 +525,7 @@ export function readClineFamilyUsageSync(
 							);
 
 							if (hasTokenUsage(rec)) {
-								records.push(rec);
+								records.push(applyClineSubagentMeta(rec, subagentMeta));
 								granularFound = true;
 							}
 						}
@@ -508,7 +563,7 @@ export function readClineFamilyUsageSync(
 				},
 			);
 			if (hasTokenUsage(fallbackRec)) {
-				records.push(fallbackRec);
+				records.push(applyClineSubagentMeta(fallbackRec, subagentMeta));
 			}
 			if (!messages.has(taskId)) {
 				messages.set(taskId, 1);
@@ -571,7 +626,7 @@ export function readClineFamilyUsageSync(
 				},
 			);
 			if (hasTokenUsage(rec)) {
-				records.push(rec);
+				records.push(applyClineSubagentMeta(rec, summary));
 			}
 			messages.set(taskId, 1);
 		}
@@ -616,6 +671,10 @@ export function buildClineFamilySessionTranscript(
 		startedAt?: number | null;
 		title?: string;
 		mode?: string;
+		isSubagent?: boolean;
+		parentSessionId?: string | null;
+		subagentRole?: string | null;
+		subagentType?: string | null;
 	},
 	warnings?: string[],
 ): TranscriptSession | null {
@@ -623,6 +682,14 @@ export function buildClineFamilySessionTranscript(
 	let startedAt = summaryData?.startedAt ?? null;
 	let title = summaryData?.title;
 	let mode = config.includeMode ? summaryData?.mode : undefined;
+	let subagentMeta: SubagentMetaFields = summaryData?.isSubagent
+		? {
+				isSubagent: true,
+				parentSessionId: summaryData.parentSessionId,
+				subagentRole: summaryData.subagentRole,
+				subagentType: summaryData.subagentType,
+			}
+		: {};
 
 	let uiMessagesPath: string | undefined;
 	let apiHistoryPath: string | undefined;
@@ -640,6 +707,17 @@ export function buildClineFamilySessionTranscript(
 				if (config.includeMode) {
 					mode = mode ?? textOrNull(meta.mode) ?? undefined;
 				}
+				const fileSubMeta = extractClineSubagentMeta(meta, config.includeMode);
+				if (fileSubMeta.isSubagent) {
+					subagentMeta = {
+						...subagentMeta,
+						...fileSubMeta,
+						parentSessionId:
+							subagentMeta.parentSessionId ?? fileSubMeta.parentSessionId,
+						subagentRole: subagentMeta.subagentRole ?? fileSubMeta.subagentRole,
+						subagentType: subagentMeta.subagentType ?? fileSubMeta.subagentType,
+					};
+				}
 			} catch (error) {
 				warnings?.push(
 					`${config.label}: failed to parse ${metaPath} (${String(error)})`,
@@ -654,7 +732,14 @@ export function buildClineFamilySessionTranscript(
 		if (existsSync(apiP)) apiHistoryPath = apiP;
 	}
 
-	const session = newSession(config.harness, taskId, cwd, startedAt, title);
+	const session = newSession(
+		config.harness,
+		taskId,
+		cwd,
+		startedAt,
+		title,
+		subagentMeta.isSubagent ? subagentMeta : undefined,
+	);
 
 	let currentTurn = 0;
 	let parsedFromUi = false;
@@ -964,6 +1049,10 @@ export function readClineFamilySingleTranscriptSync(
 				startedAt?: number | null;
 				title?: string;
 				mode?: string;
+				isSubagent?: boolean;
+				parentSessionId?: string | null;
+				subagentRole?: string | null;
+				subagentType?: string | null;
 		  }
 		| undefined;
 	for (const historyFile of findClineFamilyTaskHistoryFiles(roots)) {
@@ -980,6 +1069,7 @@ export function readClineFamilySingleTranscriptSync(
 							...(config.includeMode
 								? { mode: textOrNull(entry.mode) ?? undefined }
 								: {}),
+							...extractClineSubagentMeta(entry, config.includeMode),
 						};
 						break;
 					}

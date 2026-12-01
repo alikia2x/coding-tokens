@@ -7,3 +7,8 @@
 @import "./markdown.css";
 
 @custom-variant dark (&:is(.dark *));
+
+.session-turn-section {
+	content-visibility: auto;
+	contain-intrinsic-size: auto 120px;
+}

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
@@ -42,6 +42,53 @@ export function decodeClaudeProjectPath(encodedName: string): string {
 	return encodedName.replaceAll("-", "/");
 }
 
+export function isClaudeSubagentFile(filePath: string): boolean {
+	return filePath.includes("/subagents/") || filePath.includes("\\subagents\\");
+}
+
+export function getClaudeProjectDirName(filePath: string): string {
+	const parentDir = path.dirname(filePath);
+	if (path.basename(parentDir) === "subagents") {
+		return path.basename(path.dirname(path.dirname(parentDir)));
+	}
+	return path.basename(parentDir);
+}
+
+export function getClaudeParentSessionIdFromPath(
+	filePath: string,
+): string | null {
+	const parentDir = path.dirname(filePath);
+	if (path.basename(parentDir) === "subagents") {
+		return textOrNull(path.basename(path.dirname(parentDir)));
+	}
+	return null;
+}
+
+export function readClaudeSubagentMetaSidecar(filePath: string): {
+	subagentRole: string | null;
+	subagentType: string | null;
+} {
+	const metaPath = filePath.replace(/\.jsonl$/u, ".meta.json");
+	if (!existsSync(metaPath)) {
+		return { subagentRole: null, subagentType: null };
+	}
+	try {
+		const meta = objectOrEmpty(JSON.parse(readFileSync(metaPath, "utf8")));
+		return {
+			subagentRole:
+				textOrNull(meta.subagentRole) ??
+				textOrNull(meta.role) ??
+				textOrNull(meta.slug),
+			subagentType:
+				textOrNull(meta.agentType) ??
+				textOrNull(meta.subagentType) ??
+				textOrNull(meta.subagent_type),
+		};
+	} catch {
+		return { subagentRole: null, subagentType: null };
+	}
+}
+
 export interface ClaudeFiles {
 	mainFiles: string[];
 	subagentFiles: string[];
@@ -77,7 +124,7 @@ export function getClaudeSessionFiles(
 				!name.endsWith(".checkpoints.jsonl"),
 		);
 		for (const file of files) {
-			if (file.includes("/subagents/") || file.includes("\\subagents\\")) {
+			if (isClaudeSubagentFile(file)) {
 				subagentFiles.push(file);
 			} else {
 				mainFiles.push(file);
@@ -101,17 +148,19 @@ export async function discoverClaudeSessions(
 	for (const filePath of allFiles) {
 		try {
 			const stat = statSync(filePath);
-			let sessionId = path.basename(filePath, ".jsonl");
+			const defaultSessionId = path.basename(filePath, ".jsonl");
+			const isSubagentFile = isClaudeSubagentFile(filePath);
+			let sessionId = defaultSessionId;
 			let cwd: string | null = null;
 
-			// Peek first few lines to extract exact session ID and cwd
+			// Peek lines to extract exact session ID (main sessions) and cwd
 			try {
 				const file = Bun.file(filePath);
 				const text = await file.text();
 				const lines = parseJsonl(text);
 				for (const rawLine of lines) {
 					const line = objectOrEmpty(rawLine);
-					if (!sessionId || sessionId === path.basename(filePath, ".jsonl")) {
+					if (!isSubagentFile && sessionId === defaultSessionId) {
 						sessionId = textOrNull(line.sessionId) ?? sessionId;
 					}
 					if (line.cwd) {
@@ -124,8 +173,7 @@ export async function discoverClaudeSessions(
 			}
 
 			if (!cwd) {
-				const projectDirName = path.basename(path.dirname(filePath));
-				cwd = decodeClaudeProjectPath(projectDirName);
+				cwd = decodeClaudeProjectPath(getClaudeProjectDirName(filePath));
 			}
 
 			items.push({

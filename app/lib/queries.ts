@@ -5,7 +5,6 @@ import type {
 	ExploreDimension,
 	ExploreMetric,
 	ExploreMode,
-	SessionDetailLevel,
 } from "@shared/types";
 import {
 	keepPreviousData,
@@ -36,8 +35,8 @@ export const queryKeys = {
 	harnesses: (from: number | null, until: number | null) =>
 		["harnesses", from, until] as const,
 	heatmap: ["heatmap"] as const,
-	session: (harness: string, sessionId: string, level: SessionDetailLevel) =>
-		["session", harness, sessionId, level] as const,
+	session: (harness: string, sessionId: string) =>
+		["session", harness, sessionId] as const,
 	search: (query: string) => ["search", query] as const,
 	sessionsSearch: (from: number | null, until: number | null, query: string) =>
 		["sessionsSearch", from, until, query] as const,
@@ -111,14 +110,10 @@ export function useHeatmap() {
 	});
 }
 
-export function useSessionDetail(
-	harness: string,
-	sessionId: string,
-	level: SessionDetailLevel,
-) {
+export function useSessionDetail(harness: string, sessionId: string) {
 	return useQuery({
-		queryKey: queryKeys.session(harness, sessionId, level),
-		queryFn: () => api.sessionDetail(harness, sessionId, level),
+		queryKey: queryKeys.session(harness, sessionId),
+		queryFn: () => api.sessionDetail(harness, sessionId, "agent_full"),
 		enabled: Boolean(harness && sessionId),
 		staleTime: 5 * 60_000,
 		retry: 1,

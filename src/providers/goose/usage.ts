@@ -23,6 +23,58 @@ interface GooseSessionRow {
 	description: string | null;
 	working_dir: string | null;
 	created_at: number | null;
+	parent_session_id?: string | null;
+	parentSessionId?: string | null;
+	session_type?: string | null;
+	subagent_type?: string | null;
+	subagent_role?: string | null;
+	is_subagent?: number | boolean | null;
+}
+
+function extractGooseSubagentMeta(sess: {
+	parent_session_id?: unknown;
+	parentSessionId?: unknown;
+	session_type?: unknown;
+	subagent_type?: unknown;
+	subagentType?: unknown;
+	subagent_role?: unknown;
+	subagentRole?: unknown;
+	is_subagent?: unknown;
+	isSubagent?: unknown;
+}): {
+	isSubagent: boolean;
+	parentSessionId: string | null;
+	subagentRole: string | null;
+	subagentType: string | null;
+} {
+	const parentSessionId =
+		textOrNull(sess.parent_session_id) ?? textOrNull(sess.parentSessionId);
+	const sessionType = textOrNull(sess.session_type);
+	const isSubagent =
+		sess.is_subagent === true ||
+		sess.is_subagent === 1 ||
+		sess.isSubagent === true ||
+		sessionType === "subagent" ||
+		Boolean(parentSessionId);
+	if (!isSubagent) {
+		return {
+			isSubagent: false,
+			parentSessionId: null,
+			subagentRole: null,
+			subagentType: null,
+		};
+	}
+	return {
+		isSubagent: true,
+		parentSessionId,
+		subagentRole:
+			textOrNull(sess.subagent_role) ?? textOrNull(sess.subagentRole),
+		subagentType:
+			textOrNull(sess.subagent_type) ??
+			textOrNull(sess.subagentType) ??
+			sessionType ??
+			"subagent",
+	};
 }
 
 interface GooseMessageRow {
@@ -63,14 +115,12 @@ export function readGooseUsageSync(
 				if (item) {
 					sessions = handle.db
 						.query<GooseSessionRow, [string]>(
-							"SELECT id, description, working_dir, created_at FROM sessions WHERE id = ?",
+							"SELECT * FROM sessions WHERE id = ?",
 						)
 						.all(item.sessionId);
 				} else {
 					sessions = handle.db
-						.query<GooseSessionRow, []>(
-							"SELECT id, description, working_dir, created_at FROM sessions",
-						)
+						.query<GooseSessionRow, []>("SELECT * FROM sessions")
 						.all();
 				}
 
@@ -87,6 +137,7 @@ export function readGooseUsageSync(
 					let prevInput = 0;
 					let prevOutput = 0;
 					const sessionCwd = normalizedCwd(sess.working_dir);
+					const subMeta = extractGooseSubagentMeta(sess);
 
 					for (let i = 0; i < msgRows.length; i++) {
 						const msg = msgRows[i];
@@ -136,24 +187,29 @@ export function readGooseUsageSync(
 
 							const timestamp = timestampMs(msg.created_at ?? sess.created_at);
 
-							records.push(
-								usageRecord(
-									{
-										harness: "goose",
-										sessionId: sess.id,
-										messageId: `goose-msg-${msg.id}`,
-										turnId: `turn-${msg.id}`,
-										cwd: sessionCwd,
-										model: modelName(model),
-										pricingModel: provider ? `${provider}/${model}` : undefined,
-										timestamp,
-									},
-									{
-										input: deltaInput,
-										output: deltaOutput,
-									},
-								),
+							const rec = usageRecord(
+								{
+									harness: "goose",
+									sessionId: sess.id,
+									messageId: `goose-msg-${msg.id}`,
+									turnId: `turn-${msg.id}`,
+									...(subMeta.isSubagent ? { isSubagent: true } : {}),
+									cwd: sessionCwd,
+									model: modelName(model),
+									pricingModel: provider ? `${provider}/${model}` : undefined,
+									timestamp,
+								},
+								{
+									input: deltaInput,
+									output: deltaOutput,
+								},
 							);
+							if (subMeta.parentSessionId) {
+								rec.parentSessionId = subMeta.parentSessionId;
+							}
+							if (subMeta.subagentRole) rec.subagentRole = subMeta.subagentRole;
+							if (subMeta.subagentType) rec.subagentType = subMeta.subagentType;
+							records.push(rec);
 						}
 					}
 				}
@@ -200,22 +256,28 @@ export function readGooseUsageSync(
 				);
 
 				if (inputTokens > 0 || outputTokens > 0) {
-					records.push(
-						usageRecord(
-							{
-								harness: "goose",
-								sessionId,
-								messageId: `goose-legacy-${sessionId}-${i}`,
-								cwd: normalizedCwd(row.working_dir ?? row.cwd),
-								model: modelName(row.model ?? "claude-3-5-sonnet"),
-								timestamp: timestampMs(row.created_at ?? row.timestamp),
-							},
-							{
-								input: inputTokens,
-								output: outputTokens,
-							},
-						),
+					const subMeta = extractGooseSubagentMeta(row);
+					const rec = usageRecord(
+						{
+							harness: "goose",
+							sessionId,
+							messageId: `goose-legacy-${sessionId}-${i}`,
+							...(subMeta.isSubagent ? { isSubagent: true } : {}),
+							cwd: normalizedCwd(row.working_dir ?? row.cwd),
+							model: modelName(row.model ?? "claude-3-5-sonnet"),
+							timestamp: timestampMs(row.created_at ?? row.timestamp),
+						},
+						{
+							input: inputTokens,
+							output: outputTokens,
+						},
 					);
+					if (subMeta.parentSessionId) {
+						rec.parentSessionId = subMeta.parentSessionId;
+					}
+					if (subMeta.subagentRole) rec.subagentRole = subMeta.subagentRole;
+					if (subMeta.subagentType) rec.subagentType = subMeta.subagentType;
+					records.push(rec);
 				}
 			}
 		} catch (err) {

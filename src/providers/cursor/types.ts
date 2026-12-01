@@ -30,6 +30,8 @@ export interface CursorBubble {
 		status?: string;
 	}>;
 	isSubagent?: boolean;
+	subagentRole?: string;
+	subagentType?: string;
 }
 
 export interface CursorModelConfig {
@@ -43,6 +45,11 @@ export interface CursorComposerData {
 	createdAt?: number;
 	unifiedMode?: "agent" | "edit" | "chat" | string;
 	forceMode?: string;
+	isSubagent?: boolean;
+	parentComposerId?: string;
+	parentSessionId?: string;
+	subagentRole?: string;
+	subagentType?: string;
 	modelConfig?: CursorModelConfig;
 	model?: string;
 	text?: string;

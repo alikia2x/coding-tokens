@@ -6,6 +6,7 @@ import {
 	blankSourceResult,
 	hasTokenUsage,
 	modelName,
+	textOrNull,
 	uniqueBy,
 	usageRecord,
 	walkFiles,
@@ -19,6 +20,7 @@ import {
 	readAntigravityBlobMeta,
 	readAntigravitySidecarCwd,
 	readAntigravityStepTiming,
+	resolveAntigravitySubagentMeta,
 	type T3AntigravityMeta,
 } from "./discovery";
 import { decodeProto, protoSub, protoText } from "./proto";
@@ -82,8 +84,12 @@ function readAntigravityDbRecords(options: {
 			const cwd =
 				preferredCwd ?? blobMeta.cwd ?? readAntigravitySidecarCwd(filePath);
 			let sessionTimestamp: number | null = blobMeta.startedAt;
-			const sessionIsSubagent =
-				blobMeta.isSubagent || t3Meta.subagents.has(sessionId);
+			const sessionSubagent = resolveAntigravitySubagentMeta(
+				sessionId,
+				blobMeta,
+				t3Meta,
+			);
+			const sessionIsSubagent = sessionSubagent.isSubagent;
 
 			const stepTimings = new Map<number, AntigravityStepTiming>();
 			const userStepIndices: number[] = [];
@@ -104,7 +110,10 @@ function readAntigravityDbRecords(options: {
 							const timing = readAntigravityStepTiming(step.metadata);
 							stepTimings.set(step.idx, timing);
 							const ts = timing.createdAt;
-							if (ts !== null && (earliestStepTs === null || ts < earliestStepTs)) {
+							if (
+								ts !== null &&
+								(earliestStepTs === null || ts < earliestStepTs)
+							) {
 								earliestStepTs = ts;
 							}
 						}
@@ -152,22 +161,25 @@ function readAntigravityDbRecords(options: {
 						let lastStepIndex: number | undefined;
 						let boundCascadeId = sessionId;
 						let kvRequestId: string | null = null;
-						let hasSubagentKv = false;
+						let kvParentCascadeId: string | null = null;
+						let kvRootCascadeId: string | null = null;
+						let kvSubagentType: string | null = null;
 						for (const pair of metaPairs) {
 							const kv = protoSub(pair);
 							const k = protoText(kv.find((f) => f.field === 1));
-							const v = protoText(kv.find((f) => f.field === 2));
+							const v = textOrNull(protoText(kv.find((f) => f.field === 2)));
 							if (k === "last_step_index" && v) {
 								lastStepIndex = Number(v);
 							} else if (k === "cascade_id" && v) {
 								boundCascadeId = v;
 							} else if (k === "request_id" && v) {
 								kvRequestId = v;
-							} else if (
-								(k === "subagent_type" || k === "parent_cascade_id") &&
-								v
-							) {
-								hasSubagentKv = true;
+							} else if (k === "parent_cascade_id" && v) {
+								kvParentCascadeId = v;
+							} else if (k === "root_cascade_id" && v) {
+								kvRootCascadeId = v;
+							} else if (k === "subagent_type" && v) {
+								kvSubagentType = v;
 							}
 						}
 						const requestId =
@@ -190,7 +202,23 @@ function readAntigravityDbRecords(options: {
 							lastStepIndex !== undefined && userStepIndices.length > 0
 								? userTurnForStepIndex(userStepIndices, lastStepIndex)
 								: "0";
-						const isSubagent = sessionIsSubagent || hasSubagentKv;
+						const isSubagent =
+							sessionIsSubagent || Boolean(kvParentCascadeId || kvSubagentType);
+						const parentSessionId = isSubagent
+							? ((kvParentCascadeId && kvParentCascadeId !== boundCascadeId
+									? kvParentCascadeId
+									: null) ??
+								(kvRootCascadeId && kvRootCascadeId !== boundCascadeId
+									? kvRootCascadeId
+									: null) ??
+								sessionSubagent.parentSessionId)
+							: null;
+						const subagentRole = isSubagent
+							? sessionSubagent.subagentRole
+							: null;
+						const subagentType = isSubagent
+							? (kvSubagentType ?? sessionSubagent.subagentType)
+							: null;
 
 						records.push(
 							usageRecord(
@@ -203,6 +231,9 @@ function readAntigravityDbRecords(options: {
 									model: modelName(rawModel),
 									timestamp,
 									...(isSubagent ? { isSubagent: true } : {}),
+									...(parentSessionId ? { parentSessionId } : {}),
+									...(subagentRole ? { subagentRole } : {}),
+									...(subagentType ? { subagentType } : {}),
 								},
 								{
 									input: inputTokens,
@@ -277,6 +308,15 @@ function readAntigravityDbRecords(options: {
 									model: "Unknown model",
 									timestamp: stepTs,
 									...(sessionIsSubagent ? { isSubagent: true } : {}),
+									...(sessionSubagent.parentSessionId
+										? { parentSessionId: sessionSubagent.parentSessionId }
+										: {}),
+									...(sessionSubagent.subagentRole
+										? { subagentRole: sessionSubagent.subagentRole }
+										: {}),
+									...(sessionSubagent.subagentType
+										? { subagentType: sessionSubagent.subagentType }
+										: {}),
 								},
 								{
 									input: inputTokens,

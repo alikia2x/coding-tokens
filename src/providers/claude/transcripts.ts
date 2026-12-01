@@ -18,7 +18,14 @@ import {
 	textOrNull,
 	timestampMs,
 } from "../../util";
-import { decodeClaudeProjectPath, getClaudeSessionFiles } from "./discovery";
+import {
+	decodeClaudeProjectPath,
+	getClaudeParentSessionIdFromPath,
+	getClaudeProjectDirName,
+	getClaudeSessionFiles,
+	isClaudeSubagentFile,
+	readClaudeSubagentMetaSidecar,
+} from "./discovery";
 
 function appendClaudeToolResultBlock(
 	session: TranscriptSession,
@@ -53,15 +60,38 @@ function parseClaudeTranscriptFile(
 		if (rows.length === 0) return null;
 
 		const defaultSessionId = path.basename(targetFile, ".jsonl");
+		const isSubagentFile = isClaudeSubagentFile(targetFile);
+		const parentDirSessionId = isSubagentFile
+			? getClaudeParentSessionIdFromPath(targetFile)
+			: null;
+		const sidecarMeta = isSubagentFile
+			? readClaudeSubagentMetaSidecar(targetFile)
+			: { subagentRole: null, subagentType: null };
+
 		let sessionCwd: string | null = null;
 		let startedAt: number | null = null;
 		let title: string | undefined;
 		let embeddedSessionId: string | null = null;
+		let hasSidechainRow = false;
+		let subagentRole: string | null = sidecarMeta.subagentRole;
+		let subagentType: string | null = sidecarMeta.subagentType;
 
 		for (const raw of rows) {
 			const row = objectOrEmpty(raw);
 			if (!embeddedSessionId && row.sessionId) {
 				embeddedSessionId = textOrNull(row.sessionId);
+			}
+			if (row.isSidechain === true) {
+				hasSidechainRow = true;
+			}
+			if (!subagentRole) {
+				subagentRole = textOrNull(row.subagentRole) ?? textOrNull(row.slug);
+			}
+			if (!subagentType) {
+				subagentType =
+					textOrNull(row.agentType) ??
+					textOrNull(row.subagentType) ??
+					textOrNull(row.subagent_type);
 			}
 			if (row.cwd && !sessionCwd) {
 				sessionCwd = normalizedCwd(row.cwd);
@@ -79,18 +109,33 @@ function parseClaudeTranscriptFile(
 		}
 
 		if (!sessionCwd) {
-			const dirName = path.basename(path.dirname(targetFile));
-			sessionCwd = decodeClaudeProjectPath(dirName);
+			sessionCwd = decodeClaudeProjectPath(getClaudeProjectDirName(targetFile));
 		}
 
-		const sessionId =
-			requestedSessionId ?? embeddedSessionId ?? defaultSessionId;
+		const sessionId = isSubagentFile
+			? (requestedSessionId ?? defaultSessionId)
+			: (requestedSessionId ?? embeddedSessionId ?? defaultSessionId);
+		const isSubagent = isSubagentFile || hasSidechainRow;
+		const parentSessionId = isSubagentFile
+			? ((embeddedSessionId && embeddedSessionId !== sessionId
+					? embeddedSessionId
+					: null) ?? parentDirSessionId)
+			: null;
+
 		const session = newSession(
 			"claude",
 			sessionId,
 			sessionCwd,
 			startedAt,
 			title,
+			isSubagent
+				? {
+						isSubagent: true,
+						...(parentSessionId ? { parentSessionId } : {}),
+						...(subagentRole ? { subagentRole } : {}),
+						subagentType: subagentType ?? "subagent",
+					}
+				: undefined,
 		);
 
 		for (let i = 0; i < rows.length; i++) {
@@ -166,16 +211,21 @@ function parseClaudeTranscriptFile(
 								});
 							}
 						} else if (
-							blockType === "thinking" &&
-							typeof block.thinking === "string"
+							(blockType === "thinking" || blockType === "reasoning") &&
+							(typeof block.thinking === "string" ||
+								typeof block.text === "string")
 						) {
-							const thinkingText = block.thinking.trim();
+							const thinkingText = (
+								typeof block.thinking === "string"
+									? block.thinking
+									: (block.text as string)
+							).trim();
 							if (thinkingText) {
 								addItem(session, {
 									id: `${textOrNull(row.uuid) ?? `asst-${i}`}-thinking-${blockIdx}`,
 									turnId,
-									role: "other",
-									kind: "other",
+									role: "assistant",
+									kind: "reasoning",
 									phase: "intermediate",
 									text: thinkingText,
 									timestamp,
@@ -254,7 +304,7 @@ export function readClaudeSingleTranscriptSync(
 	paths: PlatformPathService = defaultPlatformPathService,
 	sessionId: string,
 ): TranscriptSession | null {
-	const { allFiles } = getClaudeSessionFiles(paths);
+	const { mainFiles, allFiles } = getClaudeSessionFiles(paths);
 	const exactFile = allFiles.find(
 		(f) => path.basename(f, ".jsonl") === sessionId,
 	);
@@ -262,8 +312,9 @@ export function readClaudeSingleTranscriptSync(
 		return parseClaudeTranscriptFile(exactFile, sessionId);
 	}
 
-	// Fallback: match embedded row.sessionId inside files when filename differs
-	for (const filePath of allFiles) {
+	// Fallback: match embedded row.sessionId inside main session files when filename differs.
+	// Exclude subagent files here because their rows carry the parent's sessionId.
+	for (const filePath of mainFiles) {
 		try {
 			const rows = parseJsonl(readFileSync(filePath, "utf8"));
 			const hasSession = rows.some(

@@ -903,7 +903,7 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 			if (!sessionId.trim()) {
 				throw new ApiValidationError("sessionId is required");
 			}
-			const rawLevel = url.searchParams.get("level") ?? "chat";
+			const rawLevel = url.searchParams.get("level") ?? "agent_full";
 			if (!levelSet.has(rawLevel))
 				return json({ error: `Unknown detail level: ${rawLevel}` }, 400);
 			const key = `${harness}:${sessionId}`;

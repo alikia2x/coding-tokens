@@ -12,6 +12,7 @@ export type {
 	HarnessReportPayload,
 	HeatmapPayload,
 	KnownHarnessName,
+	LinkedSessionSummary,
 	ModelReportPayload,
 	OverviewPayload,
 	ProjectReportPayload,
@@ -33,4 +34,5 @@ export type {
 	TranscriptReadResult,
 	TranscriptRole,
 	TranscriptSession,
+	TranscriptSessionMeta,
 } from "./transcripts/shared";

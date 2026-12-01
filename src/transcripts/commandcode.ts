@@ -15,6 +15,7 @@ import {
 	cleanUserMessage,
 	contentBlocks,
 	inferFinalMessages,
+	isReasoningType,
 	newSession,
 	readJsonlFile,
 	type TranscriptReadResult,
@@ -54,6 +55,30 @@ export function readCommandCodeTranscripts(
 				// Older Command Code sessions may not have a metadata sidecar.
 			}
 			const sessionInfo = rows.find((row) => row.type === "session_info");
+			const parentSessionId =
+				textOrNull(header.parentSessionId) ??
+				textOrNull(header.parent_session_id) ??
+				textOrNull(metadata.parentSessionId) ??
+				textOrNull(metadata.parent_session_id);
+			const isSubagent =
+				header.isSubagent === true ||
+				header.origin === "subagent" ||
+				metadata.isSubagent === true ||
+				metadata.origin === "subagent" ||
+				Boolean(parentSessionId);
+			const subagentRole = isSubagent
+				? (textOrNull(header.subagentRole) ??
+					textOrNull(header.subagent_role) ??
+					textOrNull(metadata.subagentRole) ??
+					textOrNull(metadata.subagent_role))
+				: null;
+			const subagentType = isSubagent
+				? (textOrNull(header.subagentType) ??
+					textOrNull(header.subagent_type) ??
+					textOrNull(metadata.subagentType) ??
+					textOrNull(metadata.subagent_type) ??
+					"subagent")
+				: null;
 			const session = newSession(
 				"commandcode",
 				sessionId,
@@ -64,6 +89,14 @@ export function readCommandCodeTranscripts(
 					textOrNull(objectOrEmpty(sessionInfo).name) ??
 					textOrNull(header.title) ??
 					undefined,
+				isSubagent
+					? {
+							isSubagent: true,
+							...(parentSessionId ? { parentSessionId } : {}),
+							...(subagentRole ? { subagentRole } : {}),
+							...(subagentType ? { subagentType } : {}),
+						}
+					: undefined,
 			);
 			let turn = 0;
 			for (const [index, row] of rows.entries()) {
@@ -109,13 +142,32 @@ export function readCommandCodeTranscripts(
 					continue;
 				}
 				if (role === "assistant") {
+					const msgId = textOrNull(row.id) ?? `assistant-${index}`;
+					for (const [blockIdx, block] of blocks.entries()) {
+						if (!isReasoningType(typeOf(block))) continue;
+						const reasoningText = (
+							textOrNull(block.thinking) ??
+							textOrNull(block.text) ??
+							textOrNull(block.reasoning)
+						)?.trim();
+						if (!reasoningText) continue;
+						addItem(session, {
+							id: `${msgId}-thinking-${blockIdx}`,
+							turnId,
+							role: "assistant",
+							kind: "reasoning",
+							phase: "intermediate",
+							text: reasoningText,
+							timestamp,
+						});
+					}
 					const toolBlocks = blocks.filter(
 						(block) => typeOf(block) === "tool_use",
 					);
 					const assistantText = textFromContent(blocks);
 					if (assistantText)
 						addItem(session, {
-							id: textOrNull(row.id) ?? `assistant-${index}`,
+							id: msgId,
 							usageId: textOrNull(row.id) ?? undefined,
 							turnId,
 							role: "assistant",

@@ -19,9 +19,9 @@ import type {
 	SearchPayload,
 	SessionDetailLevel,
 	SessionDetailPayload,
+	SessionSummary,
 	SessionsPayload,
 	SessionsSearchPayload,
-	SessionSummary,
 	StatusPayload,
 } from "@shared/types";
 import type { ResolvedRange } from "./time-range";
@@ -242,7 +242,7 @@ export const api = {
 	sessionDetail: (
 		harness: string,
 		sessionId: string,
-		level: SessionDetailLevel,
+		level: SessionDetailLevel = "agent_full",
 	) =>
 		getJson<SessionDetailPayload>(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(

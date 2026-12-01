@@ -28,6 +28,33 @@ function ensureUsageRecordColumns(db: Database): void {
 	if (!cols.has("pricing_model")) {
 		db.exec("ALTER TABLE usage_records ADD COLUMN pricing_model TEXT;");
 	}
+	if (!cols.has("parent_session_id")) {
+		db.exec("ALTER TABLE usage_records ADD COLUMN parent_session_id TEXT;");
+	}
+	if (!cols.has("subagent_role")) {
+		db.exec("ALTER TABLE usage_records ADD COLUMN subagent_role TEXT;");
+	}
+	if (!cols.has("subagent_type")) {
+		db.exec("ALTER TABLE usage_records ADD COLUMN subagent_type TEXT;");
+	}
+
+	const catalogCols = new Set(
+		db
+			.query<{ name: string }, []>("PRAGMA table_info(session_catalog)")
+			.all()
+			.map((row) => row.name),
+	);
+	if (catalogCols.size > 0) {
+		if (!catalogCols.has("parent_session_id")) {
+			db.exec("ALTER TABLE session_catalog ADD COLUMN parent_session_id TEXT;");
+		}
+		if (!catalogCols.has("subagent_role")) {
+			db.exec("ALTER TABLE session_catalog ADD COLUMN subagent_role TEXT;");
+		}
+		if (!catalogCols.has("subagent_type")) {
+			db.exec("ALTER TABLE session_catalog ADD COLUMN subagent_type TEXT;");
+		}
+	}
 }
 
 export function openStoreDatabase(dbPath: string): StoreDatabase {
@@ -43,7 +70,7 @@ export function openStoreDatabase(dbPath: string): StoreDatabase {
 	const userVersion =
 		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
 			?.user_version ?? 0;
-	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 7) {
+	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 9) {
 		db.exec("PRAGMA journal_mode = WAL;");
 		runMigrations(db);
 		ensureUsageRecordColumns(db);
@@ -121,6 +148,9 @@ export function readHarnessRecords(
 				turn_id: string | null;
 				is_subagent: number;
 				is_review: number;
+				parent_session_id: string | null;
+				subagent_role: string | null;
+				subagent_type: string | null;
 				cwd: string | null;
 				model: string;
 				raw_model: string | null;
@@ -137,7 +167,8 @@ export function readHarnessRecords(
 			},
 			[HarnessName]
 		>(
-			`SELECT harness, session_id, message_id, turn_id, is_subagent, is_review, cwd, model,
+			`SELECT harness, session_id, message_id, turn_id, is_subagent, is_review,
+				parent_session_id, subagent_role, subagent_type, cwd, model,
 				raw_model, pricing_model, timestamp, input_tokens, output_tokens, cache_read_tokens,
 				cache_write_tokens, reasoning_tokens, cost_usd, raw_cost_usd, cost_estimated
 			FROM usage_records WHERE harness = ?`,
@@ -150,6 +181,11 @@ export function readHarnessRecords(
 		turnId: row.turn_id ?? undefined,
 		isSubagent: row.is_subagent === 1 || undefined,
 		isReview: row.is_review === 1 || undefined,
+		...(row.parent_session_id
+			? { parentSessionId: row.parent_session_id }
+			: {}),
+		...(row.subagent_role ? { subagentRole: row.subagent_role } : {}),
+		...(row.subagent_type ? { subagentType: row.subagent_type } : {}),
 		cwd: row.cwd,
 		model: row.model,
 		rawModel: row.raw_model ?? row.model,
@@ -240,10 +276,11 @@ export function replaceHarnessRecords(
 ): void {
 	const insert = db.prepare(
 		`INSERT OR REPLACE INTO usage_records (
-			harness, session_id, message_id, turn_id, is_subagent, is_review, cwd, model,
+			harness, session_id, message_id, turn_id, is_subagent, is_review,
+			parent_session_id, subagent_role, subagent_type, cwd, model,
 			raw_model, pricing_model, timestamp, input_tokens, output_tokens, cache_read_tokens,
 			cache_write_tokens, reasoning_tokens, cost_usd, raw_cost_usd, cost_estimated
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	const remove = db.prepare("DELETE FROM usage_records WHERE harness = ?");
 	const upsertState = db.prepare(
@@ -268,6 +305,9 @@ export function replaceHarnessRecords(
 				record.turnId ?? null,
 				record.isSubagent ? 1 : 0,
 				record.isReview ? 1 : 0,
+				record.parentSessionId ?? null,
+				record.subagentRole ?? null,
+				record.subagentType ?? null,
 				record.cwd,
 				record.model,
 				rawModel,
@@ -393,13 +433,17 @@ export function readCatalogMap(db: StoreDatabase): Map<string, SessionMeta> {
 				is_subagent: number;
 				is_review: number;
 				has_transcript: number;
+				parent_session_id: string | null;
+				subagent_role: string | null;
+				subagent_type: string | null;
 				source_kind: string | null;
 				source_path: string | null;
 			},
 			[]
 		>(
 			`SELECT harness, session_id, title, cwd, started_at, is_subagent,
-				is_review, has_transcript, source_kind, source_path
+				is_review, has_transcript, parent_session_id, subagent_role, subagent_type,
+				source_kind, source_path
 			FROM session_catalog`,
 		)
 		.all();
@@ -423,6 +467,9 @@ export function readCatalogMap(db: StoreDatabase): Map<string, SessionMeta> {
 			isSubagent: row.is_subagent === 1,
 			isReview: row.is_review === 1,
 			hasTranscript: row.has_transcript === 1,
+			parentSessionId: row.parent_session_id ?? null,
+			subagentRole: row.subagent_role ?? null,
+			subagentType: row.subagent_type ?? null,
 			source,
 		});
 	}
@@ -438,8 +485,9 @@ export function replaceHarnessCatalog(
 	const insert = db.prepare(
 		`INSERT OR REPLACE INTO session_catalog (
 			harness, session_id, title, cwd, started_at, is_subagent,
-			is_review, has_transcript, source_kind, source_path
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			is_review, has_transcript, parent_session_id, subagent_role, subagent_type,
+			source_kind, source_path
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	db.transaction(() => {
 		remove.run(harness);
@@ -454,6 +502,9 @@ export function replaceHarnessCatalog(
 				meta.isSubagent ? 1 : 0,
 				meta.isReview ? 1 : 0,
 				meta.hasTranscript ? 1 : 0,
+				meta.parentSessionId ?? null,
+				meta.subagentRole ?? null,
+				meta.subagentType ?? null,
 				meta.source?.kind ?? null,
 				meta.source?.path ?? null,
 			);
@@ -484,10 +535,11 @@ export function upsertHarnessSessionDelta(
 	);
 	const insertRecord = db.prepare(
 		`INSERT OR REPLACE INTO usage_records (
-			harness, session_id, message_id, turn_id, is_subagent, is_review, cwd, model,
+			harness, session_id, message_id, turn_id, is_subagent, is_review,
+			parent_session_id, subagent_role, subagent_type, cwd, model,
 			raw_model, pricing_model, timestamp, input_tokens, output_tokens, cache_read_tokens,
 			cache_write_tokens, reasoning_tokens, cost_usd, raw_cost_usd, cost_estimated
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	const deleteMsg = db.prepare(
 		"DELETE FROM session_messages WHERE harness = ? AND session_id = ?",
@@ -517,8 +569,9 @@ export function upsertHarnessSessionDelta(
 	const insertCatalog = db.prepare(
 		`INSERT OR REPLACE INTO session_catalog (
 			harness, session_id, title, cwd, started_at, is_subagent,
-			is_review, has_transcript, source_kind, source_path
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			is_review, has_transcript, parent_session_id, subagent_role, subagent_type,
+			source_kind, source_path
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	const deleteStamp = db.prepare(
 		"DELETE FROM session_file_stamps WHERE harness = ? AND session_id = ?",
@@ -559,6 +612,9 @@ export function upsertHarnessSessionDelta(
 				record.turnId ?? null,
 				record.isSubagent ? 1 : 0,
 				record.isReview ? 1 : 0,
+				record.parentSessionId ?? null,
+				record.subagentRole ?? null,
+				record.subagentType ?? null,
 				record.cwd,
 				record.model,
 				rawModel,
@@ -596,6 +652,9 @@ export function upsertHarnessSessionDelta(
 					meta.isSubagent ? 1 : 0,
 					meta.isReview ? 1 : 0,
 					meta.hasTranscript ? 1 : 0,
+					meta.parentSessionId ?? null,
+					meta.subagentRole ?? null,
+					meta.subagentType ?? null,
 					meta.source?.kind ?? null,
 					meta.source?.path ?? null,
 				);
@@ -638,10 +697,11 @@ export function replaceHarnessAll(
 	);
 	const insertRecord = db.prepare(
 		`INSERT OR REPLACE INTO usage_records (
-			harness, session_id, message_id, turn_id, is_subagent, is_review, cwd, model,
+			harness, session_id, message_id, turn_id, is_subagent, is_review,
+			parent_session_id, subagent_role, subagent_type, cwd, model,
 			raw_model, pricing_model, timestamp, input_tokens, output_tokens, cache_read_tokens,
 			cache_write_tokens, reasoning_tokens, cost_usd, raw_cost_usd, cost_estimated
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	const removeMessages = db.prepare(
 		"DELETE FROM session_messages WHERE harness = ?",
@@ -675,8 +735,9 @@ export function replaceHarnessAll(
 	const insertCatalog = db.prepare(
 		`INSERT OR REPLACE INTO session_catalog (
 			harness, session_id, title, cwd, started_at, is_subagent,
-			is_review, has_transcript, source_kind, source_path
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			is_review, has_transcript, parent_session_id, subagent_role, subagent_type,
+			source_kind, source_path
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	);
 	const upsertState = db.prepare(
 		`INSERT OR REPLACE INTO source_state
@@ -701,6 +762,9 @@ export function replaceHarnessAll(
 				record.turnId ?? null,
 				record.isSubagent ? 1 : 0,
 				record.isReview ? 1 : 0,
+				record.parentSessionId ?? null,
+				record.subagentRole ?? null,
+				record.subagentType ?? null,
 				record.cwd,
 				record.model,
 				rawModel,
@@ -752,6 +816,9 @@ export function replaceHarnessAll(
 				meta.isSubagent ? 1 : 0,
 				meta.isReview ? 1 : 0,
 				meta.hasTranscript ? 1 : 0,
+				meta.parentSessionId ?? null,
+				meta.subagentRole ?? null,
+				meta.subagentType ?? null,
 				meta.source?.kind ?? null,
 				meta.source?.path ?? null,
 			);

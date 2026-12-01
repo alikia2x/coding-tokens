@@ -17,6 +17,6 @@ export function readOpenCodeSingleTranscriptSync(
 ): TranscriptSession | null {
 	const dbPaths = getOpenCodeDbPaths(paths);
 	if (!dbPaths.length) return null;
-	const result = readOpenCodeTranscriptsSync(paths, new Set(dbPaths));
+	const result = readOpenCodeTranscripts(new Set(dbPaths), paths, sessionId);
 	return result.sessions.find((s) => s.sessionId === sessionId) ?? null;
 }

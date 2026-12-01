@@ -23,6 +23,8 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "codex rollout schema",
 				meta: "+1",
 				errorBadge: undefined,
+				detailKind: "search",
+				query: "codex rollout schema",
 			},
 		]);
 
@@ -40,6 +42,7 @@ describe("tool normalization across harnesses", () => {
 				target: "https://example.com/docs",
 				fullTarget: "https://example.com/docs",
 				errorBadge: undefined,
+				detailKind: "web",
 			},
 		]);
 
@@ -65,6 +68,11 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "bun test",
 				meta: undefined,
 				errorBadge: "exit 2",
+				detailKind: "command",
+				command: "bun test",
+				cwd: "/repo",
+				exitCode: 2,
+				outputPreview: "1 fail",
 			},
 		]);
 
@@ -89,6 +97,14 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "/Users/alice/repo/a.ts",
 				meta: undefined,
 				errorBadge: undefined,
+				detailKind: "file_edit",
+				filePath: "~/repo/a.ts",
+				diff: {
+					added: 1,
+					removed: 1,
+					targetPreview: "old",
+					replacementPreview: "new",
+				},
 			},
 			{
 				verb: "write",
@@ -97,6 +113,10 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "/Users/alice/repo/b.ts",
 				meta: undefined,
 				errorBadge: undefined,
+				detailKind: "file_write",
+				filePath: "~/repo/b.ts",
+				diff: { added: 1, removed: 0 },
+				contentPreview: "hello",
 			},
 		]);
 
@@ -137,6 +157,7 @@ describe("tool normalization across harnesses", () => {
 				target: "Inspect DB",
 				meta: "1/2",
 				errorBadge: undefined,
+				detailKind: "todo",
 			},
 		]);
 	});
@@ -156,6 +177,8 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "bun sqlite readonly",
 				meta: "+1",
 				errorBadge: undefined,
+				detailKind: "search",
+				query: "bun sqlite readonly",
 			},
 		]);
 
@@ -202,6 +225,9 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "old.ts",
 				meta: "delete",
 				errorBadge: undefined,
+				detailKind: "file_edit",
+				filePath: "old.ts",
+				diff: { added: 0, removed: 0 },
 			},
 		]);
 
@@ -218,6 +244,9 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "/home/dev/src/index.ts",
 				meta: "#L10-60",
 				errorBadge: undefined,
+				detailKind: "file_read",
+				filePath: "~/src/index.ts",
+				lineRange: "L10-60",
 			},
 		]);
 
@@ -259,6 +288,9 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "/Users/alice/project/main.ts",
 				meta: "#L1-40",
 				errorBadge: undefined,
+				detailKind: "file_read",
+				filePath: "~/project/main.ts",
+				lineRange: "L1-40",
 			},
 		]);
 
@@ -348,6 +380,7 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "turn0search0",
 				meta: undefined,
 				errorBadge: undefined,
+				detailKind: "web",
 			},
 			{
 				verb: "command",
@@ -356,6 +389,8 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "rg -n 'a|b' src/",
 				meta: undefined,
 				errorBadge: undefined,
+				detailKind: "command",
+				command: "rg -n 'a|b' src/",
 			},
 			{
 				verb: "mcp",
@@ -363,6 +398,7 @@ describe("tool normalization across harnesses", () => {
 				target: "context7 · query_docs",
 				meta: "Tooltip",
 				errorBadge: undefined,
+				detailKind: "mcp",
 			},
 		]);
 
@@ -460,6 +496,14 @@ describe("tool normalization across harnesses", () => {
 				fullTarget: "/Users/alice/app/server.ts",
 				meta: undefined,
 				errorBadge: undefined,
+				detailKind: "file_edit",
+				filePath: "~/app/server.ts",
+				diff: {
+					added: 1,
+					removed: 1,
+					targetPreview: "a",
+					replacementPreview: "b",
+				},
 			},
 		]);
 
@@ -556,5 +600,305 @@ describe("tool normalization across harnesses", () => {
 					" }".repeat(40),
 			}),
 		).not.toThrow();
+	});
+
+	test("populates structured fields for file_read, file_write, file_edit, search, list, and command", () => {
+		// file_read strips boilerplate header and caps contentPreview
+		const readOp = normalizeToolOperations(
+			{
+				name: "read_file",
+				input: {
+					Path: "/Users/alice/repo/src/index.ts",
+					StartLine: 1,
+					EndLine: 107,
+				},
+			},
+			{
+				text: "Created At: 2026-12-01\nCompleted At: 2026-12-01\nShowing lines 1-107 of 200\nexport const ok = true;\n",
+			},
+		)[0];
+		expect(readOp).toMatchObject({
+			verb: "read",
+			detailKind: "file_read",
+			filePath: "~/repo/src/index.ts",
+			lineRange: "L1-107",
+			contentPreview: "export const ok = true;",
+		});
+
+		// file_write counts added lines and captures contentPreview
+		const writeOp = normalizeToolOperations({
+			name: "Write",
+			input: {
+				file_path: "/Users/alice/repo/new.ts",
+				content: "const a = 1;\nconst b = 2;\n",
+			},
+		})[0];
+		expect(writeOp).toMatchObject({
+			verb: "write",
+			detailKind: "file_write",
+			filePath: "~/repo/new.ts",
+			diff: { added: 2, removed: 0 },
+			contentPreview: "const a = 1;\nconst b = 2;\n",
+		});
+
+		// file_edit computes LCS line diff for replace_file_content & MultiEdit
+		const replaceOp = normalizeToolOperations({
+			name: "replace_file_content",
+			input: {
+				TargetFile: "/Users/alice/repo/app.ts",
+				TargetContent: "line1\nline2\nline3",
+				ReplacementContent: "line1\nline2 updated\nline3\nline4",
+			},
+		})[0];
+		expect(replaceOp).toMatchObject({
+			verb: "edit",
+			detailKind: "file_edit",
+			filePath: "~/repo/app.ts",
+			diff: {
+				added: 2,
+				removed: 1,
+				targetPreview: "line1\nline2\nline3",
+				replacementPreview: "line1\nline2 updated\nline3\nline4",
+			},
+		});
+
+		const multiEditOp = normalizeToolOperations({
+			name: "MultiEdit",
+			input: {
+				file_path: "/Users/alice/repo/multi.ts",
+				edits: [
+					{ old_string: "a\nb", new_string: "a\nb2" },
+					{ old_string: "c", new_string: "d\ne" },
+				],
+			},
+		})[0];
+		expect(multiEditOp).toMatchObject({
+			verb: "edit",
+			detailKind: "file_edit",
+			filePath: "~/repo/multi.ts",
+			diff: {
+				added: 3,
+				removed: 2,
+				targetPreview: "a\nb\n---\nc",
+				replacementPreview: "a\nb2\n---\nd\ne",
+			},
+		});
+
+		// search & list populate detailKind: "search", query, scope, matchSummary
+		const grepOp = normalizeToolOperations(
+			{
+				name: "Grep",
+				input: { pattern: "sessionFamily", path: "/Users/alice/repo/server" },
+			},
+			{ text: "server/data/store.ts:1103" },
+		)[0];
+		expect(grepOp).toMatchObject({
+			verb: "search",
+			detailKind: "search",
+			query: "sessionFamily",
+			scope: "~/repo/server",
+			matchSummary: "server/data/store.ts:1103",
+		});
+
+		const listOp = normalizeToolOperations(
+			{
+				name: "list_dir",
+				input: { DirectoryPath: "/Users/alice/repo/src" },
+			},
+			{ text: "tools/\ntranscripts/" },
+		)[0];
+		expect(listOp).toMatchObject({
+			verb: "list",
+			detailKind: "search",
+			scope: "~/repo/src",
+			matchSummary: "tools/\ntranscripts/",
+		});
+
+		// command strips Codex Chunk ID/Wall time wrapper and parses exitCode 0
+		const codexCmdOp = normalizeToolOperations(
+			{
+				name: "exec_command",
+				input: { cmd: "bun test", workdir: "/Users/alice/repo" },
+			},
+			{
+				text: "Chunk ID: abc\nWall time: 0.4s\nProcess exited with code 0\nOutput:\nAll 5 tests passed\n",
+			},
+		)[0];
+		expect(codexCmdOp).toMatchObject({
+			verb: "command",
+			detailKind: "command",
+			command: "bun test",
+			cwd: "~/repo",
+			exitCode: 0,
+			outputPreview: "All 5 tests passed",
+			errorBadge: undefined,
+		});
+	});
+
+	test("extracts subagent sessionId, role, type, title, and capped prompt across harnesses", () => {
+		// AGY invoke_subagent
+		const agyInvoke = normalizeToolOperations(
+			{
+				name: "invoke_subagent",
+				input: {
+					Role: "Backend Engineer",
+					TypeName: "self",
+					Prompt: "X".repeat(500),
+				},
+			},
+			{
+				text: JSON.stringify({
+					conversationId: "96805e5a-d68e-43c6-8823-3e180c8b1bac",
+				}),
+			},
+		)[0];
+		expect(agyInvoke).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				sessionId: "96805e5a-d68e-43c6-8823-3e180c8b1bac",
+				role: "Backend Engineer",
+				type: "self",
+			},
+		});
+		expect(agyInvoke?.subagent?.prompt?.length).toBe(400);
+
+		// AGY swarm
+		const agySwarm = normalizeToolOperations(
+			{
+				name: "swarm",
+				input: {
+					action: "add",
+					name: "api-worker",
+					brief: "Build endpoints",
+				},
+			},
+			{
+				output: {
+					status: "added",
+					name: "api-worker",
+					conversation_id: "11112222-3333-4444-5555-666677778888",
+				},
+			},
+		)[0];
+		expect(agySwarm).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			target: "api-worker",
+			subagent: {
+				sessionId: "11112222-3333-4444-5555-666677778888",
+				role: "api-worker",
+				type: "swarm:add",
+				prompt: "Build endpoints",
+			},
+		});
+
+		// Codex spawn_agent + send_input
+		const codexSpawn = normalizeToolOperations(
+			{
+				name: "spawn_agent",
+				input: {
+					agent_type: "explorer",
+					message: "Audit onboarding",
+				},
+			},
+			{
+				output: JSON.stringify({
+					agent_id: "019f7924-118f-7911-b2ba-983804f056dc",
+					nickname: "Aquinas",
+				}),
+			},
+		)[0];
+		expect(codexSpawn).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				sessionId: "019f7924-118f-7911-b2ba-983804f056dc",
+				type: "explorer",
+				title: "Aquinas",
+				prompt: "Audit onboarding",
+			},
+		});
+
+		const codexSend = normalizeToolOperations({
+			name: "send_input",
+			input: {
+				id: "019f7924-118f-7911-b2ba-983804f056dc",
+				message: "Focus on auth",
+			},
+		})[0];
+		expect(codexSend?.subagent).toMatchObject({
+			sessionId: "019f7924-118f-7911-b2ba-983804f056dc",
+			prompt: "Focus on auth",
+		});
+
+		// OpenCode task (`task_id: ses_...`)
+		const openCodeTask = normalizeToolOperations(
+			{
+				name: "task",
+				input: {
+					subagent_type: "explore",
+					description: "Scan web directory",
+					prompt: "List files in apps/web",
+				},
+			},
+			{ text: "task_id: ses_abc123\nDone." },
+		)[0];
+		expect(openCodeTask).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				sessionId: "ses_abc123",
+				type: "explore",
+				title: "Scan web directory",
+				prompt: "List files in apps/web",
+			},
+		});
+
+		// DSH delegate_task
+		const dshDelegate = normalizeToolOperations(
+			{
+				name: "delegate_task",
+				input: {
+					role: "reviewer",
+					subagent_type: "delegate_task",
+					description: "Audit API endpoints",
+				},
+			},
+			{ output: { child_session_id: "child-2" } },
+		)[0];
+		expect(dshDelegate).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				sessionId: "child-2",
+				role: "reviewer",
+				type: "delegate_task",
+				title: "Audit API endpoints",
+			},
+		});
+
+		// Claude Agent
+		const claudeAgent = normalizeToolOperations(
+			{
+				name: "Agent",
+				input: {
+					subagent_type: "Explore",
+					description: "Search handlers",
+					prompt: "Find auth handlers",
+				},
+			},
+			{ text: "agentId: abc123\nFound auth.ts" },
+		)[0];
+		expect(claudeAgent).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				sessionId: "abc123",
+				type: "Explore",
+				title: "Search handlers",
+				prompt: "Find auth handlers",
+			},
+		});
 	});
 });

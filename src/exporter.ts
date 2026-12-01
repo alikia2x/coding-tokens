@@ -545,6 +545,16 @@ function renderItem(
 		return agentCallMarkdown(item, detail, includeTimestamps);
 	if (item.kind === "tool_result")
 		return toolResultMarkdown(item, detail, includeTimestamps, pairedCall);
+	if (item.kind === "reasoning") {
+		const body = (item.text ?? "").trimEnd();
+		if (!body) return null;
+		const metaSuffix = timestamp ? ` (${timestamp})` : "";
+		const quoted = body
+			.split("\n")
+			.map((line) => (line ? `> ${line}` : ">"))
+			.join("\n");
+		return `[REASONING]${metaSuffix}:\n${quoted}`;
+	}
 	const metaParts: string[] = [];
 	if (timestamp) metaParts.push(timestamp);
 	if (item.kind === "message" && item.role === "assistant" && usage.length) {

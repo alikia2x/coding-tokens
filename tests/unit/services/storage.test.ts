@@ -770,7 +770,7 @@ describe("Services: DefaultStorageService (Feature 7)", () => {
 			const version = upgraded
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(7);
+			expect(version).toBe(9);
 			const loaded = readHarnessRecords(upgraded, "codex");
 			expect(loaded).toHaveLength(2);
 			expect(loaded[0]?.rawModel).toBe("gpt-4o");
@@ -779,6 +779,44 @@ describe("Services: DefaultStorageService (Feature 7)", () => {
 			expect(loaded[1]?.rawCostUsd).toBeNull();
 		} finally {
 			upgraded.close();
+		}
+	});
+
+	test("F7-T1-10: Persists and reads subagent parentSessionId, subagentRole, and subagentType", async () => {
+		const storage = createStorageService({
+			dbPath: path.join(tmpRoot, "subagent-roundtrip.sqlite"),
+		});
+		await storage.init();
+		try {
+			await storage.saveUsageRecords([
+				{
+					harness: "codex",
+					sessionId: "sub-1",
+					messageId: "msg-sub-1",
+					isSubagent: true,
+					parentSessionId: "parent-1",
+					subagentRole: "explorer",
+					subagentType: "thread_spawn",
+					cwd: "/proj",
+					model: "gpt-5",
+					timestamp: 1000,
+					inputTokens: 10,
+					outputTokens: 5,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.01,
+					costEstimated: false,
+				},
+			]);
+			const rows = await storage.getUsageRecords({ sessionId: "sub-1" });
+			expect(rows).toHaveLength(1);
+			expect(rows[0]?.isSubagent).toBe(true);
+			expect(rows[0]?.parentSessionId).toBe("parent-1");
+			expect(rows[0]?.subagentRole).toBe("explorer");
+			expect(rows[0]?.subagentType).toBe("thread_spawn");
+		} finally {
+			await storage.close();
 		}
 	});
 });

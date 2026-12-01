@@ -18,8 +18,12 @@ import {
 import type { SessionDiscoveryItem } from "../types";
 import {
 	decodeClaudeProjectPath,
+	getClaudeParentSessionIdFromPath,
+	getClaudeProjectDirName,
 	getClaudeRoots,
 	getClaudeSessionFiles,
+	isClaudeSubagentFile,
+	readClaudeSubagentMetaSidecar,
 } from "./discovery";
 
 function estimateThinkingTokens(thinking: string): number {
@@ -50,10 +54,15 @@ export function readClaudeUsageSync(
 			const content = readFileSync(filePath, "utf8");
 			const rows = parseJsonl(content);
 			const defaultSessionId = path.basename(filePath, ".jsonl");
-			const projectDirName = path.basename(path.dirname(filePath));
+			const isSubagentFile = isClaudeSubagentFile(filePath);
+			const projectDirName = getClaudeProjectDirName(filePath);
 			let sessionCwd: string | null = decodeClaudeProjectPath(projectDirName);
-			const isSubagent =
-				filePath.includes("/subagents/") || filePath.includes("\\subagents\\");
+			const parentDirSessionId = isSubagentFile
+				? getClaudeParentSessionIdFromPath(filePath)
+				: null;
+			const sidecarMeta = isSubagentFile
+				? readClaudeSubagentMetaSidecar(filePath)
+				: { subagentRole: null, subagentType: null };
 
 			// Track seen message IDs and update in place so the final complete chunk wins
 			const seenMessages = new Map<
@@ -68,7 +77,28 @@ export function readClaudeUsageSync(
 			for (let i = 0; i < rows.length; i++) {
 				const row = objectOrEmpty(rows[i]);
 				const rowType = textOrNull(row.type) ?? "";
-				const sessionId = textOrNull(row.sessionId) ?? defaultSessionId;
+				const rowSessionId = textOrNull(row.sessionId);
+				const sessionId = isSubagentFile
+					? defaultSessionId
+					: (rowSessionId ?? defaultSessionId);
+				const isRowSubagent = isSubagentFile || row.isSidechain === true;
+				const parentSessionId = isSubagentFile
+					? ((rowSessionId && rowSessionId !== sessionId
+							? rowSessionId
+							: null) ?? parentDirSessionId)
+					: null;
+				const subagentRole = isRowSubagent
+					? (textOrNull(row.subagentRole) ??
+						textOrNull(row.slug) ??
+						sidecarMeta.subagentRole)
+					: null;
+				const subagentType = isRowSubagent
+					? (textOrNull(row.agentType) ??
+						textOrNull(row.subagentType) ??
+						textOrNull(row.subagent_type) ??
+						sidecarMeta.subagentType ??
+						"subagent")
+					: null;
 
 				if (row.cwd) {
 					sessionCwd = normalizedCwd(row.cwd) ?? sessionCwd;
@@ -149,7 +179,7 @@ export function readClaudeUsageSync(
 							sessionId,
 							messageId,
 							turnId: textOrNull(row.uuid) ?? undefined,
-							isSubagent: isSubagent || row.isSidechain === true,
+							isSubagent: isRowSubagent,
 							cwd: sessionCwd,
 							model,
 							timestamp,
@@ -163,6 +193,9 @@ export function readClaudeUsageSync(
 							cost: costUsd,
 						},
 					);
+					if (parentSessionId) record.parentSessionId = parentSessionId;
+					if (subagentRole) record.subagentRole = subagentRole;
+					if (subagentType) record.subagentType = subagentType;
 
 					if (prev) {
 						records[prev.index] = record;

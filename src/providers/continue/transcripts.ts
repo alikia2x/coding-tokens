@@ -6,9 +6,12 @@ import {
 	addItem,
 	addToolCall,
 	cleanUserMessage,
+	contentBlocks,
 	inferFinalMessages,
+	isReasoningType,
 	newSession,
 	textFromContent,
+	typeOf,
 } from "../../transcripts/shared";
 import type { TranscriptReadResult, TranscriptSession } from "../../types";
 import {
@@ -102,6 +105,25 @@ export function buildContinueSessionTranscript(
 				}
 			} else if (role === "assistant") {
 				const turnId = String(Math.max(1, turn));
+				const blocks = contentBlocks(content);
+				for (const [blockIdx, block] of blocks.entries()) {
+					if (!isReasoningType(typeOf(block))) continue;
+					const reasoningText = (
+						textOrNull(block.thinking) ??
+						textOrNull(block.text) ??
+						textOrNull(block.reasoning)
+					)?.trim();
+					if (!reasoningText) continue;
+					addItem(session, {
+						id: `${sessionId}:hist-thinking-${i}-${blockIdx}`,
+						turnId,
+						role: "assistant",
+						kind: "reasoning",
+						phase: "intermediate",
+						text: reasoningText,
+						timestamp: startedAt,
+					});
+				}
 				const asstText = textFromContent(content);
 				if (asstText) {
 					addItem(session, {
@@ -116,15 +138,28 @@ export function buildContinueSessionTranscript(
 				}
 			} else if (role === "thinking") {
 				const turnId = String(Math.max(1, turn));
-				const reasoningText = textFromContent(content);
+				const blocks = contentBlocks(content);
+				const blockReasoning = blocks
+					.filter((b) => isReasoningType(typeOf(b)))
+					.map(
+						(b) =>
+							textOrNull(b.thinking) ??
+							textOrNull(b.text) ??
+							textOrNull(b.reasoning) ??
+							"",
+					)
+					.filter(Boolean)
+					.join("\n");
+				const reasoningText = (
+					blockReasoning || textFromContent(content)
+				).trim();
 				if (reasoningText) {
 					addItem(session, {
 						id: `${sessionId}:hist-thinking-${i}`,
 						turnId,
 						role: "assistant",
-						kind: "message",
+						kind: "reasoning",
 						phase: "intermediate",
-						status: "reasoning",
 						text: reasoningText,
 						timestamp: startedAt,
 					});
