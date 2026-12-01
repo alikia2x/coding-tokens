@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+
+- Removed the unselectable Auto option from the Explore interval selector and stopped falling back to legacy persisted Explore interval settings so changing the active date range always adapts the interval automatically (`hour`, `day`, `month`).
+
 ## [0.7.0] - 2026-12-01
 
 ### Added
