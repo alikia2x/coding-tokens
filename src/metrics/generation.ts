@@ -3,7 +3,7 @@ import type {
 	TurnSummary,
 	UsageRecord,
 } from "../../shared/types";
-import { pairToolItems } from "../tools/normalize";
+import { type PairedTool, pairToolItems } from "../tools/normalize";
 import type { TranscriptItem, TranscriptSession } from "../transcripts/shared";
 
 export const MAX_STEP_GAP_MS = 10 * 60 * 1000;
@@ -98,15 +98,27 @@ export function mergeIntervals(intervals: Array<[number, number]>): number {
 	return total;
 }
 
+function isSortedByOrder(items: readonly TranscriptItem[]): boolean {
+	for (let i = 1; i < items.length; i += 1) {
+		if ((items[i]?.order ?? 0) < (items[i - 1]?.order ?? 0)) return false;
+	}
+	return true;
+}
+
 export function computeToolCallDurations(
 	items: readonly TranscriptItem[],
+	precomputedPairs?: readonly PairedTool<TranscriptItem>[],
 ): Map<TranscriptItem, number> {
 	const durations = new Map<TranscriptItem, number>();
-	const sortedItems = [...items].sort(
-		(left, right) => left.order - right.order,
-	);
+	let pairs = precomputedPairs;
+	if (!pairs) {
+		const ordered = isSortedByOrder(items)
+			? items
+			: [...items].sort((left, right) => left.order - right.order);
+		pairs = pairToolItems(ordered);
+	}
 
-	for (const pair of pairToolItems(sortedItems)) {
+	for (const pair of pairs) {
 		if (pair.call.kind !== "tool_call") continue;
 		const start = pair.call.timestamp;
 		if (start === null || !Number.isFinite(start)) continue;
@@ -191,12 +203,16 @@ export function computeSessionGenerationMetrics(
 	session: TranscriptSession,
 	records: readonly UsageRecord[],
 	turns: readonly TurnSummary[],
+	precomputedPairs?: readonly PairedTool<TranscriptItem>[],
 ): {
 	turns: TurnSummary[];
 	toolDurations: Map<TranscriptItem, number>;
 	metrics: GenerationMetrics;
 } {
-	const toolDurations = computeToolCallDurations(session.items);
+	const toolDurations = computeToolCallDurations(
+		session.items,
+		precomputedPairs,
+	);
 	const knownTurns = new Set(session.items.map((item) => item.turnId));
 	const users = session.items.filter(
 		(item) => item.role === "user" && item.kind === "message",

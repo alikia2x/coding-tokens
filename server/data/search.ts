@@ -354,6 +354,10 @@ function toSearchSession(
 	};
 }
 
+export interface SearchOptions {
+	includeInternal?: boolean;
+}
+
 export function sessionSearchMatches(
 	raw: string,
 	range: { from: number | null; until: number | null } = {
@@ -361,9 +365,14 @@ export function sessionSearchMatches(
 		until: null,
 	},
 	source: SearchDataSource = defaultSearchSource,
+	options: SearchOptions = {},
 ): SessionsSearchPayload {
 	const query = parseSearchQuery(raw);
-	const sessions = source.sessionSummaries(range);
+	const allSessions = source.sessionSummaries(range);
+	const includeInternal = options.includeInternal === true;
+	const sessions = includeInternal
+		? allSessions
+		: allSessions.filter((session) => !session.isSubagent && !session.isReview);
 	if (isEmptySearch(query)) {
 		return {
 			query: raw,
@@ -415,10 +424,15 @@ export function searchPayload(
 	raw: string,
 	limit = 8,
 	source: SearchDataSource = defaultSearchSource,
+	options: SearchOptions = {},
 ): SearchPayload {
 	const query = parseSearchQuery(raw);
 	const records = source.allRecords();
-	const sessions = source.sessionSummaries({ from: null, until: null });
+	const allSessions = source.sessionSummaries({ from: null, until: null });
+	const includeInternal = options.includeInternal === true;
+	const sessions = includeInternal
+		? allSessions
+		: allSessions.filter((session) => !session.isSubagent && !session.isReview);
 	const candidateBodies = loadCandidateBodies(sessions, query, source);
 	const matchedSessions = sessions
 		.map((session) => {

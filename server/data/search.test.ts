@@ -21,6 +21,8 @@ import { store } from "./store";
 
 const SESSION_A = "00000000-0000-4000-8000-000000000101";
 const SESSION_B = "00000000-0000-4000-8000-000000000102";
+const SESSION_SUB = "00000000-0000-4000-8000-000000000103";
+const SESSION_REV = "00000000-0000-4000-8000-000000000104";
 
 const sampleSession: SearchableSession = {
 	title: "Build dashboard filtering",
@@ -45,6 +47,9 @@ function writeCodexRollout(
 		timestamp: string;
 		userText: string;
 		assistantText: string;
+		threadSource?: string;
+		source?: unknown;
+		parentSessionId?: string;
 	},
 ): void {
 	const filePath = path.join(codexHome, "sessions", "2026", "05", "01", name);
@@ -55,9 +60,13 @@ function writeCodexRollout(
 			type: "session_meta",
 			payload: {
 				id: options.sessionId,
-				session_id: options.sessionId,
+				session_id: options.parentSessionId ?? options.sessionId,
 				timestamp: options.timestamp,
 				cwd: options.cwd,
+				...(options.threadSource
+					? { thread_source: options.threadSource }
+					: {}),
+				...(options.source ? { source: options.source } : {}),
 			},
 		},
 		{
@@ -118,6 +127,7 @@ async function withIsolatedStore(
 	mkdirSync(emptyDir, { recursive: true });
 
 	const envKeys = [
+		"HOME",
 		"CODEX_HOME",
 		"DSH_HOME",
 		"OPENCODE_DATA_DIR",
@@ -125,12 +135,21 @@ async function withIsolatedStore(
 		"COMMANDCODE_HOME",
 		"T3_USER_DATA_DIR",
 		"ANTIGRAVITY_HOME",
+		"CLAUDE_CONFIG_DIR",
+		"AIDER_HOME",
+		"GOOSE_PATH_ROOT",
+		"OPENHANDS_DIR",
+		"OPENHANDS_CONVERSATIONS_DIR",
+		"XDG_CONFIG_HOME",
+		"XDG_DATA_HOME",
+		"XDG_CACHE_HOME",
 	] as const;
 	const savedEnv = new Map<string, string | undefined>();
 	for (const key of envKeys) savedEnv.set(key, process.env[key]);
 	const savedDbPath = store.databasePath();
 
 	try {
+		process.env.HOME = emptyDir;
 		process.env.CODEX_HOME = codexHome;
 		process.env.DSH_HOME = emptyDir;
 		process.env.OPENCODE_DATA_DIR = emptyDir;
@@ -138,6 +157,14 @@ async function withIsolatedStore(
 		process.env.COMMANDCODE_HOME = emptyDir;
 		process.env.T3_USER_DATA_DIR = emptyDir;
 		process.env.ANTIGRAVITY_HOME = emptyDir;
+		process.env.CLAUDE_CONFIG_DIR = emptyDir;
+		process.env.AIDER_HOME = emptyDir;
+		process.env.GOOSE_PATH_ROOT = emptyDir;
+		process.env.OPENHANDS_DIR = emptyDir;
+		process.env.OPENHANDS_CONVERSATIONS_DIR = emptyDir;
+		process.env.XDG_CONFIG_HOME = emptyDir;
+		process.env.XDG_DATA_HOME = emptyDir;
+		process.env.XDG_CACHE_HOME = emptyDir;
 
 		setup({ codexHome, emptyDir });
 		store.configure({ dbPath });
@@ -556,6 +583,157 @@ describe("indexed full-text & entity search integration", () => {
 				expect(globalRes.status).toBe(200);
 				const globalBody = (await globalRes.json()) as SearchPayload;
 				expect(globalBody.models.length).toBeGreaterThan(0);
+			},
+		);
+	});
+
+	test("excludes isSubagent and isReview sessions by default and includes them when includeInternal is enabled", async () => {
+		await withIsolatedStore(
+			({ codexHome }) => {
+				writeCodexRollout(
+					codexHome,
+					`rollout-2026-05-01T10-00-00-${SESSION_A}.jsonl`,
+					{
+						sessionId: SESSION_A,
+						cwd: "/tmp/workspace/internal-filter-demo",
+						model: "gpt-5.4",
+						timestamp: "2026-05-01T10:00:00.000Z",
+						userText: "Coordinate hyperdrive calibration check",
+						assistantText: "Main session completed hyperdrive calibration.",
+					},
+				);
+				writeCodexRollout(
+					codexHome,
+					`rollout-2026-05-01T10-05-00-${SESSION_SUB}.jsonl`,
+					{
+						sessionId: SESSION_SUB,
+						parentSessionId: SESSION_A,
+						cwd: "/tmp/workspace/internal-filter-demo",
+						model: "gpt-5.4",
+						timestamp: "2026-05-01T10:05:00.000Z",
+						userText: "Run subagent hyperdrive diagnostics",
+						assistantText: "Subagent verified hyperdrive diagnostics.",
+						threadSource: "subagent",
+						source: {
+							subagent: {
+								thread_spawn: {
+									parent_thread_id: SESSION_A,
+									depth: 1,
+									agent_role: "explorer",
+								},
+							},
+						},
+					},
+				);
+				writeCodexRollout(
+					codexHome,
+					`rollout-2026-05-01T10-10-00-${SESSION_REV}.jsonl`,
+					{
+						sessionId: SESSION_REV,
+						parentSessionId: SESSION_A,
+						cwd: "/tmp/workspace/internal-filter-demo",
+						model: "gpt-5.4",
+						timestamp: "2026-05-01T10:10:00.000Z",
+						userText: "Review hyperdrive safety invariants",
+						assistantText: "Guardian review approved hyperdrive safety.",
+						threadSource: "guardian_review",
+						source: { subagent: "guardian_review" },
+					},
+				);
+			},
+			async () => {
+				// Direct helper default exclusion
+				expect(
+					searchPayload("hyperdrive").sessions.map((s) => s.sessionId),
+				).toEqual([SESSION_A]);
+				expect(sessionSearchMatches("hyperdrive").keys).toEqual([
+					`codex:${SESSION_A}`,
+				]);
+				expect(sessionSearchMatches("harness:codex").keys).toEqual([
+					`codex:${SESSION_A}`,
+				]);
+				expect(
+					sessionSearchMatches("").keys.filter((k) => k.startsWith("codex:")),
+				).toEqual([`codex:${SESSION_A}`]);
+
+				// Direct helper opt-in inclusion
+				const allGlobal = searchPayload("hyperdrive", 8, undefined, {
+					includeInternal: true,
+				});
+				expect(allGlobal.sessions.map((s) => s.sessionId).sort()).toEqual(
+					[SESSION_A, SESSION_SUB, SESSION_REV].sort(),
+				);
+				const allKeys = sessionSearchMatches(
+					"hyperdrive",
+					undefined,
+					undefined,
+					{
+						includeInternal: true,
+					},
+				);
+				expect(allKeys.keys.sort()).toEqual(
+					[
+						`codex:${SESSION_A}`,
+						`codex:${SESSION_SUB}`,
+						`codex:${SESSION_REV}`,
+					].sort(),
+				);
+
+				// HTTP GET /api/search default vs includeInternal=1/true/0
+				for (const pathQuery of [
+					"/api/search?q=hyperdrive",
+					"/api/search?q=hyperdrive&includeInternal=0",
+					"/api/search?q=hyperdrive&includeInternal=false",
+				]) {
+					const url = new URL(`http://localhost${pathQuery}`);
+					const res = await handleApi(new Request(url), url);
+					expect(res.status).toBe(200);
+					const body = (await res.json()) as SearchPayload;
+					expect(body.sessions.map((s) => s.sessionId)).toEqual([SESSION_A]);
+				}
+
+				for (const pathQuery of [
+					"/api/search?q=hyperdrive&includeInternal=1",
+					"/api/search?q=hyperdrive&includeInternal=true",
+				]) {
+					const url = new URL(`http://localhost${pathQuery}`);
+					const res = await handleApi(new Request(url), url);
+					expect(res.status).toBe(200);
+					const body = (await res.json()) as SearchPayload;
+					expect(body.sessions.map((s) => s.sessionId).sort()).toEqual(
+						[SESSION_A, SESSION_SUB, SESSION_REV].sort(),
+					);
+				}
+
+				// HTTP GET /api/sessions/search default vs includeInternal=1/true/0
+				for (const pathQuery of [
+					"/api/sessions/search?q=hyperdrive",
+					"/api/sessions/search?q=hyperdrive&includeInternal=0",
+					"/api/sessions/search?q=hyperdrive&includeInternal=false",
+				]) {
+					const url = new URL(`http://localhost${pathQuery}`);
+					const res = await handleApi(new Request(url), url);
+					expect(res.status).toBe(200);
+					const body = (await res.json()) as SessionsSearchPayload;
+					expect(body.keys).toEqual([`codex:${SESSION_A}`]);
+				}
+
+				for (const pathQuery of [
+					"/api/sessions/search?q=hyperdrive&includeInternal=1",
+					"/api/sessions/search?q=hyperdrive&includeInternal=true",
+				]) {
+					const url = new URL(`http://localhost${pathQuery}`);
+					const res = await handleApi(new Request(url), url);
+					expect(res.status).toBe(200);
+					const body = (await res.json()) as SessionsSearchPayload;
+					expect(body.keys.sort()).toEqual(
+						[
+							`codex:${SESSION_A}`,
+							`codex:${SESSION_SUB}`,
+							`codex:${SESSION_REV}`,
+						].sort(),
+					);
+				}
 			},
 		);
 	});

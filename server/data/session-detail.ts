@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import type {
 	DetailItem,
 	GenerationMetrics,
@@ -12,14 +12,12 @@ import type {
 	UsageTotals,
 } from "@shared/types";
 import { HARNESS_LABELS } from "@shared/types";
-import {
-	computeSessionGenerationMetrics,
-	turnForRecord,
-} from "../../src/metrics/generation";
+import { computeSessionGenerationMetrics } from "../../src/metrics/generation";
 import { defaultPlatformPathService } from "../../src/platform/paths";
 import { defaultHarnessRegistry } from "../../src/providers/registry";
 import {
 	normalizeToolOperations,
+	type PairedTool,
 	pairToolItems,
 	type ToolNormalizeContext,
 	type ToolResultLike,
@@ -31,6 +29,7 @@ import {
 	type TranscriptItem,
 	type TranscriptSession,
 } from "../../src/transcripts";
+import type { SessionMeta } from "./catalog";
 import { projectNameFor, store } from "./store";
 import {
 	appendAll,
@@ -44,6 +43,105 @@ import {
 const MAX_MESSAGE = 100_000;
 const MAX_TOOL_INPUT = 16_000;
 const MAX_TOOL_OUTPUT = 16_000;
+const MAX_DETAIL_CACHE_ENTRIES = 12;
+const MAX_TRANSCRIPT_CACHE_ENTRIES = 6;
+const EMPTY_LIMIT = { text: null, truncated: false } as const;
+
+interface CachedTranscriptEntry {
+	result: SessionTranscriptResult;
+	dbPath: string;
+	stateVersion: number;
+	indexedAt: number | null;
+	sourcePaths: string[];
+	sourceStamp: string;
+}
+
+interface CachedDetailEntry {
+	payload: SessionDetailPayload;
+	dbPath: string;
+	stateVersion: number;
+	indexedAt: number | null;
+	sourcePaths: string[];
+	sourceStamp: string;
+	isLive: boolean;
+}
+
+const detailCache = new Map<string, CachedDetailEntry>();
+const transcriptCache = new Map<string, CachedTranscriptEntry>();
+
+function touchLruEntry<V>(
+	map: Map<string, V>,
+	cacheKey: string,
+	value: V,
+	max: number,
+): void {
+	if (map.has(cacheKey)) {
+		map.delete(cacheKey);
+	} else if (map.size >= max) {
+		const oldest = map.keys().next().value;
+		if (oldest !== undefined) map.delete(oldest);
+	}
+	map.set(cacheKey, value);
+}
+
+function statSignature(filePath: string): string {
+	try {
+		const st = statSync(filePath);
+		return `${st.mtimeMs}:${st.size}`;
+	} catch {
+		return "missing";
+	}
+}
+
+function computeSourceStamp(sourcePaths: readonly string[]): string {
+	if (sourcePaths.length === 0) return "";
+	const parts: string[] = [];
+	for (const filePath of sourcePaths) {
+		parts.push(`${filePath}:${statSignature(filePath)}`);
+		if (/\.(?:db|sqlite|vscdb)$/iu.test(filePath)) {
+			const wal = statSignature(`${filePath}-wal`);
+			if (wal !== "missing") parts.push(`wal:${wal}`);
+			const shm = statSignature(`${filePath}-shm`);
+			if (shm !== "missing") parts.push(`shm:${shm}`);
+		}
+	}
+	return parts.join("|");
+}
+
+function isRegularFileSync(filePath: string): boolean {
+	try {
+		return statSync(filePath).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Invalidates cached session detail payloads and transcripts.
+ * When `key` is provided, clears entries for that session and any parent
+ * session referencing it as a child; otherwise clears the entire cache.
+ */
+export function invalidateSessionDetailCache(key?: string): void {
+	if (!key) {
+		detailCache.clear();
+		transcriptCache.clear();
+		return;
+	}
+	transcriptCache.delete(key);
+	const prefix = `${key}:`;
+	for (const [cacheKey, entry] of detailCache) {
+		if (
+			cacheKey.startsWith(prefix) ||
+			entry.payload.childSessions?.some((child) => child.key === key)
+		) {
+			detailCache.delete(cacheKey);
+		}
+	}
+}
+
+export function getSessionDetailCacheSize(): number {
+	return detailCache.size;
+}
 
 interface DetailLimits {
 	message: number;
@@ -93,11 +191,11 @@ function payloadText(value: unknown): string | null {
 	}
 }
 
-function pairedResultsByCall(
-	items: readonly TranscriptItem[],
+function pairedResultsByCallFromPairs(
+	pairs: readonly PairedTool<TranscriptItem>[],
 ): Map<TranscriptItem, ToolResultLike> {
 	const map = new Map<TranscriptItem, ToolResultLike>();
-	for (const pair of pairToolItems(items)) {
+	for (const pair of pairs) {
 		if (pair.call.kind !== "tool_call" || !pair.results.length) continue;
 		const last = pair.results.at(-1);
 		if (pair.results.length === 1 && last) {
@@ -122,26 +220,28 @@ function pairedResultsByCall(
 
 function detailItem(
 	item: TranscriptItem,
-	level: SessionDetailLevel,
+	limits: DetailLimits,
 	pairedResult?: ToolResultLike,
 	durationMs?: number | null,
 	normalizeContext?: ToolNormalizeContext,
 ): DetailItem {
-	const limits = limitsForLevel(level);
-	const unwrappedOutput =
-		item.kind === "tool_result"
+	const needsOutputText =
+		limits.output > 0 || item.text === undefined || item.text === null;
+	const unwrappedOutput = needsOutputText
+		? item.kind === "tool_result"
 			? unwrapToolOutput(item.output, item.text)
-			: payloadText(item.output);
+			: payloadText(item.output)
+		: null;
 
 	const text = limit(item.text ?? unwrappedOutput, limits.message);
 	const input =
 		limits.input > 0
 			? limit(payloadText(item.input), limits.input)
-			: { text: null, truncated: false };
+			: EMPTY_LIMIT;
 	const output =
 		limits.output > 0
 			? limit(unwrappedOutput ?? item.text ?? null, limits.output)
-			: { text: null, truncated: false };
+			: EMPTY_LIMIT;
 
 	let operations: DetailItem["operations"];
 	if (item.kind === "tool_call") {
@@ -175,30 +275,80 @@ function detailItem(
 	};
 }
 
+interface TimedTurnEntry {
+	timestamp: number;
+	turnId: string;
+}
+
+function latestUserTurnAtOrBefore(
+	sortedUsers: readonly TimedTurnEntry[],
+	timestamp: number,
+): string | null {
+	let lo = 0;
+	let hi = sortedUsers.length - 1;
+	let best = -1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		const entry = sortedUsers[mid];
+		if (!entry) break;
+		if (entry.timestamp <= timestamp) {
+			best = mid;
+			lo = mid + 1;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return best >= 0 ? (sortedUsers[best]?.turnId ?? null) : null;
+}
+
 function buildTurns(
 	session: TranscriptSession,
 	records: UsageRecord[],
 ): TurnSummary[] {
 	const knownTurns = new Set<string>();
-	const users: TranscriptItem[] = [];
+	const timedUsers: TimedTurnEntry[] = [];
+	let fallbackUserTurnId: string | null = null;
 	const order = new Map<string, number>();
 	const itemsByTurn = new Map<string, TranscriptItem[]>();
 	for (const item of session.items) {
 		knownTurns.add(item.turnId);
 		if (item.role === "user" && item.kind === "message") {
-			users.push(item);
+			fallbackUserTurnId = item.turnId;
+			if (item.timestamp !== null && Number.isFinite(item.timestamp)) {
+				timedUsers.push({ timestamp: item.timestamp, turnId: item.turnId });
+			}
 		}
 		if (!order.has(item.turnId)) order.set(item.turnId, item.order);
-		const list = itemsByTurn.get(item.turnId) ?? [];
+		let list = itemsByTurn.get(item.turnId);
+		if (!list) {
+			list = [];
+			itemsByTurn.set(item.turnId, list);
+		}
 		list.push(item);
-		itemsByTurn.set(item.turnId, list);
 	}
+	if (timedUsers.length > 1) {
+		timedUsers.sort((a, b) => a.timestamp - b.timestamp);
+	}
+	const fallbackTurnId = fallbackUserTurnId ?? "untracked";
 	const grouped = new Map<string, UsageRecord[]>();
 	for (const record of records) {
-		const turnId = turnForRecord(record, users, knownTurns);
-		const list = grouped.get(turnId) ?? [];
+		let turnId: string;
+		if (record.turnId && knownTurns.has(record.turnId)) {
+			turnId = record.turnId;
+		} else if (record.timestamp !== null && timedUsers.length > 0) {
+			turnId =
+				latestUserTurnAtOrBefore(timedUsers, record.timestamp) ??
+				record.turnId ??
+				fallbackTurnId;
+		} else {
+			turnId = record.turnId ?? fallbackTurnId;
+		}
+		let list = grouped.get(turnId);
+		if (!list) {
+			list = [];
+			grouped.set(turnId, list);
+		}
 		list.push(record);
-		grouped.set(turnId, list);
 	}
 	const turnIds = [...new Set([...order.keys(), ...grouped.keys()])].sort(
 		(left, right) => (order.get(left) ?? 1e9) - (order.get(right) ?? 1e9),
@@ -216,6 +366,14 @@ function buildTurns(
 			recordBounds && itemBounds
 				? Math.max(recordBounds.max, itemBounds.max)
 				: (recordBounds?.max ?? itemBounds?.max ?? null);
+		const models: string[] = [];
+		const seenModels = new Set<string>();
+		for (const record of turnRecords) {
+			if (!seenModels.has(record.model)) {
+				seenModels.add(record.model);
+				models.push(record.model);
+			}
+		}
 		return {
 			id: turnId,
 			index,
@@ -223,7 +381,7 @@ function buildTurns(
 			endedAt,
 			requests: turnRecords.length,
 			totals: summarizeSessionRecords(turnRecords),
-			models: [...new Set(turnRecords.map((record) => record.model))],
+			models,
 		};
 	});
 }
@@ -246,20 +404,45 @@ function sessionStats(
 	turns: TurnSummary[],
 	metrics?: GenerationMetrics,
 ): SessionStats {
-	const calls = session.items.filter((item) => item.kind === "tool_call");
+	let toolCalls = 0;
+	let commandCalls = 0;
+	let readCalls = 0;
+	let writeCalls = 0;
+	let otherCalls = 0;
+	for (const item of session.items) {
+		if (item.kind !== "tool_call") continue;
+		toolCalls += 1;
+		switch (item.category) {
+			case "command":
+				commandCalls += 1;
+				break;
+			case "read":
+				readCalls += 1;
+				break;
+			case "write":
+				writeCalls += 1;
+				break;
+			case "other":
+				otherCalls += 1;
+				break;
+		}
+	}
 	const byModel = new Map<string, UsageRecord[]>();
 	for (const record of records) {
-		const list = byModel.get(record.model) ?? [];
+		let list = byModel.get(record.model);
+		if (!list) {
+			list = [];
+			byModel.set(record.model, list);
+		}
 		list.push(record);
-		byModel.set(record.model, list);
 	}
 	return {
 		turns: turns.length,
-		toolCalls: calls.length,
-		commandCalls: calls.filter((item) => item.category === "command").length,
-		readCalls: calls.filter((item) => item.category === "read").length,
-		writeCalls: calls.filter((item) => item.category === "write").length,
-		otherCalls: calls.filter((item) => item.category === "other").length,
+		toolCalls,
+		commandCalls,
+		readCalls,
+		writeCalls,
+		otherCalls,
 		models: [...byModel.entries()]
 			.map(([model, modelRecords]) => ({
 				model,
@@ -287,21 +470,28 @@ function computeFamilyTotals(
 	return { subagentTotals, combinedTotals };
 }
 
-function resolveCatalogSessionForSubagent(
-	sid: string,
-	parentHarness: HarnessName,
-	childById: ReadonlyMap<string, LinkedSessionSummary>,
-): {
+interface ResolvedSubagentCatalogEntry {
 	sessionId: string;
 	harness: HarnessName;
 	title: string;
 	subagentRole?: string | null;
 	subagentType?: string | null;
 	fromChild: boolean;
-} | null {
+}
+
+function resolveCatalogSessionForSubagent(
+	sid: string,
+	parentHarness: HarnessName,
+	childById: ReadonlyMap<string, LinkedSessionSummary>,
+	getCatalogBySessionId: () => ReadonlyMap<string, SessionMeta>,
+	resolvedCache: Map<string, ResolvedSubagentCatalogEntry | null>,
+): ResolvedSubagentCatalogEntry | null {
+	if (resolvedCache.has(sid)) {
+		return resolvedCache.get(sid) ?? null;
+	}
 	const childMatch = childById.get(sid) ?? childById.get(`agent-${sid}`);
 	if (childMatch) {
-		return {
+		const hit: ResolvedSubagentCatalogEntry = {
 			sessionId: childMatch.sessionId,
 			harness: childMatch.harness,
 			title: childMatch.title,
@@ -309,6 +499,8 @@ function resolveCatalogSessionForSubagent(
 			subagentType: childMatch.subagentType,
 			fromChild: true,
 		};
+		resolvedCache.set(sid, hit);
+		return hit;
 	}
 
 	const entry =
@@ -319,7 +511,7 @@ function resolveCatalogSessionForSubagent(
 			from: null,
 			until: null,
 		});
-		return {
+		const hit: ResolvedSubagentCatalogEntry = {
 			sessionId: summary.sessionId,
 			harness: summary.harness,
 			title: summary.title,
@@ -327,26 +519,31 @@ function resolveCatalogSessionForSubagent(
 			subagentType: summary.subagentType,
 			fromChild: false,
 		};
+		resolvedCache.set(sid, hit);
+		return hit;
 	}
 
-	for (const meta of store.catalogEntries().values()) {
-		if (meta.sessionId === sid || meta.sessionId === `agent-${sid}`) {
-			const summary = store.summarize(
-				meta,
-				store.sessionEntry(meta.key)?.records ?? [],
-				{ from: null, until: null },
-			);
-			return {
-				sessionId: summary.sessionId,
-				harness: summary.harness,
-				title: summary.title,
-				subagentRole: summary.subagentRole,
-				subagentType: summary.subagentType,
-				fromChild: false,
-			};
-		}
+	const bySessionId = getCatalogBySessionId();
+	const meta = bySessionId.get(sid) ?? bySessionId.get(`agent-${sid}`);
+	if (meta) {
+		const summary = store.summarize(
+			meta,
+			store.sessionEntry(meta.key)?.records ?? [],
+			{ from: null, until: null },
+		);
+		const hit: ResolvedSubagentCatalogEntry = {
+			sessionId: summary.sessionId,
+			harness: summary.harness,
+			title: summary.title,
+			subagentRole: summary.subagentRole,
+			subagentType: summary.subagentType,
+			fromChild: false,
+		};
+		resolvedCache.set(sid, hit);
+		return hit;
 	}
 
+	resolvedCache.set(sid, null);
 	return null;
 }
 
@@ -385,18 +582,44 @@ function linkSubagentOperations(
 		childById.set(child.sessionId, child);
 	}
 	const claimedChildIds = new Set<string>();
+	const resolvedCache = new Map<string, ResolvedSubagentCatalogEntry | null>();
+	let catalogBySessionId: Map<string, SessionMeta> | null = null;
+	const getCatalogBySessionId = () => {
+		if (!catalogBySessionId) {
+			catalogBySessionId = new Map<string, SessionMeta>();
+			for (const meta of store.catalogEntries().values()) {
+				if (!catalogBySessionId.has(meta.sessionId)) {
+					catalogBySessionId.set(meta.sessionId, meta);
+				}
+			}
+		}
+		return catalogBySessionId;
+	};
 
-	// Pass 1: link subagent tool calls that already extracted an explicit sessionId.
+	const unlinkedSpawns: Array<{
+		item: DetailItem;
+		op: NonNullable<DetailItem["operations"]>[number];
+	}> = [];
+
+	// Pass 1: link subagent tool calls that already extracted an explicit sessionId,
+	// and collect unlinked spawn ops for Pass 2 in the same walk.
 	for (const item of items) {
 		if (!item.operations?.length) continue;
 		for (const op of item.operations) {
 			if (op.detailKind !== "subagent" && op.verb !== "subagent") continue;
 			const sid = op.subagent?.sessionId;
-			if (!sid) continue;
+			if (!sid) {
+				if (childSessions.length > 0 && isSubagentSpawnOp(op)) {
+					unlinkedSpawns.push({ item, op });
+				}
+				continue;
+			}
 			const matched = resolveCatalogSessionForSubagent(
 				sid,
 				parentHarness,
 				childById,
+				getCatalogBySessionId,
+				resolvedCache,
 			);
 			if (!matched) continue;
 			if (matched.fromChild) claimedChildIds.add(matched.sessionId);
@@ -418,70 +641,59 @@ function linkSubagentOperations(
 	}
 
 	// Pass 2: match unlinked spawn calls against remaining childSessions by role/type and closest timestamp.
-	if (!childSessions.length) return;
-	for (const item of items) {
-		if (!item.operations?.length) continue;
-		for (const op of item.operations) {
-			if (op.detailKind !== "subagent" && op.verb !== "subagent") continue;
-			if (op.subagent?.sessionId) continue;
-			if (!isSubagentSpawnOp(op)) continue;
+	if (!unlinkedSpawns.length) return;
+	for (const { item, op } of unlinkedSpawns) {
+		if (claimedChildIds.size >= childSessions.length) break;
+		const opRole = op.subagent?.role?.trim().toLowerCase() ?? null;
+		const opType = op.subagent?.type?.trim().toLowerCase() ?? null;
+		const opBaseType = opType?.startsWith("swarm:") ? "swarm" : opType;
 
-			const opRole = op.subagent?.role?.trim().toLowerCase() ?? null;
-			const opType = op.subagent?.type?.trim().toLowerCase() ?? null;
-			const opBaseType = opType?.startsWith("swarm:") ? "swarm" : opType;
+		let bestChild: LinkedSessionSummary | null = null;
+		let bestScore = -1;
+		let bestDist = Number.POSITIVE_INFINITY;
 
-			let bestChild: LinkedSessionSummary | null = null;
-			let bestScore = -1;
-			let bestDist = Number.POSITIVE_INFINITY;
-
-			for (const child of childSessions) {
-				if (claimedChildIds.has(child.sessionId)) continue;
-				const childRole = child.subagentRole?.trim().toLowerCase() ?? null;
-				const childType = child.subagentType?.trim().toLowerCase() ?? null;
-				if (
-					opRole &&
-					childRole &&
-					opRole !== childRole &&
-					opRole !== childType
-				) {
-					continue;
-				}
-				let score = 0;
-				if (opRole && childRole && opRole === childRole) score += 4;
-				if (opBaseType && childType && opBaseType === childType) score += 2;
-				if (opBaseType && childRole && opBaseType === childRole) score += 2;
-				if (opRole && childType && opRole === childType) score += 1;
-
-				const childTs = child.startedAt ?? child.lastActivityAt;
-				const dist =
-					item.timestamp !== null && childTs !== null
-						? Math.abs(childTs - item.timestamp)
-						: Number.MAX_SAFE_INTEGER;
-
-				if (score > bestScore || (score === bestScore && dist < bestDist)) {
-					bestScore = score;
-					bestDist = dist;
-					bestChild = child;
-				}
+		for (const child of childSessions) {
+			if (claimedChildIds.has(child.sessionId)) continue;
+			const childRole = child.subagentRole?.trim().toLowerCase() ?? null;
+			const childType = child.subagentType?.trim().toLowerCase() ?? null;
+			if (opRole && childRole && opRole !== childRole && opRole !== childType) {
+				continue;
 			}
+			let score = 0;
+			if (opRole && childRole && opRole === childRole) score += 4;
+			if (opBaseType && childType && opBaseType === childType) score += 2;
+			if (opBaseType && childRole && opBaseType === childRole) score += 2;
+			if (opRole && childType && opRole === childType) score += 1;
 
-			if (!bestChild) continue;
-			claimedChildIds.add(bestChild.sessionId);
-			const cleanTitle =
-				bestChild.title && bestChild.title !== "Untitled session"
-					? bestChild.title
-					: op.subagent?.title;
-			const role = op.subagent?.role ?? bestChild.subagentRole ?? undefined;
-			const type = op.subagent?.type ?? bestChild.subagentType ?? undefined;
-			op.subagent = {
-				...(op.subagent ?? {}),
-				sessionId: bestChild.sessionId,
-				harness: bestChild.harness,
-				...(cleanTitle ? { title: cleanTitle } : {}),
-				...(role ? { role } : {}),
-				...(type ? { type } : {}),
-			};
+			const childTs = child.startedAt ?? child.lastActivityAt;
+			const dist =
+				item.timestamp !== null && childTs !== null
+					? Math.abs(childTs - item.timestamp)
+					: Number.MAX_SAFE_INTEGER;
+
+			if (score > bestScore || (score === bestScore && dist < bestDist)) {
+				bestScore = score;
+				bestDist = dist;
+				bestChild = child;
+			}
 		}
+
+		if (!bestChild) continue;
+		claimedChildIds.add(bestChild.sessionId);
+		const cleanTitle =
+			bestChild.title && bestChild.title !== "Untitled session"
+				? bestChild.title
+				: op.subagent?.title;
+		const role = op.subagent?.role ?? bestChild.subagentRole ?? undefined;
+		const type = op.subagent?.type ?? bestChild.subagentType ?? undefined;
+		op.subagent = {
+			...(op.subagent ?? {}),
+			sessionId: bestChild.sessionId,
+			harness: bestChild.harness,
+			...(cleanTitle ? { title: cleanTitle } : {}),
+			...(role ? { role } : {}),
+			...(type ? { type } : {}),
+		};
 	}
 }
 
@@ -542,34 +754,37 @@ export type SessionTranscriptResult =
 	| { ok: true; value: SessionTranscript }
 	| { ok: false; warnings: string[] };
 
-export async function loadSessionTranscript(
+async function loadSessionTranscriptInternal(
 	key: string,
-): Promise<SessionTranscriptResult> {
+): Promise<{ result: SessionTranscriptResult; sourcePaths: string[] }> {
 	await store.ensureHydrated();
 	const entry = store.sessionEntry(key);
-	if (!entry) return { ok: false, warnings: ["Session not found"] };
+	if (!entry) {
+		return {
+			result: { ok: false, warnings: ["Session not found"] },
+			sourcePaths: [],
+		};
+	}
 	const meta = store.ensureSessionSource(entry);
 
 	// Try HarnessProvider from registry first.
 	// When meta.source points to a concrete file for a single-session-per-file provider,
 	// pass targetFiles to readTranscripts to avoid redundant full directory scans.
 	const provider = defaultHarnessRegistry.get(meta.harness);
+	const resolvedFiles = provider?.resolveSessionFiles
+		? provider.resolveSessionFiles(defaultPlatformPathService, meta.sessionId)
+		: [];
+	const trackedPaths = new Set<string>(resolvedFiles);
+	if (meta.source?.path) trackedPaths.add(meta.source.path);
+
 	if (
 		provider?.readTranscripts &&
 		meta.source?.kind === "file" &&
 		meta.harness !== "opencode"
 	) {
 		try {
-			const targetFiles = new Set<string>();
-			if (provider.resolveSessionFiles) {
-				for (const filePath of provider.resolveSessionFiles(
-					defaultPlatformPathService,
-					meta.sessionId,
-				)) {
-					targetFiles.add(filePath);
-				}
-			}
-			if (existsSync(meta.source.path) && statSync(meta.source.path).isFile()) {
+			const targetFiles = new Set<string>(resolvedFiles);
+			if (isRegularFileSync(meta.source.path)) {
 				targetFiles.add(meta.source.path);
 			}
 			if (targetFiles.size > 0) {
@@ -583,8 +798,11 @@ export async function loadSessionTranscript(
 				if (session) {
 					session.usageRecords = entry.records;
 					return {
-						ok: true,
-						value: { meta, records: entry.records, session, warnings: [] },
+						result: {
+							ok: true,
+							value: { meta, records: entry.records, session, warnings: [] },
+						},
+						sourcePaths: [...targetFiles],
 					};
 				}
 			}
@@ -600,8 +818,11 @@ export async function loadSessionTranscript(
 			if (session) {
 				session.usageRecords = entry.records;
 				return {
-					ok: true,
-					value: { meta, records: entry.records, session, warnings: [] },
+					result: {
+						ok: true,
+						value: { meta, records: entry.records, session, warnings: [] },
+					},
+					sourcePaths: [...trackedPaths],
 				};
 			}
 		} catch {}
@@ -609,27 +830,21 @@ export async function loadSessionTranscript(
 
 	// Resolve all transcript files for providers that split a session across
 	// multiple files (e.g. Codex rollout segments).
-	const paths = new Set<string>();
-	if (provider?.resolveSessionFiles) {
-		for (const filePath of provider.resolveSessionFiles(
-			defaultPlatformPathService,
-			meta.sessionId,
-		)) {
-			paths.add(filePath);
-		}
-	}
-	if (meta.source) paths.add(meta.source.path);
 	const harnessLabel =
 		provider?.metadata.displayName ??
 		HARNESS_LABELS[meta.harness] ??
 		meta.harness;
-	if (!paths.size)
+	if (!trackedPaths.size) {
 		return {
-			ok: false,
-			warnings: [`${harnessLabel}: no transcript file was found`],
+			result: {
+				ok: false,
+				warnings: [`${harnessLabel}: no transcript file was found`],
+			},
+			sourcePaths: [],
 		};
+	}
 	const results = readTranscriptSources([meta.harness], {
-		[meta.harness]: paths,
+		[meta.harness]: trackedPaths,
 	});
 	const result = results[0];
 	const warnings = [...(result?.warnings ?? [])];
@@ -638,15 +853,31 @@ export async function loadSessionTranscript(
 	);
 	if (!session) {
 		return {
-			ok: false,
-			warnings: [...warnings, `${harnessLabel}: transcript could not be read`],
+			result: {
+				ok: false,
+				warnings: [
+					...warnings,
+					`${harnessLabel}: transcript could not be read`,
+				],
+			},
+			sourcePaths: [...trackedPaths],
 		};
 	}
 	session.usageRecords = entry.records;
 	return {
-		ok: true,
-		value: { meta, records: entry.records, session, warnings },
+		result: {
+			ok: true,
+			value: { meta, records: entry.records, session, warnings },
+		},
+		sourcePaths: [...trackedPaths],
 	};
+}
+
+export async function loadSessionTranscript(
+	key: string,
+): Promise<SessionTranscriptResult> {
+	const { result } = await loadSessionTranscriptInternal(key);
+	return result;
 }
 
 export async function loadSessionTranscriptsBatch(
@@ -786,6 +1017,13 @@ export async function loadSessionTranscriptsBatch(
 	return results;
 }
 
+function isOrderedByItemOrder(items: readonly { order: number }[]): boolean {
+	for (let i = 1; i < items.length; i += 1) {
+		if ((items[i]?.order ?? 0) < (items[i - 1]?.order ?? 0)) return false;
+	}
+	return true;
+}
+
 export function buildSessionDetailPayload(
 	loaded: SessionTranscript,
 	level: SessionDetailLevel,
@@ -810,28 +1048,44 @@ export function buildSessionDetailPayload(
 	};
 
 	const rawTurns = buildTurns(session, records);
+	const orderedSessionItems = isOrderedByItemOrder(session.items)
+		? session.items
+		: [...session.items].sort((left, right) => left.order - right.order);
+	const pairs = pairToolItems(orderedSessionItems);
 	const { turns, toolDurations, metrics } = computeSessionGenerationMetrics(
 		session,
 		records,
 		rawTurns,
+		pairs,
 	);
-	const pairedResults = pairedResultsByCall(session.items);
+	const needsPairedResults =
+		level === "agent_full" || level === "agent" || level === "chat_tools";
+	const pairedResults = needsPairedResults
+		? pairedResultsByCallFromPairs(pairs)
+		: null;
 	const selected = selectItemsForDetail(session, level);
+	const limits = limitsForLevel(level);
 	const normalizeContext: ToolNormalizeContext = {
 		harness: summary.harness,
 		cwd: summary.cwd,
 	};
-	const items = selected
-		.map((item) =>
-			detailItem(
-				item,
-				level,
-				pairedResults.get(item),
-				toolDurations.get(item) ?? null,
-				normalizeContext,
-			),
-		)
-		.sort((left, right) => left.order - right.order);
+	const items: DetailItem[] = new Array(selected.length);
+	let anyTruncated = false;
+	for (let i = 0; i < selected.length; i += 1) {
+		const item = selected[i] as TranscriptItem;
+		const built = detailItem(
+			item,
+			limits,
+			pairedResults?.get(item),
+			toolDurations.get(item) ?? null,
+			normalizeContext,
+		);
+		items[i] = built;
+		if (built.truncated) anyTruncated = true;
+	}
+	if (!isOrderedByItemOrder(items)) {
+		items.sort((left, right) => left.order - right.order);
+	}
 	linkSubagentOperations(items, family.childSessions, effectiveMeta.harness);
 
 	const familyTotals = computeFamilyTotals(
@@ -846,7 +1100,7 @@ export function buildSessionDetailPayload(
 		items,
 		turns,
 		totalItems: session.items.length,
-		truncated: items.some((item) => item.truncated),
+		truncated: anyTruncated,
 		warnings,
 		...(family.parentSession ? { parentSession: family.parentSession } : {}),
 		...(family.childSessions.length
@@ -861,9 +1115,99 @@ export async function sessionDetailPayload(
 	level: SessionDetailLevel,
 ): Promise<SessionDetailPayload> {
 	try {
-		const loaded = await loadSessionTranscript(key);
-		if (!loaded.ok) return emptyPayload(key, level, loaded.warnings);
-		return buildSessionDetailPayload(loaded.value, level);
+		await store.ensureHydrated();
+		const cacheKey = `${key}:${level}`;
+		const dbPath = store.databasePath();
+		const stateVersion = store.stateVersion();
+		const indexedAt = store.lastIndexedAt();
+
+		const cachedDetail = detailCache.get(cacheKey);
+		if (
+			cachedDetail &&
+			cachedDetail.dbPath === dbPath &&
+			cachedDetail.stateVersion === stateVersion &&
+			cachedDetail.indexedAt === indexedAt &&
+			Boolean(cachedDetail.payload.summary.isLive) ===
+				store.isSessionLive(key, cachedDetail.payload.summary.lastActivityAt) &&
+			computeSourceStamp(cachedDetail.sourcePaths) === cachedDetail.sourceStamp
+		) {
+			touchLruEntry(
+				detailCache,
+				cacheKey,
+				cachedDetail,
+				MAX_DETAIL_CACHE_ENTRIES,
+			);
+			return cachedDetail.payload;
+		}
+		if (cachedDetail) {
+			detailCache.delete(cacheKey);
+		}
+
+		let loadedResult: SessionTranscriptResult | null = null;
+		let sourcePaths: string[] = [];
+		let sourceStamp = "";
+
+		const cachedTranscript = transcriptCache.get(key);
+		if (
+			cachedTranscript &&
+			cachedTranscript.dbPath === dbPath &&
+			cachedTranscript.stateVersion === stateVersion &&
+			cachedTranscript.indexedAt === indexedAt &&
+			computeSourceStamp(cachedTranscript.sourcePaths) ===
+				cachedTranscript.sourceStamp
+		) {
+			touchLruEntry(
+				transcriptCache,
+				key,
+				cachedTranscript,
+				MAX_TRANSCRIPT_CACHE_ENTRIES,
+			);
+			loadedResult = cachedTranscript.result;
+			sourcePaths = cachedTranscript.sourcePaths;
+			sourceStamp = cachedTranscript.sourceStamp;
+		} else {
+			if (cachedTranscript) {
+				transcriptCache.delete(key);
+			}
+			const loaded = await loadSessionTranscriptInternal(key);
+			loadedResult = loaded.result;
+			sourcePaths = loaded.sourcePaths;
+			sourceStamp = computeSourceStamp(sourcePaths);
+			if (loadedResult.ok) {
+				touchLruEntry(
+					transcriptCache,
+					key,
+					{
+						result: loadedResult,
+						dbPath: store.databasePath(),
+						stateVersion: store.stateVersion(),
+						indexedAt: store.lastIndexedAt(),
+						sourcePaths,
+						sourceStamp,
+					},
+					MAX_TRANSCRIPT_CACHE_ENTRIES,
+				);
+			}
+		}
+
+		if (!loadedResult.ok)
+			return emptyPayload(key, level, loadedResult.warnings);
+		const payload = buildSessionDetailPayload(loadedResult.value, level);
+		touchLruEntry(
+			detailCache,
+			cacheKey,
+			{
+				payload,
+				dbPath: store.databasePath(),
+				stateVersion: store.stateVersion(),
+				indexedAt: store.lastIndexedAt(),
+				sourcePaths,
+				sourceStamp,
+				isLive: Boolean(payload.summary.isLive),
+			},
+			MAX_DETAIL_CACHE_ENTRIES,
+		);
+		return payload;
 	} catch (error) {
 		return emptyPayload(key, level, [
 			`Failed to parse session detail: ${error instanceof Error ? error.message : String(error)}`,

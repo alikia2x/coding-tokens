@@ -548,10 +548,57 @@ export function readJsonlFile(filePath: string): unknown[] {
 	return parseJsonl(text);
 }
 
+function inferUnknownFinalMessageInTurn(
+	turnItems: readonly TranscriptItem[],
+): void {
+	let lastToolOrder = -1;
+	for (const item of turnItems) {
+		if (
+			item.role === "assistant" &&
+			item.kind === "message" &&
+			item.phase === "final"
+		) {
+			return;
+		}
+		if (item.kind === "tool_call" && item.order > lastToolOrder) {
+			lastToolOrder = item.order;
+		}
+	}
+	let final: TranscriptItem | undefined;
+	for (const item of turnItems) {
+		if (
+			item.role === "assistant" &&
+			item.kind === "message" &&
+			item.phase === "unknown" &&
+			item.order > lastToolOrder
+		) {
+			final = item;
+		}
+	}
+	if (!final) return;
+	for (const item of turnItems) {
+		if (
+			item.role === "assistant" &&
+			item.kind === "message" &&
+			item.phase === "unknown"
+		) {
+			item.phase = item === final ? "final" : "intermediate";
+		}
+	}
+}
+
 export function inferFinalMessages(session: TranscriptSession): void {
-	const turns = new Set(session.items.map((item) => item.turnId));
-	for (const turnId of turns) {
-		inferUnknownFinalMessage(session, turnId);
+	const byTurn = new Map<string, TranscriptItem[]>();
+	for (const item of session.items) {
+		let list = byTurn.get(item.turnId);
+		if (!list) {
+			list = [];
+			byTurn.set(item.turnId, list);
+		}
+		list.push(item);
+	}
+	for (const turnItems of byTurn.values()) {
+		inferUnknownFinalMessageInTurn(turnItems);
 	}
 }
 
@@ -559,40 +606,11 @@ export function inferUnknownFinalMessage(
 	session: TranscriptSession,
 	turnId: string,
 ): void {
-	const hasFinal = session.items.some(
-		(item) =>
-			item.turnId === turnId &&
-			item.role === "assistant" &&
-			item.kind === "message" &&
-			item.phase === "final",
-	);
-	if (hasFinal) return;
-	let lastToolOrder = -1;
+	const turnItems: TranscriptItem[] = [];
 	for (const item of session.items) {
-		if (item.turnId === turnId && item.kind === "tool_call")
-			lastToolOrder = Math.max(lastToolOrder, item.order);
+		if (item.turnId === turnId) turnItems.push(item);
 	}
-	let final: TranscriptItem | undefined;
-	for (const item of session.items) {
-		if (
-			item.turnId === turnId &&
-			item.role === "assistant" &&
-			item.kind === "message" &&
-			item.phase === "unknown" &&
-			item.order > lastToolOrder
-		)
-			final = item;
-	}
-	if (!final) return;
-	for (const item of session.items) {
-		if (
-			item.turnId === turnId &&
-			item.role === "assistant" &&
-			item.kind === "message" &&
-			item.phase === "unknown"
-		)
-			item.phase = item === final ? "final" : "intermediate";
-	}
+	inferUnknownFinalMessageInTurn(turnItems);
 }
 
 export function inferUnknownFinalMessages(sessions: TranscriptSession[]): void {

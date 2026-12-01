@@ -280,9 +280,9 @@ export function readCodexTranscriptsSync(
 	targetFiles?: ReadonlySet<string>,
 ): TranscriptReadResult {
 	const { codexHome, sessionsRoot, archivedRoot } = getCodexRoots(paths);
-	const files = getCodexRolloutFiles(paths).filter(
-		(filePath) => !targetFiles || targetFiles.has(filePath),
-	);
+	const files = targetFiles
+		? [...targetFiles].filter((filePath) => existsSync(filePath))
+		: getCodexRolloutFiles(paths);
 	const titles = codexThreadTitles(codexHome);
 	const result: TranscriptReadResult = {
 		harness: "codex",

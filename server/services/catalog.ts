@@ -63,10 +63,15 @@ export interface SessionCatalogService {
 		sessionId: string,
 		level?: SessionDetailLevel,
 	): Promise<SessionDetailPayload | null>;
-	search(query: string, limit?: number): Promise<SearchPayload>;
+	search(
+		query: string,
+		limit?: number,
+		options?: { includeInternal?: boolean },
+	): Promise<SearchPayload>;
 	searchSessions(
 		query: string,
 		range?: { from: number | null; until: number | null },
+		options?: { includeInternal?: boolean },
 	): Promise<SessionsSearchPayload>;
 }
 
@@ -299,9 +304,13 @@ export class DefaultSessionCatalogService implements SessionCatalogService {
 		};
 	}
 
-	async search(query: string, limit = 8): Promise<SearchPayload> {
+	async search(
+		query: string,
+		limit = 8,
+		options?: { includeInternal?: boolean },
+	): Promise<SearchPayload> {
 		const source = await this.buildSearchSource(query);
-		return searchPayload(query, limit, source);
+		return searchPayload(query, limit, source, options);
 	}
 
 	async searchSessions(
@@ -310,9 +319,10 @@ export class DefaultSessionCatalogService implements SessionCatalogService {
 			from: null,
 			until: null,
 		},
+		options?: { includeInternal?: boolean },
 	): Promise<SessionsSearchPayload> {
 		const source = await this.buildSearchSource(query);
-		return sessionSearchMatches(query, range, source);
+		return sessionSearchMatches(query, range, source, options);
 	}
 }
 

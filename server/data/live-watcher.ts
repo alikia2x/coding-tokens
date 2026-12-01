@@ -61,6 +61,7 @@ import {
 } from "../../src/util";
 import {
 	buildSessionDetailPayload,
+	invalidateSessionDetailCache,
 	loadSessionTranscript,
 	type SessionTranscript,
 } from "./session-detail";
@@ -1392,6 +1393,7 @@ export function openSessionLiveStream(options: {
 					}
 
 					if (changed && !closed) {
+						invalidateSessionDetailCache(key);
 						lastChangeAt = Date.now();
 						const nextPayload = buildSessionDetailPayload(loaded, level);
 						const diff = diffDetailPayload(prevPayload.items, nextPayload);

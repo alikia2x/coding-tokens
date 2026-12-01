@@ -19,20 +19,60 @@ export interface PairedTool<T> {
 	results: T[];
 }
 
+interface OpenCursor<T> {
+	list: Array<PairedTool<T>>;
+	index: number;
+}
+
+function consumeNextOpen<T>(
+	cursor: OpenCursor<T> | undefined,
+): PairedTool<T> | undefined {
+	if (!cursor) return undefined;
+	while (cursor.index < cursor.list.length) {
+		const candidate = cursor.list[cursor.index];
+		if (candidate && candidate.results.length === 0) {
+			return candidate;
+		}
+		cursor.index += 1;
+	}
+	return undefined;
+}
+
 export function pairToolItems<
 	T extends { kind: string; turnId: string; toolCallId?: string | null },
 >(items: readonly T[]): Array<PairedTool<T>> {
 	const pairs: Array<PairedTool<T>> = [];
 	const byCallId = new Map<string, PairedTool<T>[]>();
+	const openIdlessByTurn = new Map<string, OpenCursor<T>>();
+	const openByTurn = new Map<string, OpenCursor<T>>();
+	const openStack: Array<PairedTool<T>> = [];
 
 	for (const item of items) {
 		if (item.kind === "tool_call") {
 			const pair: PairedTool<T> = { call: item, results: [] };
 			pairs.push(pair);
+			openStack.push(pair);
+			let turnCursor = openByTurn.get(item.turnId);
+			if (!turnCursor) {
+				turnCursor = { list: [], index: 0 };
+				openByTurn.set(item.turnId, turnCursor);
+			}
+			turnCursor.list.push(pair);
+
 			if (item.toolCallId) {
-				const list = byCallId.get(item.toolCallId) ?? [];
+				let list = byCallId.get(item.toolCallId);
+				if (!list) {
+					list = [];
+					byCallId.set(item.toolCallId, list);
+				}
 				list.push(pair);
-				byCallId.set(item.toolCallId, list);
+			} else {
+				let idlessCursor = openIdlessByTurn.get(item.turnId);
+				if (!idlessCursor) {
+					idlessCursor = { list: [], index: 0 };
+					openIdlessByTurn.set(item.turnId, idlessCursor);
+				}
+				idlessCursor.list.push(pair);
 			}
 			continue;
 		}
@@ -50,30 +90,29 @@ export function pairToolItems<
 		}
 
 		// Pass 2: ID-less result -> earliest open ID-less call in same turn.
-		const sameTurnIdless = pairs.find(
-			(pair) =>
-				pair.results.length === 0 &&
-				pair.call.turnId === item.turnId &&
-				!pair.call.toolCallId,
-		);
+		const sameTurnIdless = consumeNextOpen(openIdlessByTurn.get(item.turnId));
 		if (sameTurnIdless) {
 			sameTurnIdless.results.push(item);
 			continue;
 		}
 
 		// Pass 3: earliest open call in same turn.
-		const sameTurnOpen = pairs.find(
-			(pair) => pair.results.length === 0 && pair.call.turnId === item.turnId,
-		);
+		const sameTurnOpen = consumeNextOpen(openByTurn.get(item.turnId));
 		if (sameTurnOpen) {
 			sameTurnOpen.results.push(item);
 			continue;
 		}
 
 		// Pass 4: LIFO open call across earlier turns, or orphan result.
-		const anyOpen = [...pairs]
-			.reverse()
-			.find((pair) => pair.results.length === 0);
+		let anyOpen: PairedTool<T> | undefined;
+		while (openStack.length > 0) {
+			const candidate = openStack[openStack.length - 1];
+			if (candidate && candidate.results.length === 0) {
+				anyOpen = candidate;
+				break;
+			}
+			openStack.pop();
+		}
 		if (anyOpen) {
 			anyOpen.results.push(item);
 		} else {

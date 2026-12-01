@@ -161,6 +161,7 @@ export class DataStore {
 		recordCount: number;
 		summary: PricingCatalogSummary;
 	} | null = null;
+	private stateEpoch = 0;
 
 	private closeDb(): void {
 		if (this.db) {
@@ -247,6 +248,7 @@ export class DataStore {
 			this.textsBySession.clear();
 			this.liveSessions.clear();
 			this.paths = null;
+			this.stateEpoch += 1;
 		}
 		if (options.desktopPlatform !== undefined) {
 			this.desktopPlatform = options.desktopPlatform;
@@ -725,6 +727,7 @@ export class DataStore {
 		this.textsBySession.clear();
 		this.pricingSummaryCache = null;
 		this.indexedAt = Date.now();
+		this.stateEpoch += 1;
 
 		const sessions: SessionSummary[] = [];
 		for (const sid of sessionIds) {
@@ -960,6 +963,7 @@ export class DataStore {
 			) {
 				this.indexedAt = Date.now();
 			}
+			this.stateEpoch += 1;
 			this.durationMs = Date.now() - startedAt;
 			this.pricingSummaryCache = null;
 			this.ready = true;
@@ -1025,6 +1029,7 @@ export class DataStore {
 		this.pricingVersion += 1;
 		this.pricingSummaryCache = null;
 		this.indexedAt = Date.now();
+		this.stateEpoch += 1;
 	}
 
 	pricingPayload(): PricingPayload {
@@ -1241,6 +1246,10 @@ export class DataStore {
 		return this.indexedAt;
 	}
 
+	stateVersion(): number {
+		return this.stateEpoch;
+	}
+
 	sessionEntry(key: string): SessionEntry | null {
 		const meta = this.catalog.get(key);
 		if (!meta) return null;
@@ -1337,6 +1346,7 @@ export class DataStore {
 		if (update.isLive !== undefined) {
 			this.setSessionLive(key, update.isLive);
 		}
+		this.stateEpoch += 1;
 	}
 
 	summarize(
