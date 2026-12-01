@@ -61,7 +61,6 @@ export function SessionsPage() {
 	const [exportDialogOpen, setExportDialogOpen] = useState(false);
 
 	const {
-		rangeLabel,
 		sessions,
 		status,
 		harness,
@@ -131,7 +130,7 @@ export function SessionsPage() {
 
 	return (
 		<TooltipProvider delayDuration={250}>
-			<PageContainer className="max-w-[1320px] py-6">
+			<PageContainer className="max-w-[1160px]">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div className="relative w-full sm:w-[360px] lg:w-[420px]">
 						<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
@@ -187,31 +186,26 @@ export function SessionsPage() {
 
 					<div className="flex shrink-0 flex-wrap items-center gap-2">
 						<Popover>
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<PopoverTrigger asChild>
-										<Button
-											variant={
-												activePopoverFiltersCount > 0 ? "subtle" : "ghost"
-											}
-											size="sm"
-											aria-label={t("common.filters")}
-											className="h-8 gap-1.5 rounded-lg px-2.5 text-[12px] text-muted-foreground hover:text-foreground"
-										>
-											<SlidersHorizontal className="size-3.5" />
-											<span>{t("common.filters")}</span>
-											{activePopoverFiltersCount > 0 ? (
-												<span className="rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info tabular">
-													{activePopoverFiltersCount}
-												</span>
-											) : null}
-										</Button>
-									</PopoverTrigger>
-								</TooltipTrigger>
-								<TooltipContent side="bottom">
-									{t("common.filters")}
-								</TooltipContent>
-							</Tooltip>
+							<PopoverTrigger asChild>
+								<Button
+									variant={activePopoverFiltersCount > 0 ? "subtle" : "ghost"}
+									size="sm"
+									aria-label={t("common.filters")}
+									className={cn(
+										"h-8 gap-1.5 rounded-lg px-2.5 text-[12px]",
+										activePopoverFiltersCount === 0 &&
+											"text-muted-foreground hover:text-foreground",
+									)}
+								>
+									<SlidersHorizontal className="size-3.5" />
+									<span>{t("common.filters")}</span>
+									{activePopoverFiltersCount > 0 ? (
+										<span className="rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info tabular">
+											{activePopoverFiltersCount}
+										</span>
+									) : null}
+								</Button>
+							</PopoverTrigger>
 							<PopoverContent
 								align="end"
 								sideOffset={8}
@@ -343,7 +337,9 @@ export function SessionsPage() {
 									aria-pressed={grouped}
 									aria-label={t("sessions.groupByProject")}
 									onClick={() => setSessionsPatch({ grouped: !grouped })}
-									className="text-muted-foreground hover:text-foreground"
+									className={cn(
+										!grouped && "text-muted-foreground hover:text-foreground",
+									)}
 								>
 									<FolderTree className="size-4" />
 								</Button>
@@ -457,7 +453,6 @@ export function SessionsPage() {
 								formatted: formatNumber(filtered.length),
 							})}
 						</span>
-						<span>{rangeLabel}</span>
 					</div>
 				</div>
 
@@ -466,80 +461,90 @@ export function SessionsPage() {
 						{projects.map((cwd) => (
 							<span
 								key={cwd}
-								className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 font-mono text-[10.5px] text-foreground/90"
+								className="inline-flex items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 font-mono text-[10.5px] text-foreground/90"
 							>
 								<span>
 									{cwd === UNKNOWN_PROJECT_KEY
 										? t("projects.unknown")
 										: (cwd.split("/").at(-1) ?? cwd)}
 								</span>
-								<button
+								<Button
 									type="button"
+									variant="ghost"
+									size="icon-xs"
 									aria-label={t("sessions.clearProjectFilter")}
 									onClick={() =>
 										updateSessionFilters({
 											projects: projects.filter((value) => value !== cwd),
 										})
 									}
-									className="text-muted-foreground hover:text-foreground"
+									className="size-4 text-muted-foreground hover:text-foreground"
 								>
 									<X className="size-3" />
-								</button>
+								</Button>
 							</span>
 						))}
 						{models.map((model) => (
 							<span
 								key={model}
-								className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] text-foreground/90"
+								className="inline-flex items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90"
 							>
 								<span>{model}</span>
-								<button
+								<Button
 									type="button"
+									variant="ghost"
+									size="icon-xs"
 									aria-label={t("sessions.clearModelFilter")}
 									onClick={() =>
 										updateSessionFilters({
 											models: models.filter((value) => value !== model),
 										})
 									}
-									className="text-muted-foreground hover:text-foreground"
+									className="size-4 text-muted-foreground hover:text-foreground"
 								>
 									<X className="size-3" />
-								</button>
+								</Button>
 							</span>
 						))}
 						{includeInternal ? (
-							<span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] text-foreground/90">
+							<span className="inline-flex items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90">
 								<span>{t("sessions.internalShown")}</span>
-								<button
+								<Button
 									type="button"
+									variant="ghost"
+									size="icon-xs"
 									aria-label={t("common.clear")}
 									onClick={toggleInternal}
-									className="text-muted-foreground hover:text-foreground"
+									className="size-4 text-muted-foreground hover:text-foreground"
 								>
 									<X className="size-3" />
-								</button>
+								</Button>
 							</span>
 						) : null}
 						{showEmpty ? (
-							<span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] text-foreground/90">
+							<span className="inline-flex items-center gap-1 rounded-full bg-surface py-0.5 pl-2.5 pr-1 text-[10.5px] text-foreground/90">
 								<span>{t("sessions.empty")}</span>
-								<button
+								<Button
 									type="button"
+									variant="ghost"
+									size="icon-xs"
 									aria-label={t("common.clear")}
 									onClick={() => updateSessionFilters({ showEmpty: false })}
-									className="text-muted-foreground hover:text-foreground"
+									className="size-4 text-muted-foreground hover:text-foreground"
 								>
 									<X className="size-3" />
-								</button>
+								</Button>
 							</span>
 						) : null}
-						<button
+						<Button
 							type="button"
+							variant="ghost"
+							size="xs"
 							onClick={clearFilters}
-							className="rounded-full px-2 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+							className="h-6 rounded-full px-2 text-[10.5px] text-muted-foreground hover:text-foreground"
 						>
 							{t("common.clear")}
-						</button>
+						</Button>
 					</div>
 				) : null}
 

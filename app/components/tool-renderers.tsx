@@ -228,7 +228,7 @@ export function TwoTonePath({
 			{dir ? (
 				<span
 					className={cn(
-						"min-w-0 truncate font-mono text-[11px] text-muted-foreground/60",
+						"min-w-0 truncate font-mono text-[11px] text-muted-foreground/75",
 						dirClassName,
 					)}
 				>
@@ -640,7 +640,7 @@ export function ToolRowLine({
 			<IconForVerb verb={op.verb} />
 			<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
 			{subagentRole ? (
-				<span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+				<span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
 					{subagentRole}
 				</span>
 			) : null}
@@ -662,7 +662,7 @@ export function ToolRowLine({
 				)
 			) : null}
 			{detailKind === "file_read" && lineRange ? (
-				<span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+				<span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular">
 					{lineRange}
 				</span>
 			) : displayMeta && detailKind !== "file_read" ? (
@@ -701,10 +701,10 @@ export function ToolRowLine({
 				) : detailKind === "command" && exitCode !== undefined ? (
 					<span
 						className={cn(
-							"rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular",
+							"font-mono text-[10.5px] tabular",
 							exitCode === 0
-								? "bg-surface text-muted-foreground"
-								: "bg-destructive-surface text-destructive",
+								? "text-muted-foreground"
+								: "rounded-md bg-destructive-surface px-1.5 py-0.5 text-[10px] text-destructive",
 						)}
 					>
 						{t("tool.exitCode", { code: exitCode })}
@@ -831,7 +831,7 @@ export function StructuredOpBody({
 					</span>
 				) : null}
 				{lineRange ? (
-					<span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+					<span className="font-mono text-[10.5px] text-muted-foreground tabular">
 						{lineRange}
 					</span>
 				) : null}
@@ -933,12 +933,12 @@ export function StructuredOpBody({
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
 						{displayRole ? (
-							<span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
+							<span className="font-mono text-[10.5px] text-muted-foreground">
 								{displayRole}
 							</span>
 						) : null}
 						{displayType ? (
-							<span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+							<span className="font-mono text-[10.5px] text-muted-foreground">
 								{displayType}
 							</span>
 						) : null}

@@ -168,6 +168,20 @@ export function InspectorSidebar({
 			singleResolved.diff.replacementPreview)
 			? singleResolved.diff
 			: null;
+	const isFlushViewer = Boolean(
+		singleResolved &&
+			tab === "structured" &&
+			((singleResolved.detailKind === "file_read" &&
+				Boolean(singleResolved.contentPreview)) ||
+				((singleResolved.detailKind === "file_edit" ||
+					singleResolved.detailKind === "file_write") &&
+					Boolean(
+						singleDiff ||
+							singleResolved.contentPreview ||
+							singleResolved.outputPreview,
+					)) ||
+				singleResolved.detailKind === "command"),
+	);
 
 	const { actionPrefix, pathTitle, headerTitle, fullHeaderTitle } = (() => {
 		if (!target) {
@@ -447,9 +461,7 @@ export function InspectorSidebar({
 			<ScrollArea
 				className="min-h-0 flex-1"
 				overflow="y"
-				contentClassName={
-					singleResolved && tab === "structured" ? "pb-6" : "px-3.5 pb-6 pt-3"
-				}
+				contentClassName={isFlushViewer ? "pb-6" : "px-3.5 pb-6 pt-3"}
 			>
 				{!target ? (
 					<div className="px-3.5 py-16 text-center text-[12px] text-muted-foreground">

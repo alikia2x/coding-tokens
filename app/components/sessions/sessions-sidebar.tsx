@@ -24,7 +24,7 @@ interface SessionsSidebarProps {
 	projectOptions: FacetOption[];
 	modelOptions: FacetOption[];
 	status?: StatusPayload;
-	rangeLabel: string;
+	rangeLabel?: string;
 	onSelectHarness: (harness: HarnessName | null) => void;
 	onSetProjects: (values: string[]) => void;
 	onSetModels: (values: string[]) => void;
@@ -46,7 +46,6 @@ export function SessionsSidebar({
 	projectOptions,
 	modelOptions,
 	status,
-	rangeLabel,
 	onSelectHarness,
 	onSetProjects,
 	onSetModels,
@@ -211,9 +210,6 @@ export function SessionsSidebar({
 						count: totalFiltered,
 						formatted: formatNumber(totalFiltered),
 					})}
-				</div>
-				<div className="mt-1 text-[11px] text-muted-foreground">
-					{rangeLabel}
 				</div>
 			</div>
 		</aside>

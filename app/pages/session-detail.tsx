@@ -3,6 +3,7 @@ import type {
 	LinkedSessionSummary,
 	TurnSummary,
 } from "@shared/types";
+import { cn } from "cn";
 import {
 	ChevronLeft,
 	FolderOpen,
@@ -165,7 +166,10 @@ function SubagentsPopover({
 							size="sm"
 							aria-label={t("session.subagents")}
 							aria-expanded={open}
-							className="h-7 gap-1.5 rounded-lg px-2 text-muted-foreground hover:text-foreground"
+							className={cn(
+								"h-7 gap-1.5 rounded-lg px-2",
+								!open && "text-muted-foreground hover:text-foreground",
+							)}
 						>
 							<GitBranch className="size-3.5" />
 							<span className="text-[11.5px] font-medium tabular">
@@ -997,7 +1001,9 @@ export function SessionDetailPage() {
 						onClick={find.toggle}
 						aria-pressed={find.open}
 						aria-label={t("common.find")}
-						className="text-muted-foreground hover:text-foreground"
+						className={cn(
+							!find.open && "text-muted-foreground hover:text-foreground",
+						)}
 					>
 						<Search className="size-4" />
 					</Button>
@@ -1021,7 +1027,9 @@ export function SessionDetailPage() {
 						onClick={toggleInspector}
 						aria-pressed={inspectorOpen}
 						aria-label={t("workspace.toggleInspector")}
-						className="text-muted-foreground hover:text-foreground"
+						className={cn(
+							!inspectorOpen && "text-muted-foreground hover:text-foreground",
+						)}
 					>
 						{inspectorOpen ? (
 							<PanelRightClose className="size-4" />
@@ -1082,7 +1090,12 @@ export function SessionDetailPage() {
 							className="min-h-0 flex-1"
 							overflow="y"
 						>
-							<div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-5 sm:px-8 xl:px-11">
+							<div
+								className={cn(
+									"mx-auto w-full max-w-[780px] px-4 pb-24 pt-5 sm:px-8 xl:px-11",
+									!leftSidebarOpen && "max-lg:pt-14",
+								)}
+							>
 								{detail.isLoading && !data ? (
 									<div className="space-y-4">
 										<Skeleton className="ml-auto h-12 w-72 rounded-2xl" />

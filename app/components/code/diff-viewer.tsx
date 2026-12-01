@@ -412,7 +412,7 @@ export function DiffViewer({
 										: undefined
 								}
 							>
-								<span className="mr-2 w-8 shrink-0 select-none text-right text-[10px] text-muted-foreground/60 tabular">
+								<span className="mr-2 w-8 shrink-0 select-none text-right text-[10px] text-muted-foreground/75 tabular">
 									{pair.left?.oldLine ?? ""}
 								</span>
 								<span className="mr-1.5 w-3 shrink-0 select-none text-destructive">
@@ -436,7 +436,7 @@ export function DiffViewer({
 										: undefined
 								}
 							>
-								<span className="mr-2 w-8 shrink-0 select-none text-right text-[10px] text-muted-foreground/60 tabular">
+								<span className="mr-2 w-8 shrink-0 select-none text-right text-[10px] text-muted-foreground/75 tabular">
 									{pair.right?.newLine ?? ""}
 								</span>
 								<span className="mr-1.5 w-3 shrink-0 select-none text-success">
@@ -488,10 +488,10 @@ export function DiffViewer({
 										: undefined
 							}
 						>
-							<span className="mr-1.5 w-7 shrink-0 select-none text-right text-[10px] text-muted-foreground/55 tabular">
+							<span className="mr-1.5 w-7 shrink-0 select-none text-right text-[10px] text-muted-foreground/75 tabular">
 								{row.oldLine ?? ""}
 							</span>
-							<span className="mr-2 w-7 shrink-0 select-none text-right text-[10px] text-muted-foreground/55 tabular">
+							<span className="mr-2 w-7 shrink-0 select-none text-right text-[10px] text-muted-foreground/75 tabular">
 								{row.newLine ?? ""}
 							</span>
 							<span

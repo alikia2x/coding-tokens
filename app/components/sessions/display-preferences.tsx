@@ -176,7 +176,10 @@ export function DisplayPreferencesPopover({ counts }: { counts: LayerCounts }) {
 							size="icon-sm"
 							aria-label={t("session.displayOptions")}
 							aria-expanded={open}
-							className="relative text-muted-foreground hover:text-foreground"
+							className={cn(
+								"relative",
+								!open && "text-muted-foreground hover:text-foreground",
+							)}
 						>
 							<SlidersHorizontal className="size-4" />
 							{filtersDirty ? (
@@ -242,7 +245,7 @@ export function DisplayPreferencesPopover({ counts }: { counts: LayerCounts }) {
 								<span className="text-muted-foreground">{layer.icon}</span>
 								<span className="truncate">{layer.label}</span>
 								{layer.count !== undefined && layer.count > 0 ? (
-									<span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted-foreground tabular">
+									<span className="text-[11px] text-muted-foreground tabular">
 										{formatNumber(layer.count)}
 									</span>
 								) : null}

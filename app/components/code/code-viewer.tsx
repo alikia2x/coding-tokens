@@ -113,7 +113,7 @@ export function CodeViewer({
 								{showLineNumbers ? (
 									<span
 										aria-hidden="true"
-										className="mr-3 shrink-0 select-none text-right text-[10.5px] text-muted-foreground/55 tabular"
+										className="mr-3 shrink-0 select-none text-right text-[10.5px] text-muted-foreground/75 tabular"
 										style={{ minWidth: `${gutterMinWidth}ch` }}
 									>
 										{lineNumber}
@@ -173,14 +173,14 @@ export function CodeViewer({
 							</span>
 						) : null}
 						{lineRange ? (
-							<span className="shrink-0 rounded-md bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
+							<span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular">
 								{lineRange}
 							</span>
 						) : null}
 					</div>
-					<div className="flex shrink-0 items-center gap-1.5">
+					<div className="flex shrink-0 items-center gap-2">
 						{resolvedLanguage !== "plain" ? (
-							<span className="rounded-md bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+							<span className="font-mono text-[10.5px] text-muted-foreground">
 								{resolvedLanguage}
 							</span>
 						) : null}

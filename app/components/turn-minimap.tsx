@@ -344,7 +344,7 @@ export const TurnMinimap = memo(function TurnMinimap({
 							? "scale-110 bg-foreground shadow-2xs"
 							: isHovered
 								? "bg-foreground/80"
-								: "bg-muted-foreground/30 group-hover:bg-muted-foreground/65",
+								: "bg-muted-foreground/45 group-hover:bg-muted-foreground/70",
 					)}
 				/>
 			</button>
@@ -425,7 +425,7 @@ export const TurnMinimap = memo(function TurnMinimap({
 												heightClass,
 												isHovered
 													? "bg-foreground/75"
-													: "bg-muted-foreground/30 group-hover:bg-muted-foreground/65",
+													: "bg-muted-foreground/45 group-hover:bg-muted-foreground/70",
 											)}
 										/>
 									</button>

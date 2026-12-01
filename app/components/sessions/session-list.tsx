@@ -8,7 +8,6 @@ import { HarnessDot } from "~/components/harness-badge";
 import { Highlight } from "~/components/highlight";
 import { SessionRoleBadge } from "~/components/session-role-badge";
 import { formatCompactSubagentTitle } from "~/components/tool-renderers";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
@@ -73,43 +72,16 @@ const SessionRow = memo(function SessionRow({
 				<HarnessDot harness={session.harness} />
 				<div className="min-w-0 flex-1">
 					<Link to={sessionTo} className="flex min-w-0 items-center gap-2">
-						<span
-							className={cn(
-								"truncate font-medium text-foreground",
-								nested ? "text-[12.5px]" : "text-[13px]",
-							)}
-						>
+						<span className="truncate text-[13px] font-medium text-foreground">
 							<Highlight text={displayTitle} terms={terms} />
 						</span>
-						{nested ? (
-							<>
-								{session.isReview ? (
-									<Badge
-										variant="subtle"
-										className="rounded-md px-1.5 py-0 text-[9.5px]"
-									>
-										{t("session.review")}
-									</Badge>
-								) : null}
-								{roleLabel &&
-								displayTitle.toLowerCase() !== roleLabel.toLowerCase() ? (
-									<Badge
-										variant="secondary"
-										className="max-w-32 truncate rounded-md px-1.5 py-0 font-mono text-[9.5px]"
-										title={roleLabel}
-									>
-										{roleLabel}
-									</Badge>
-								) : null}
-							</>
-						) : (
-							<SessionRoleBadge
-								isReview={session.isReview}
-								isSubagent={session.isSubagent}
-								subagentRole={session.subagentRole}
-								subagentType={session.subagentType}
-							/>
-						)}
+						<SessionRoleBadge
+							isReview={session.isReview}
+							isSubagent={session.isSubagent}
+							subagentRole={session.subagentRole}
+							subagentType={session.subagentType}
+							title={displayTitle}
+						/>
 					</Link>
 					<div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
 						{showProject ? (

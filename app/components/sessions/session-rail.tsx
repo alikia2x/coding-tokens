@@ -61,18 +61,21 @@ const RailSessionItem = memo(function RailSessionItem({
 				onClick={onSelect}
 				className={cn(
 					"block min-w-0 overflow-hidden rounded-lg px-2.5 py-2 transition-colors",
-					active
-						? "bg-rail-active font-medium text-foreground shadow-2xs"
-						: "text-foreground/85 hover:bg-hover/75",
+					active ? "bg-rail-active shadow-2xs" : "hover:bg-hover/75",
 				)}
 			>
 				<div className="flex min-w-0 items-center gap-1.5">
 					<HarnessDot harness={session.harness} />
-					<span className="min-w-0 flex-1 truncate text-[12px]">
+					<span
+						className={cn(
+							"min-w-0 flex-1 truncate text-[12px]",
+							active ? "font-medium text-foreground" : "text-foreground/90",
+						)}
+					>
 						{localizeLabel(t, session.title)}
 					</span>
 				</div>
-				<div className="mt-1 flex min-w-0 items-center justify-between gap-2 text-[10.5px] font-normal text-muted-foreground">
+				<div className="mt-1 flex min-w-0 items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
 					<span className="shrink-0 whitespace-nowrap tabular text-muted-foreground/85">
 						{formatSmartDate(session.lastActivityAt)}
 					</span>
@@ -237,7 +240,11 @@ export function SessionRail({
 									variant={hasFilters ? "subtle" : "ghost"}
 									size="icon-xs"
 									aria-label={t("common.filters")}
-									className="relative shrink-0 text-muted-foreground hover:text-foreground"
+									className={cn(
+										"relative shrink-0",
+										!hasFilters &&
+											"text-muted-foreground hover:text-foreground",
+									)}
 								>
 									<Filter className="size-3.5" />
 									{hasFilters ? (

@@ -295,7 +295,7 @@ export const SessionTurn = memo(function SessionTurn({
 					</span>
 				) : null}
 				{turn.models.length > 0 ? (
-					<span className="ml-auto truncate font-mono text-[10.5px] text-muted-foreground/80">
+					<span className="truncate font-mono text-[10.5px] text-muted-foreground/80">
 						{turn.models
 							.slice(0, 2)
 							.map((model) => localizeLabel(t, model))

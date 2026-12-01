@@ -49,19 +49,19 @@ export function TerminalViewer({
 						<Terminal className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
 						<span className="break-all text-foreground">{command}</span>
 					</div>
-					<div className="flex shrink-0 items-center gap-1.5">
+					<div className="flex shrink-0 items-center gap-2">
 						{commandKind && commandKind !== "shell" ? (
-							<span className="rounded-md bg-background/75 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+							<span className="font-mono text-[10.5px] text-muted-foreground">
 								{commandKind}
 							</span>
 						) : null}
 						{exitCode !== undefined ? (
 							<span
 								className={cn(
-									"rounded-md px-1.5 py-0.5 text-[10px] tabular",
+									"font-mono text-[10.5px] tabular",
 									exitCode === 0
-										? "bg-background/75 text-muted-foreground"
-										: "bg-destructive-surface text-destructive",
+										? "text-muted-foreground"
+										: "rounded-md bg-destructive-surface px-1.5 py-0.5 text-[10px] text-destructive",
 								)}
 							>
 								{t("tool.exitCode", { code: exitCode })}

@@ -431,15 +431,12 @@ export function SessionUsagePanel({
 
 				<TabsContent value="overview" className="pt-2">
 					<div>
-						<div className="flex items-baseline justify-between">
-							<span className="text-[11px] text-muted-foreground">
-								{t("metric.tokenMix")}
-							</span>
+						<div className="flex justify-end">
 							<span className="text-[10.5px] text-muted-foreground tabular">
 								{formatTokens(mainTokens)}
 							</span>
 						</div>
-						<div className="mt-2 flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted">
+						<div className="mt-1.5 flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted">
 							{tokenParts.map((part) => {
 								const pct =
 									mainTokens > 0
@@ -639,10 +636,7 @@ export function SessionUsagePanel({
 
 				{turnData.length > 0 ? (
 					<TabsContent value="turns" className="pt-2">
-						<div className="flex items-baseline justify-between">
-							<span className="text-[11px] text-muted-foreground">
-								{t("metric.tokensByTurn")}
-							</span>
+						<div className="flex justify-end">
 							<span className="text-[10px] text-muted-foreground tabular">
 								{t("count.turns", {
 									count: stats.turns,
@@ -808,7 +802,7 @@ function Stat({
 	return (
 		<div className="min-w-0 rounded-lg bg-surface/55 px-2.5 py-2">
 			<div className="text-[10px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 text-[13px] font-medium leading-5 tabular">
+			<div className="mt-0.5 text-[13px] font-semibold leading-5 tabular">
 				{value}
 			</div>
 			{detail ? (
@@ -836,10 +830,8 @@ function BreakdownColumn({
 			<div className="text-[10.5px] text-muted-foreground">{label}</div>
 			<div
 				className={cn(
-					"mt-0.5 text-[13px] tabular",
-					emphasized
-						? "font-semibold text-foreground"
-						: "font-medium text-foreground/90",
+					"mt-0.5 text-[13px] font-semibold tabular",
+					emphasized ? "text-foreground" : "text-foreground/90",
 				)}
 			>
 				{formatCost(totals.costUsd)}

@@ -1,4 +1,5 @@
 import type { SessionDetailLevel } from "@shared/types";
+import { cn } from "cn";
 import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DetailLevelSlider } from "~/components/detail-level-control";
@@ -74,7 +75,9 @@ export function SessionExportPopover({
 								aria-label={
 									exporting ? t("common.exporting") : t("common.export")
 								}
-								className="text-muted-foreground hover:text-foreground"
+								className={cn(
+									!open && "text-muted-foreground hover:text-foreground",
+								)}
 							>
 								<Download className="size-4" />
 							</Button>
