@@ -382,7 +382,7 @@ export function TimeRangePicker() {
 				<Button
 					variant="ghost"
 					size="sm"
-					className="h-7.5 gap-1.5 rounded-lg bg-card/85 px-2.5 text-[12px] font-medium text-foreground/90 ring-1 ring-border-subtle hover:bg-hover hover:text-foreground"
+					className="no-drag electrobun-webkit-app-region-no-drag h-7.5 select-none gap-1.5 rounded-lg bg-card/85 px-2.5 text-[12px] font-medium text-foreground/90 ring-1 ring-border-subtle hover:bg-hover hover:text-foreground"
 					title={rangeTitle(range, t)}
 					data-range-picker
 				>
@@ -395,7 +395,7 @@ export function TimeRangePicker() {
 				align="end"
 				sideOffset={8}
 				collisionPadding={12}
-				className="w-auto max-w-[96vw] overflow-hidden p-0"
+				className="w-auto max-w-[96vw] select-none overflow-hidden p-0"
 			>
 				<div className="grid md:grid-cols-[152px_auto]">
 					<aside className="bg-surface/75 p-2.5">

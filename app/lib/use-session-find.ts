@@ -216,28 +216,60 @@ export function useSessionFind({
 	}, [open, committedQuery, contentVersion, matchIndex]);
 
 	useEffect(() => {
-		const onFindShortcut = () => {
+		const focusFindInput = () => {
 			setOpen(true);
 			window.requestAnimationFrame(() => {
 				inputRef.current?.focus();
 				inputRef.current?.select();
 			});
 		};
-		window.addEventListener("coding-tokens:find", onFindShortcut);
-		return () =>
-			window.removeEventListener("coding-tokens:find", onFindShortcut);
-	}, []);
+		const onFindNext = () => {
+			if (!open) {
+				if (draftQuery.trim()) shouldScrollRef.current = true;
+				focusFindInput();
+				return;
+			}
+			step(1);
+		};
+		const onFindPrev = () => {
+			if (!open) {
+				if (draftQuery.trim()) shouldScrollRef.current = true;
+				focusFindInput();
+				return;
+			}
+			step(-1);
+		};
+		window.addEventListener("coding-tokens:find", focusFindInput);
+		window.addEventListener("coding-tokens:find-next", onFindNext);
+		window.addEventListener("coding-tokens:find-prev", onFindPrev);
+		return () => {
+			window.removeEventListener("coding-tokens:find", focusFindInput);
+			window.removeEventListener("coding-tokens:find-next", onFindNext);
+			window.removeEventListener("coding-tokens:find-prev", onFindPrev);
+		};
+	}, [open, draftQuery, step]);
 
 	useEffect(() => {
 		if (!open) return;
 		inputRef.current?.focus();
+		const hasOpenDialog = () =>
+			Boolean(document.querySelector("[role='dialog']"));
+		const onEscapeEvent = () => {
+			if (hasOpenDialog()) return;
+			close();
+		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
+			if (event.key !== "Escape" || event.defaultPrevented || hasOpenDialog())
+				return;
 			event.preventDefault();
 			close();
 		};
+		window.addEventListener("coding-tokens:escape", onEscapeEvent);
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("coding-tokens:escape", onEscapeEvent);
+			window.removeEventListener("keydown", onKeyDown);
+		};
 	}, [open, close]);
 
 	return {

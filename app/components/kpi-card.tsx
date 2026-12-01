@@ -25,7 +25,7 @@ export function KpiCard({
 		<div
 			className={cn("flex min-w-0 flex-col justify-between py-1", className)}
 		>
-			<div className="flex items-center gap-2">
+			<div className="flex select-none items-center gap-2">
 				<div className="text-[11.5px] font-medium text-muted-foreground">
 					{label}
 				</div>
@@ -48,11 +48,11 @@ export function KpiCard({
 					</span>
 				) : null}
 			</div>
-			<div className="mt-2 text-[24px] font-semibold leading-none tracking-[-0.025em] text-foreground tabular">
+			<div className="mt-2 select-text text-[24px] font-semibold leading-none tracking-[-0.025em] text-foreground tabular">
 				{value}
 			</div>
 			{detail ? (
-				<div className="mt-2 text-[11.5px] leading-4 text-muted-foreground">
+				<div className="mt-2 select-text text-[11.5px] leading-4 text-muted-foreground">
 					{detail}
 				</div>
 			) : null}

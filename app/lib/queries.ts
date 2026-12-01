@@ -6,6 +6,7 @@ import type {
 	ExploreDimension,
 	ExploreMetric,
 	ExploreMode,
+	ExplorePayload,
 	LiveSessionDeltaEvent,
 	SessionDetailPayload,
 	SessionSummary,
@@ -57,9 +58,13 @@ export const queryKeys = {
 export function useStatus() {
 	return useQuery({
 		queryKey: queryKeys.status,
-		queryFn: api.status,
-		refetchInterval: (query) =>
-			query.state.data?.indexing || !query.state.data?.ready ? 1200 : 60_000,
+		queryFn: ({ signal }) => api.status({ signal }),
+		refetchInterval: (query) => {
+			if (query.state.status === "error") return 3000;
+			return query.state.data?.indexing || !query.state.data?.ready
+				? 1200
+				: 60_000;
+		},
 		refetchOnWindowFocus: true,
 		staleTime: 0,
 	});
@@ -71,7 +76,7 @@ export function useOverview(
 ) {
 	return useQuery({
 		queryKey: queryKeys.overview(range.from, range.until, bucket),
-		queryFn: () => api.overview(range, bucket),
+		queryFn: ({ signal }) => api.overview(range, bucket, { signal }),
 		placeholderData: keepPreviousData,
 		staleTime: 5 * 60_000,
 	});
@@ -80,7 +85,7 @@ export function useOverview(
 export function useSessions(range: ResolvedRange) {
 	return useQuery({
 		queryKey: queryKeys.sessions(range.from, range.until),
-		queryFn: () => api.sessions(range),
+		queryFn: ({ signal }) => api.sessions(range, { signal }),
 		placeholderData: keepPreviousData,
 		staleTime: 5 * 60_000,
 	});
@@ -89,7 +94,7 @@ export function useSessions(range: ResolvedRange) {
 export function useProjects(range: ResolvedRange) {
 	return useQuery({
 		queryKey: queryKeys.projects(range.from, range.until),
-		queryFn: () => api.projects(range),
+		queryFn: ({ signal }) => api.projects(range, { signal }),
 		placeholderData: keepPreviousData,
 		staleTime: 5 * 60_000,
 	});
@@ -98,7 +103,7 @@ export function useProjects(range: ResolvedRange) {
 export function useModels(range: ResolvedRange) {
 	return useQuery({
 		queryKey: queryKeys.models(range.from, range.until),
-		queryFn: () => api.models(range),
+		queryFn: ({ signal }) => api.models(range, { signal }),
 		placeholderData: keepPreviousData,
 		staleTime: 5 * 60_000,
 	});
@@ -107,7 +112,7 @@ export function useModels(range: ResolvedRange) {
 export function useHarnesses(range: ResolvedRange) {
 	return useQuery({
 		queryKey: queryKeys.harnesses(range.from, range.until),
-		queryFn: () => api.harnesses(range),
+		queryFn: ({ signal }) => api.harnesses(range, { signal }),
 		placeholderData: keepPreviousData,
 		staleTime: 5 * 60_000,
 	});
@@ -116,7 +121,7 @@ export function useHarnesses(range: ResolvedRange) {
 export function useHeatmap() {
 	return useQuery({
 		queryKey: queryKeys.heatmap,
-		queryFn: () => api.heatmap(53),
+		queryFn: ({ signal }) => api.heatmap(53, { signal }),
 		staleTime: 5 * 60_000,
 	});
 }
@@ -124,7 +129,8 @@ export function useHeatmap() {
 export function useSessionDetail(harness: string, sessionId: string) {
 	return useQuery({
 		queryKey: queryKeys.session(harness, sessionId),
-		queryFn: () => api.sessionDetail(harness, sessionId, "agent_full"),
+		queryFn: ({ signal }) =>
+			api.sessionDetail(harness, sessionId, "agent_full", { signal }),
 		enabled: Boolean(harness && sessionId),
 		staleTime: 5 * 60_000,
 		retry: 1,
@@ -138,7 +144,7 @@ export function useFilePreview(
 	const trimmed = path?.trim() ?? "";
 	return useQuery({
 		queryKey: queryKeys.filePreview(trimmed, cwd),
-		queryFn: () => api.filePreview(trimmed, cwd),
+		queryFn: ({ signal }) => api.filePreview(trimmed, cwd, { signal }),
 		enabled: Boolean(trimmed),
 		staleTime: 60_000,
 		retry: false,
@@ -149,7 +155,7 @@ export function useResolveSession(id: string, enabled: boolean) {
 	const trimmed = id.trim();
 	return useQuery({
 		queryKey: ["resolve-session", trimmed] as const,
-		queryFn: () => api.resolveSession(trimmed),
+		queryFn: ({ signal }) => api.resolveSession(trimmed, { signal }),
 		enabled: enabled && Boolean(trimmed),
 		staleTime: 30_000,
 	});
@@ -158,7 +164,7 @@ export function useResolveSession(id: string, enabled: boolean) {
 export function useSearch(query: string, enabled: boolean) {
 	return useQuery({
 		queryKey: queryKeys.search(query),
-		queryFn: () => api.search(query, 8),
+		queryFn: ({ signal }) => api.search(query, 8, { signal }),
 		enabled,
 		staleTime: 30_000,
 		placeholderData: keepPreviousData,
@@ -173,7 +179,7 @@ export function useSessionsSearch(
 	const trimmed = query.trim();
 	return useQuery({
 		queryKey: queryKeys.sessionsSearch(range.from, range.until, trimmed),
-		queryFn: () => api.sessionsSearch(range, trimmed),
+		queryFn: ({ signal }) => api.sessionsSearch(range, trimmed, { signal }),
 		enabled: enabled && Boolean(trimmed),
 		staleTime: 30_000,
 		placeholderData: keepPreviousData,
@@ -442,64 +448,139 @@ export function usePrefetchTabs(range: ResolvedRange, enabled: boolean): void {
 	const queryClient = useQueryClient();
 	const from = range.from;
 	const until = range.until;
+	const rangeRef = useRef(range);
+	rangeRef.current = range;
+
 	useEffect(() => {
 		if (!enabled) return;
-		const key = { from, until };
-		const options = { staleTime: 5 * 60_000 };
-		void queryClient.prefetchQuery({
-			queryKey: queryKeys.overview(from, until),
-			queryFn: () => api.overview({ ...range, ...key }),
-			...options,
-		});
-		void queryClient.prefetchQuery({
-			queryKey: queryKeys.sessions(from, until),
-			queryFn: () => api.sessions({ ...range, ...key }),
-			...options,
-		});
-		void queryClient.prefetchQuery({
-			queryKey: queryKeys.projects(from, until),
-			queryFn: () => api.projects({ ...range, ...key }),
-			...options,
-		});
-		void queryClient.prefetchQuery({
-			queryKey: queryKeys.models(from, until),
-			queryFn: () => api.models({ ...range, ...key }),
-			...options,
-		});
-		void queryClient.prefetchQuery({
-			queryKey: queryKeys.harnesses(from, until),
-			queryFn: () => api.harnesses({ ...range, ...key }),
-			...options,
-		});
-		void queryClient.prefetchQuery({
-			queryKey: queryKeys.heatmap,
-			queryFn: () => api.heatmap(53),
-			...options,
-		});
-	}, [enabled, from, until, queryClient, range]);
+		let cancelled = false;
+		const prefetchKeys = [
+			queryKeys.overview(from, until),
+			queryKeys.sessions(from, until),
+			queryKeys.projects(from, until),
+			queryKeys.models(from, until),
+			queryKeys.harnesses(from, until),
+			queryKeys.heatmap,
+		] as const;
+		const timer = window.setTimeout(() => {
+			if (cancelled) return;
+			const targetRange = { ...rangeRef.current, from, until };
+			const staleTime = 5 * 60_000;
+			const tasks: Array<() => Promise<void>> = [
+				() =>
+					queryClient.prefetchQuery({
+						queryKey: queryKeys.overview(from, until),
+						queryFn: ({ signal }) =>
+							api.overview(targetRange, undefined, { signal }),
+						staleTime,
+					}),
+				() =>
+					queryClient.prefetchQuery({
+						queryKey: queryKeys.sessions(from, until),
+						queryFn: ({ signal }) => api.sessions(targetRange, { signal }),
+						staleTime,
+					}),
+				() =>
+					queryClient.prefetchQuery({
+						queryKey: queryKeys.projects(from, until),
+						queryFn: ({ signal }) => api.projects(targetRange, { signal }),
+						staleTime,
+					}),
+				() =>
+					queryClient.prefetchQuery({
+						queryKey: queryKeys.models(from, until),
+						queryFn: ({ signal }) => api.models(targetRange, { signal }),
+						staleTime,
+					}),
+				() =>
+					queryClient.prefetchQuery({
+						queryKey: queryKeys.harnesses(from, until),
+						queryFn: ({ signal }) => api.harnesses(targetRange, { signal }),
+						staleTime,
+					}),
+				() =>
+					queryClient.prefetchQuery({
+						queryKey: queryKeys.heatmap,
+						queryFn: ({ signal }) => api.heatmap(53, { signal }),
+						staleTime,
+					}),
+			];
+
+			let nextIndex = 0;
+			const runWorker = async () => {
+				while (!cancelled) {
+					const current = nextIndex;
+					nextIndex += 1;
+					const task = tasks[current];
+					if (!task) return;
+					try {
+						await task();
+					} catch {
+						// ignore aborted or failed background prefetches
+					}
+				}
+			};
+			void Promise.all([runWorker(), runWorker()]);
+		}, 250);
+
+		return () => {
+			cancelled = true;
+			window.clearTimeout(timer);
+			for (const queryKey of prefetchKeys) {
+				void queryClient.cancelQueries(
+					{
+						queryKey,
+						exact: true,
+						predicate: (query) => query.getObserversCount() === 0,
+					},
+					{ revert: true, silent: true },
+				);
+			}
+		};
+	}, [enabled, from, until, queryClient]);
 }
 
-export function useExplore(options: {
+export interface ExploreQueryOptions {
 	from: number | null;
 	until: number | null;
 	mode: ExploreMode;
 	metric: ExploreMetric;
 	dimension: ExploreDimension;
-	bucket: ExploreBucket;
+	bucket?: ExploreBucket;
 	breakdown: ExploreDimension | "none";
 	harnesses: string[];
 	projects: string[];
 	models: string[];
-}) {
+}
+
+export function useExplore(
+	options: ExploreQueryOptions,
+): ReturnType<typeof useQuery<ExplorePayload>>;
+export function useExplore(
+	range: ResolvedRange,
+	options: Omit<ExploreQueryOptions, "from" | "until">,
+): ReturnType<typeof useQuery<ExplorePayload>>;
+export function useExplore(
+	rangeOrOptions: ResolvedRange | ExploreQueryOptions,
+	maybeOptions?: Omit<ExploreQueryOptions, "from" | "until">,
+) {
+	const options: ExploreQueryOptions = maybeOptions
+		? {
+				...maybeOptions,
+				from: (rangeOrOptions as ResolvedRange).from,
+				until: (rangeOrOptions as ResolvedRange).until,
+			}
+		: (rangeOrOptions as ExploreQueryOptions);
 	const key = JSON.stringify({
 		...options,
+		bucket: options.bucket ?? "auto",
 		harnesses: [...options.harnesses].sort(),
 		projects: [...options.projects].sort(),
 		models: [...options.models].sort(),
 	});
 	return useQuery({
 		queryKey: queryKeys.explore(key),
-		queryFn: () => api.explore(options),
+		queryFn: ({ signal }) => api.explore(options, { signal }),
 		placeholderData: keepPreviousData,
 		staleTime: 60_000,
 	});
@@ -508,7 +589,7 @@ export function useExplore(options: {
 export function useAppSettings() {
 	return useQuery({
 		queryKey: queryKeys.settings,
-		queryFn: api.settings,
+		queryFn: ({ signal }) => api.settings({ signal }),
 		staleTime: Number.POSITIVE_INFINITY,
 	});
 }
@@ -549,7 +630,7 @@ function invalidatePricingDependents(
 export function usePricing() {
 	return useQuery({
 		queryKey: queryKeys.pricing,
-		queryFn: api.pricing,
+		queryFn: ({ signal }) => api.pricing({ signal }),
 		staleTime: 30_000,
 		refetchInterval: (query) =>
 			query.state.data?.status?.fetching ? 1000 : false,
@@ -559,7 +640,7 @@ export function usePricing() {
 export function useSearchPricingCatalog(query: string, enabled: boolean) {
 	return useQuery({
 		queryKey: queryKeys.pricingCatalog(query),
-		queryFn: () => api.searchPricingCatalog(query, 30),
+		queryFn: ({ signal }) => api.searchPricingCatalog(query, 30, { signal }),
 		enabled,
 		placeholderData: keepPreviousData,
 		staleTime: 60_000,

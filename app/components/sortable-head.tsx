@@ -41,7 +41,7 @@ export function SortableHead({
 				type="button"
 				onClick={() => onSort(sortKey)}
 				className={cn(
-					"inline-flex items-center gap-1 transition-colors hover:text-foreground",
+					"inline-flex select-none items-center gap-1 transition-colors hover:text-foreground",
 					align === "right" && "ml-auto",
 					active ? "text-foreground" : "text-muted-foreground",
 				)}

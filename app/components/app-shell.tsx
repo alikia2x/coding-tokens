@@ -20,7 +20,10 @@ import {
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { AppMobileNav, AppRail } from "~/components/app-rail";
-import { CommandSearch } from "~/components/command-search";
+import {
+	CommandSearch,
+	CommandSearchDialog,
+} from "~/components/command-search";
 import { LanguageToggle } from "~/components/language-toggle";
 import { RefreshButton } from "~/components/refresh-button";
 import { ThemeToggle } from "~/components/theme-toggle";
@@ -169,6 +172,13 @@ export function AppShell({
 		});
 	}, [isDetail]);
 
+	useEffect(() => {
+		const onToggleNav = () => toggleNavExpanded();
+		window.addEventListener("coding-tokens:toggle-nav", onToggleNav);
+		return () =>
+			window.removeEventListener("coding-tokens:toggle-nav", onToggleNav);
+	}, [toggleNavExpanded]);
+
 	const [leftTarget, setLeftTarget] = useState<HTMLDivElement | null>(null);
 	const [rightTarget, setRightTarget] = useState<HTMLDivElement | null>(null);
 	const [customRightCount, setCustomRightCount] = useState(0);
@@ -192,7 +202,11 @@ export function AppShell({
 		(event: MouseEvent<HTMLElement>) => {
 			if (event.button !== 0) return;
 			const target = event.target instanceof Element ? event.target : null;
-			if (target?.closest(".no-drag, button, a, input, select, textarea")) {
+			if (
+				target?.closest(
+					".no-drag, button, a, input, select, textarea, [role='button'], [role='combobox'], [role='tab']",
+				)
+			) {
 				return;
 			}
 			void api.toggleWindowMaximize().catch(() => {});
@@ -207,7 +221,7 @@ export function AppShell({
 				<header
 					onDoubleClick={handleDragRegionDoubleClick}
 					className={cn(
-						"drag-region electrobun-webkit-app-region-drag relative z-40 flex h-[40px] shrink-0 items-center gap-2 bg-rail pr-2.5 sm:pr-3",
+						"drag-region electrobun-webkit-app-region-drag relative z-30 flex h-[40px] shrink-0 select-none items-center gap-2 bg-rail pr-2.5 sm:pr-3",
 						hasTrafficLights ? "pl-[86px]" : "pl-3",
 					)}
 				>
@@ -321,6 +335,7 @@ export function AppShell({
 				</div>
 
 				<AppMobileNav status={status} />
+				<CommandSearchDialog />
 			</div>
 		</TopBarSlotContext.Provider>
 	);

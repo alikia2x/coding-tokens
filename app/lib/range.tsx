@@ -66,7 +66,7 @@ export function useNow(): number {
 export function RangeProvider({ children }: { children: ReactNode }) {
 	const [searchParams, setSearchParams] = useSearchParams();
 	const { settings, settled: settingsSettled } = useSettings();
-	const now = useNow();
+	const nowTick = useNow();
 	const storedRef = useRef<PersistedRange | null>(readStoredRange());
 
 	// Only these three values decide the active range, so typing in a page
@@ -75,6 +75,17 @@ export function RangeProvider({ children }: { children: ReactNode }) {
 	const fromParam = searchParams.get("from");
 	const toParam = searchParams.get("to");
 	const rangeSignature = `${rangeParam ?? ""}\n${fromParam ?? ""}\n${toParam ?? ""}`;
+
+	const rangeNowRef = useRef<{ sig: string; now: number }>({
+		sig: rangeSignature,
+		now: nowTick,
+	});
+	if (rangeNowRef.current.sig !== rangeSignature) {
+		rangeNowRef.current = { sig: rangeSignature, now: Date.now() };
+	} else if (nowTick > rangeNowRef.current.now) {
+		rangeNowRef.current = { sig: rangeSignature, now: nowTick };
+	}
+	const now = rangeNowRef.current.now;
 
 	const { range, hasExplicitSource } = useMemo(() => {
 		const [key, from, to] = rangeSignature.split("\n");
@@ -138,9 +149,6 @@ export function RangeProvider({ children }: { children: ReactNode }) {
 			} satisfies PersistedRange;
 			storedRef.current = nextStored;
 			writeStoredRange(nextStored);
-			if (typeof window !== "undefined") {
-				window.dispatchEvent(new Event("coding-tokens:refresh-now"));
-			}
 			setSearchParams(
 				(previous) => {
 					const next = new URLSearchParams(previous);

@@ -1,6 +1,7 @@
 import type {
 	DetailItem,
 	LinkedSessionSummary,
+	SessionContentWidth,
 	TurnSummary,
 } from "@shared/types";
 import { cn } from "cn";
@@ -170,7 +171,7 @@ function SubagentsPopover({
 							aria-label={t("session.subagents")}
 							aria-expanded={open}
 							className={cn(
-								"h-7 gap-1.5 rounded-lg px-2",
+								"no-drag electrobun-webkit-app-region-no-drag h-7 select-none gap-1.5 rounded-lg px-2",
 								!open && "text-muted-foreground hover:text-foreground",
 							)}
 						>
@@ -400,6 +401,13 @@ const EMPTY_ITEMS: DetailItem[] = [];
 const EMPTY_CHILD_SESSIONS: LinkedSessionSummary[] = [];
 const INITIAL_TURN_WINDOW = 8;
 const TURN_WINDOW_STEP = 12;
+
+const SESSION_CONTENT_WIDTH_CLASSES: Record<SessionContentWidth, string> = {
+	narrow: "max-w-[680px]",
+	standard: "max-w-[780px]",
+	wide: "max-w-[980px]",
+	full: "max-w-[1280px]",
+};
 
 export function SessionDetailPage() {
 	const { harness = "", sessionId = "" } = useParams();
@@ -897,6 +905,65 @@ export function SessionDetailPage() {
 		[currentStepIndex, inspectableSteps, openInspector, inspectorTab],
 	);
 
+	useEffect(() => {
+		const onToggleExpandAll = () => {
+			const container = conversationRef.current;
+			if (!container) return;
+			const buttons = Array.from(
+				container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+			).filter(
+				(button) =>
+					!button.closest("[data-work-group-scroll]") &&
+					!button.querySelector(":scope > .min-w-0.flex-1"),
+			);
+			if (buttons.length === 0) return;
+			const hasCollapsed = buttons.some(
+				(button) => button.getAttribute("aria-expanded") !== "true",
+			);
+			for (const button of buttons) {
+				const isExpanded = button.getAttribute("aria-expanded") === "true";
+				if (hasCollapsed ? !isExpanded : isExpanded) {
+					button.click();
+				}
+			}
+		};
+		window.addEventListener(
+			"coding-tokens:toggle-expand-all",
+			onToggleExpandAll,
+		);
+		return () =>
+			window.removeEventListener(
+				"coding-tokens:toggle-expand-all",
+				onToggleExpandAll,
+			);
+	}, []);
+
+	useEffect(() => {
+		const stepTurn = (delta: 1 | -1) => {
+			if (displayTurns.length === 0) return;
+			const currentPos = displayTurns.findIndex(
+				(turn) => turn.index === activeTurnIndex,
+			);
+			const nextPos =
+				currentPos < 0
+					? delta > 0
+						? 0
+						: displayTurns.length - 1
+					: Math.max(0, Math.min(displayTurns.length - 1, currentPos + delta));
+			const target = displayTurns[nextPos];
+			if (!target) return;
+			handleSelectTurn(target.index);
+		};
+		const onNextTurn = () => stepTurn(1);
+		const onPrevTurn = () => stepTurn(-1);
+		window.addEventListener("coding-tokens:turn-next", onNextTurn);
+		window.addEventListener("coding-tokens:turn-prev", onPrevTurn);
+		return () => {
+			window.removeEventListener("coding-tokens:turn-next", onNextTurn);
+			window.removeEventListener("coding-tokens:turn-prev", onPrevTurn);
+		};
+	}, [displayTurns, activeTurnIndex, handleSelectTurn]);
+
 	async function exportMarkdown(options: SingleExportOptions): Promise<void> {
 		setExporting(true);
 		setExportError(null);
@@ -940,7 +1007,7 @@ export function SessionDetailPage() {
 	}
 
 	const headerLeft = (
-		<div className="flex min-w-0 flex-1 items-center gap-1.5">
+		<div className="flex min-w-0 flex-1 select-none items-center gap-1.5">
 			{summary ? (
 				<div className="flex min-w-0 flex-1 items-center gap-2">
 					<HarnessDot harness={summary.harness} />
@@ -949,16 +1016,18 @@ export function SessionDetailPage() {
 							range,
 							summary.cwd ? { project: summary.cwd } : undefined,
 						)}
-						className="no-drag electrobun-webkit-app-region-no-drag hidden max-w-[140px] shrink-0 truncate text-[12px] text-muted-foreground transition-colors hover:text-foreground md:inline"
+						className="no-drag electrobun-webkit-app-region-no-drag hidden max-w-[140px] shrink-0 select-none truncate text-[12px] text-muted-foreground transition-colors hover:text-foreground md:inline"
 					>
 						{localizeLabel(t, summary.projectName)}
 					</Link>
-					<span className="hidden text-muted-foreground/40 md:inline">/</span>
+					<span className="hidden select-none text-muted-foreground/40 md:inline">
+						/
+					</span>
 					{data?.parentSession ? (
 						<>
 							<Link
 								to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
-								className="no-drag electrobun-webkit-app-region-no-drag max-w-[140px] shrink-0 truncate text-[12px] text-muted-foreground transition-colors hover:text-foreground sm:max-w-[180px]"
+								className="no-drag electrobun-webkit-app-region-no-drag max-w-[140px] shrink-0 select-none truncate text-[12px] text-muted-foreground transition-colors hover:text-foreground sm:max-w-[180px]"
 								title={data.parentSession.title}
 							>
 								{formatCompactSubagentTitle(
@@ -966,7 +1035,7 @@ export function SessionDetailPage() {
 									null,
 								)}
 							</Link>
-							<span className="text-muted-foreground/40">/</span>
+							<span className="select-none text-muted-foreground/40">/</span>
 						</>
 					) : null}
 					{(() => {
@@ -978,7 +1047,7 @@ export function SessionDetailPage() {
 						return (
 							<>
 								<h1
-									className="min-w-0 truncate text-[13px] font-medium text-foreground"
+									className="min-w-0 select-none truncate text-[13px] font-medium text-foreground"
 									title={summary.title}
 								>
 									{displayTitle}
@@ -999,7 +1068,7 @@ export function SessionDetailPage() {
 	);
 
 	const headerRight = (
-		<div className="flex shrink-0 items-center gap-1">
+		<div className="no-drag electrobun-webkit-app-region-no-drag flex shrink-0 select-none items-center gap-1">
 			{data && summary ? (
 				<SessionUsagePopover
 					summary={summary}
@@ -1031,6 +1100,7 @@ export function SessionDetailPage() {
 						aria-pressed={find.open}
 						aria-label={t("common.find")}
 						className={cn(
+							"no-drag electrobun-webkit-app-region-no-drag select-none",
 							!find.open && "text-muted-foreground hover:text-foreground",
 						)}
 					>
@@ -1057,6 +1127,7 @@ export function SessionDetailPage() {
 						aria-pressed={inspectorOpen}
 						aria-label={t("workspace.toggleInspector")}
 						className={cn(
+							"no-drag electrobun-webkit-app-region-no-drag select-none",
 							!inspectorOpen && "text-muted-foreground hover:text-foreground",
 						)}
 					>
@@ -1121,7 +1192,10 @@ export function SessionDetailPage() {
 						>
 							<div
 								className={cn(
-									"mx-auto w-full max-w-[780px] px-4 pb-24 pt-5 sm:px-8 xl:px-11",
+									"mx-auto w-full px-4 pb-24 pt-5 sm:px-8 xl:px-11",
+									SESSION_CONTENT_WIDTH_CLASSES[
+										settings.sessionContentWidth ?? "standard"
+									],
 									!leftSidebarOpen && "max-lg:pt-14",
 								)}
 							>

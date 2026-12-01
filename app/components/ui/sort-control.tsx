@@ -51,7 +51,7 @@ export function SortControl<T extends string>({
 	return (
 		<div
 			className={cn(
-				"flex shrink-0 items-center gap-0.5 rounded-lg bg-surface/80 p-0.5",
+				"flex shrink-0 select-none items-center gap-0.5 rounded-lg bg-surface/80 p-0.5",
 				className,
 			)}
 		>
@@ -119,7 +119,7 @@ export function ColumnSortButton({
 			type="button"
 			onClick={onClick}
 			className={cn(
-				"inline-flex items-center gap-1 whitespace-nowrap transition-colors hover:text-foreground",
+				"inline-flex select-none items-center gap-1 whitespace-nowrap transition-colors hover:text-foreground",
 				align === "right" && "ml-auto justify-self-end",
 				className,
 			)}

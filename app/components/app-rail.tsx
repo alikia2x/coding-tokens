@@ -89,7 +89,7 @@ export function AppRail({
 			aria-hidden={!expanded}
 			inert={!expanded}
 			className={cn(
-				"hidden h-full shrink-0 overflow-hidden bg-rail text-rail-foreground transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex",
+				"hidden h-full shrink-0 select-none overflow-hidden bg-rail text-rail-foreground transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex",
 				expanded
 					? "w-[192px] opacity-100"
 					: "pointer-events-none w-0 opacity-0",
@@ -174,7 +174,7 @@ export function AppMobileNav({ status }: { status: StatusPayload }) {
 	return (
 		<nav
 			aria-label={t("nav.primary")}
-			className="flex h-12 shrink-0 items-center justify-around border-t border-border-subtle bg-rail px-2 md:hidden"
+			className="flex h-12 shrink-0 select-none items-center justify-around border-t border-border-subtle bg-rail px-2 md:hidden"
 		>
 			{primaryNavItems.map((item) => {
 				const Icon = item.icon;

@@ -145,6 +145,25 @@
 	-webkit-app-region: no-drag;
 }
 
+.drag-region button,
+.drag-region a,
+.drag-region input,
+.drag-region select,
+.drag-region textarea,
+.drag-region [role="button"],
+.drag-region [role="combobox"],
+.drag-region [role="tab"],
+.drag-region .no-drag {
+	-webkit-app-region: no-drag;
+}
+
+.drag-region,
+.recharts-surface,
+.recharts-legend-wrapper {
+	-webkit-user-select: none;
+	user-select: none;
+}
+
 .page-enter {
 	animation: page-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }

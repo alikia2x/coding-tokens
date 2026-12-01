@@ -67,6 +67,10 @@ export interface ExploreSlice {
 	metric: ExploreMetric | null;
 	dimension: ExploreDimension | null;
 	bucket: ExploreBucket | null;
+	bucketSelection: {
+		signature: string;
+		unit: ExploreBucket;
+	} | null;
 	breakdown: (ExploreDimension | "none") | null;
 	chart: ExploreChart | null;
 	harnesses: string[];
@@ -177,6 +181,9 @@ export interface AppState {
 		key: K,
 		value: ExploreSlice[K],
 	) => void;
+	setExploreBucketSelection: (
+		selection: { signature: string; unit: ExploreBucket } | null,
+	) => void;
 	applyExploreUrlState: (patch: Partial<ExploreSlice>) => void;
 	resetExploreState: () => void;
 	setSessionsPatch: (patch: Partial<SessionsSlice>) => void;
@@ -258,6 +265,7 @@ const DEFAULT_EXPLORE: ExploreSlice = {
 	metric: null,
 	dimension: null,
 	bucket: null,
+	bucketSelection: null,
 	breakdown: null,
 	chart: null,
 	harnesses: [],
@@ -360,6 +368,11 @@ export const useAppStore = create<AppState>((set) => ({
 	setExploreField: (key, value) =>
 		set((state) => ({
 			explore: { ...state.explore, [key]: value },
+		})),
+
+	setExploreBucketSelection: (bucketSelection) =>
+		set((state) => ({
+			explore: { ...state.explore, bucketSelection },
 		})),
 
 	applyExploreUrlState: (patch) =>

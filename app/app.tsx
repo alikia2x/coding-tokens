@@ -4,10 +4,11 @@ import { Route, Routes, useLocation, useNavigationType } from "react-router";
 import { AppShell } from "~/components/app-shell";
 import { KeyboardShortcutsDialog } from "~/components/keyboard-shortcuts-dialog";
 import { LoadingScreen } from "~/components/loading-screen";
+import { Button } from "~/components/ui/button";
 import { ScrollArea, type ScrollAreaHandle } from "~/components/ui/scroll-area";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { useResolvedRange } from "~/lib/hooks";
-import { setAppLocale } from "~/lib/i18n";
+import { setAppLocale, useT } from "~/lib/i18n";
 import {
 	usePrefetchTabs,
 	useRefreshData,
@@ -16,7 +17,7 @@ import {
 } from "~/lib/queries";
 import { useSettings } from "~/lib/settings";
 import { useAppStore } from "~/lib/store";
-import { useTheme } from "~/lib/theme";
+import { type ThemeMode, useTheme } from "~/lib/theme";
 import { useAppShortcuts } from "~/lib/use-app-shortcuts";
 import { ExplorePage } from "~/pages/explore";
 import { HarnessesPage } from "~/pages/harnesses";
@@ -28,6 +29,13 @@ import { SessionDetailPage, SessionIdRedirect } from "~/pages/session-detail";
 import { SessionsPage } from "~/pages/sessions";
 import { SettingsPage } from "~/pages/settings";
 
+function isAbortError(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		(error.name === "AbortError" || /abort/iu.test(error.name))
+	);
+}
+
 export function App() {
 	const status = useStatus();
 	const queryClient = useQueryClient();
@@ -35,13 +43,27 @@ export function App() {
 	const navigationType = useNavigationType();
 	const range = useResolvedRange();
 	const shortcuts = useAppShortcuts();
-	const { settings, loaded: settingsLoaded } = useSettings();
-	const { setMode } = useTheme();
+	const t = useT();
+	const { settings, loaded: settingsLoaded, update } = useSettings();
+	const { mode, setMode } = useTheme();
 	const refresh = useRefreshData();
 	const mutateRefresh = refresh.mutate;
 	const applySettingsDefaults = useAppStore(
 		(state) => state.applySettingsDefaults,
 	);
+
+	useEffect(() => {
+		const order: ThemeMode[] = ["system", "light", "dark"];
+		const onCycleTheme = () => {
+			const idx = order.indexOf(mode);
+			const next = order[(idx + 1) % order.length] ?? "system";
+			setMode(next);
+			update({ theme: next });
+		};
+		window.addEventListener("coding-tokens:cycle-theme", onCycleTheme);
+		return () =>
+			window.removeEventListener("coding-tokens:cycle-theme", onCycleTheme);
+	}, [mode, setMode, update]);
 
 	useEffect(() => {
 		if (!settingsLoaded) return;
@@ -72,10 +94,12 @@ export function App() {
 	const isWorkspaceDetail = /^\/sessions\/[^/]+\/[^/]+/u.test(
 		location.pathname,
 	);
+	const isSettingsRoute = location.pathname.startsWith("/settings");
+	const isFullHeightRoute = isWorkspaceDetail || isSettingsRoute;
 	const ready = Boolean(status.data?.ready);
 
 	useEffect(() => {
-		if (!ready || isWorkspaceDetail) return;
+		if (!ready || isFullHeightRoute) return;
 		const viewport = scrollRef.current?.getViewport();
 		if (!viewport) return;
 		const onScroll = () => {
@@ -93,7 +117,7 @@ export function App() {
 			viewport.removeEventListener("wheel", cancelRestore);
 			viewport.removeEventListener("pointerdown", cancelRestore);
 		};
-	}, [ready, isWorkspaceDetail]);
+	}, [ready, isFullHeightRoute]);
 
 	useLayoutEffect(() => {
 		if (previousPathname.current === location.pathname) return;
@@ -103,7 +127,7 @@ export function App() {
 			liveScrollByPath.current[prevPath] ?? viewport?.scrollTop ?? 0;
 		useAppStore.getState().setScrollOffset(prevPath, captured);
 		previousPathname.current = location.pathname;
-		if (location.hash || !viewport || isWorkspaceDetail) return;
+		if (location.hash || !viewport || isFullHeightRoute) return;
 
 		const target =
 			navigationType !== "POP"
@@ -136,7 +160,7 @@ export function App() {
 			window.cancelAnimationFrame(rafId);
 			restoringTargetRef.current = null;
 		};
-	}, [location.pathname, location.hash, navigationType, isWorkspaceDetail]);
+	}, [location.pathname, location.hash, navigationType, isFullHeightRoute]);
 
 	useEffect(() => {
 		if (!status.data) return;
@@ -153,7 +177,9 @@ export function App() {
 		previousDataVersion.current = dataVersion;
 	}, [status.data, dataVersion, queryClient]);
 
-	if (status.isError && !status.data)
+	const statusHasRealError = status.isError && !isAbortError(status.error);
+
+	if (statusHasRealError && !status.data)
 		return (
 			<LoadingScreen
 				phase="Failed"
@@ -197,12 +223,38 @@ export function App() {
 		</Routes>
 	);
 
+	const connectionLost = statusHasRealError && Boolean(status.data);
+
 	return (
 		<TooltipProvider>
 			<AppShell status={status.data}>
-				{isWorkspaceDetail ? (
+				{connectionLost ? (
+					<div
+						role="status"
+						aria-live="polite"
+						className="flex shrink-0 items-center justify-between gap-3 border-b border-warning/25 bg-warning-surface/75 px-4 py-1.5 text-[12px] text-foreground select-none"
+					>
+						<div className="flex min-w-0 items-center gap-2">
+							<span className="size-1.5 shrink-0 rounded-full bg-warning" />
+							<span className="truncate font-medium">
+								{t("status.connectionLost")}
+							</span>
+						</div>
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							disabled={status.isFetching}
+							onClick={() => void status.refetch()}
+							className="h-6 shrink-0 px-2.5 text-[11px]"
+						>
+							{t("status.retryConnection")}
+						</Button>
+					</div>
+				) : null}
+				{isFullHeightRoute ? (
 					<main
-						key="session-workspace"
+						key={isWorkspaceDetail ? "session-workspace" : "settings-workspace"}
 						className="min-h-0 flex-1 overflow-hidden"
 					>
 						{routes}

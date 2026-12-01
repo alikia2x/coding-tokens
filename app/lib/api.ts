@@ -49,11 +49,54 @@ function queryString(
 	return text ? `?${text}` : "";
 }
 
-async function getJson<T>(path: string): Promise<T> {
-	const response = await fetch(path, {
-		headers: { Accept: "application/json" },
-	});
-	return readJsonResponse<T>(response);
+export interface RequestOptions {
+	signal?: AbortSignal;
+	timeoutMs?: number;
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
+function withTimeoutSignal(
+	signal?: AbortSignal,
+	timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): { signal: AbortSignal; cleanup: () => void } {
+	const controller = new AbortController();
+	const onAbort = () => controller.abort(signal?.reason);
+	if (signal) {
+		if (signal.aborted) {
+			controller.abort(signal.reason);
+		} else {
+			signal.addEventListener("abort", onAbort, { once: true });
+		}
+	}
+	const timer =
+		timeoutMs > 0 && Number.isFinite(timeoutMs)
+			? globalThis.setTimeout(() => {
+					controller.abort(
+						new DOMException("Request timed out", "TimeoutError"),
+					);
+				}, timeoutMs)
+			: null;
+	return {
+		signal: controller.signal,
+		cleanup: () => {
+			if (timer !== null) globalThis.clearTimeout(timer);
+			if (signal) signal.removeEventListener("abort", onAbort);
+		},
+	};
+}
+
+async function getJson<T>(path: string, options?: RequestOptions): Promise<T> {
+	const timeout = withTimeoutSignal(options?.signal, options?.timeoutMs);
+	try {
+		const response = await fetch(path, {
+			headers: { Accept: "application/json" },
+			signal: timeout.signal,
+		});
+		return await readJsonResponse<T>(response);
+	} finally {
+		timeout.cleanup();
+	}
 }
 
 async function sendJson<T>(
@@ -61,13 +104,20 @@ async function sendJson<T>(
 	method: "POST" | "PUT",
 	body: unknown,
 	fallbackMessage?: string,
+	options?: RequestOptions,
 ): Promise<T> {
-	const response = await fetch(path, {
-		method,
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-	return readJsonResponse<T>(response, fallbackMessage);
+	const timeout = withTimeoutSignal(options?.signal, options?.timeoutMs);
+	try {
+		const response = await fetch(path, {
+			method,
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+			signal: timeout.signal,
+		});
+		return await readJsonResponse<T>(response, fallbackMessage);
+	} finally {
+		timeout.cleanup();
+	}
 }
 
 async function readErrorMessage(
@@ -114,14 +164,16 @@ function rangeQuery(range: { from: number | null; until: number | null }) {
 }
 
 export const api = {
-	resolveSession: (id: string) =>
+	resolveSession: (id: string, requestOptions?: RequestOptions) =>
 		getJson<{
 			query: string;
 			exact: SessionSummary | null;
 			matches: SessionSummary[];
-		}>(`/api/sessions/resolve${queryString({ id })}`),
-	status: () => getJson<StatusPayload>("/api/status"),
-	settings: () => getJson<AppSettings>("/api/settings"),
+		}>(`/api/sessions/resolve${queryString({ id })}`, requestOptions),
+	status: (requestOptions?: RequestOptions) =>
+		getJson<StatusPayload>("/api/status", requestOptions),
+	settings: (requestOptions?: RequestOptions) =>
+		getJson<AppSettings>("/api/settings", requestOptions),
 	updateSettings: async (partial: Partial<AppSettings>): Promise<AppSettings> =>
 		sendJson<AppSettings>(
 			"/api/settings",
@@ -129,13 +181,24 @@ export const api = {
 			partial,
 			"Could not save settings",
 		),
-	refresh: async (): Promise<void> => {
-		const response = await fetch("/api/refresh", { method: "POST" });
-		if (!response.ok) {
-			throw new ApiError(
-				await readErrorMessage(response, "Refresh failed"),
-				response.status,
-			);
+	refresh: async (requestOptions?: RequestOptions): Promise<void> => {
+		const timeout = withTimeoutSignal(
+			requestOptions?.signal,
+			requestOptions?.timeoutMs,
+		);
+		try {
+			const response = await fetch("/api/refresh", {
+				method: "POST",
+				signal: timeout.signal,
+			});
+			if (!response.ok) {
+				throw new ApiError(
+					await readErrorMessage(response, "Refresh failed"),
+					response.status,
+				);
+			}
+		} finally {
+			timeout.cleanup();
 		}
 	},
 	cancelRefresh: async (): Promise<{
@@ -148,10 +211,16 @@ export const api = {
 			{},
 			"Could not cancel refresh",
 		),
-	pricing: () => getJson<PricingPayload>("/api/pricing"),
-	searchPricingCatalog: (q: string, limit = 25) =>
+	pricing: (requestOptions?: RequestOptions) =>
+		getJson<PricingPayload>("/api/pricing", requestOptions),
+	searchPricingCatalog: (
+		q: string,
+		limit = 25,
+		requestOptions?: RequestOptions,
+	) =>
 		getJson<{ items: PricingCatalogSearchItem[] }>(
 			`/api/pricing/catalog${queryString({ q, limit })}`,
+			requestOptions,
 		),
 	updatePricingSettings: (partial: {
 		autoFetch?: boolean;
@@ -205,37 +274,54 @@ export const api = {
 	overview: (
 		range: ResolvedRange,
 		bucket?: "hour" | "day" | "week" | "month",
+		requestOptions?: RequestOptions,
 	) =>
 		getJson<OverviewPayload>(
 			`/api/overview${queryString({ ...rangeQuery(range), bucket })}`,
+			requestOptions,
 		),
-	sessions: (range: ResolvedRange) =>
-		getJson<SessionsPayload>(`/api/sessions${queryString(rangeQuery(range))}`),
-	projects: (range: ResolvedRange) =>
+	sessions: (range: ResolvedRange, requestOptions?: RequestOptions) =>
+		getJson<SessionsPayload>(
+			`/api/sessions${queryString(rangeQuery(range))}`,
+			requestOptions,
+		),
+	projects: (range: ResolvedRange, requestOptions?: RequestOptions) =>
 		getJson<ProjectReportPayload>(
 			`/api/projects${queryString(rangeQuery(range))}`,
+			requestOptions,
 		),
-	models: (range: ResolvedRange) =>
-		getJson<ModelReportPayload>(`/api/models${queryString(rangeQuery(range))}`),
-	heatmap: (weeks = 53) =>
-		getJson<HeatmapPayload>(`/api/heatmap${queryString({ weeks })}`),
-	explore: (options: {
-		from: number | null;
-		until: number | null;
-		mode: ExploreMode;
-		metric: ExploreMetric;
-		dimension: ExploreDimension;
-		bucket: ExploreBucket;
-		breakdown: ExploreDimension | "none";
-		harnesses?: string[];
-		projects?: string[];
-		models?: string[];
-	}) => {
+	models: (range: ResolvedRange, requestOptions?: RequestOptions) =>
+		getJson<ModelReportPayload>(
+			`/api/models${queryString(rangeQuery(range))}`,
+			requestOptions,
+		),
+	heatmap: (weeks = 53, requestOptions?: RequestOptions) =>
+		getJson<HeatmapPayload>(
+			`/api/heatmap${queryString({ weeks })}`,
+			requestOptions,
+		),
+	explore: (
+		options: {
+			from: number | null;
+			until: number | null;
+			mode: ExploreMode;
+			metric: ExploreMetric;
+			dimension: ExploreDimension;
+			bucket?: ExploreBucket;
+			breakdown: ExploreDimension | "none";
+			harnesses?: string[];
+			projects?: string[];
+			models?: string[];
+		},
+		requestOptions?: RequestOptions,
+	) => {
 		const params = new URLSearchParams();
 		params.set("mode", options.mode);
 		params.set("metric", options.metric);
 		params.set("dimension", options.dimension);
-		params.set("bucket", options.bucket);
+		if (options.bucket && (options.bucket as string) !== "auto") {
+			params.set("bucket", options.bucket);
+		}
 		params.set("breakdown", options.breakdown);
 		if (options.from !== null) params.set("from", String(options.from));
 		if (options.until !== null) params.set("until", String(options.until));
@@ -244,21 +330,27 @@ export const api = {
 		for (const project of options.projects ?? [])
 			params.append("project", project);
 		for (const model of options.models ?? []) params.append("model", model);
-		return getJson<ExplorePayload>(`/api/explore?${params.toString()}`);
+		return getJson<ExplorePayload>(
+			`/api/explore?${params.toString()}`,
+			requestOptions,
+		);
 	},
-	harnesses: (range: ResolvedRange) =>
+	harnesses: (range: ResolvedRange, requestOptions?: RequestOptions) =>
 		getJson<HarnessReportPayload>(
 			`/api/harnesses${queryString(rangeQuery(range))}`,
+			requestOptions,
 		),
 	sessionDetail: (
 		harness: string,
 		sessionId: string,
 		level: SessionDetailLevel = "agent_full",
+		requestOptions?: RequestOptions,
 	) =>
 		getJson<SessionDetailPayload>(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
 				sessionId,
 			)}${queryString({ level })}`,
+			requestOptions,
 		),
 	chooseExportDirectory: (): Promise<{
 		supported: boolean;
@@ -267,9 +359,14 @@ export const api = {
 	}> => sendJson("/api/dialog/directory", "POST", {}),
 	revealPath: (targetPath: string): Promise<{ ok: boolean }> =>
 		sendJson("/api/dialog/reveal", "POST", { path: targetPath }),
-	filePreview: (path: string, cwd?: string | null) =>
+	filePreview: (
+		path: string,
+		cwd?: string | null,
+		requestOptions?: RequestOptions,
+	) =>
 		getJson<FilePreviewPayload>(
 			`/api/files/preview${queryString({ path, cwd })}`,
+			requestOptions,
 		),
 	toggleWindowMaximize: (): Promise<{ ok: boolean; supported: boolean }> =>
 		sendJson("/api/window/toggle-maximize", "POST", {}),
@@ -464,10 +561,18 @@ export const api = {
 		}
 		return finalResult;
 	},
-	search: (query: string, limit = 8) =>
-		getJson<SearchPayload>(`/api/search${queryString({ q: query, limit })}`),
-	sessionsSearch: (range: ResolvedRange, query: string) =>
+	search: (query: string, limit = 8, requestOptions?: RequestOptions) =>
+		getJson<SearchPayload>(
+			`/api/search${queryString({ q: query, limit })}`,
+			requestOptions,
+		),
+	sessionsSearch: (
+		range: ResolvedRange,
+		query: string,
+		requestOptions?: RequestOptions,
+	) =>
 		getJson<SessionsSearchPayload>(
 			`/api/sessions/search${queryString({ ...rangeQuery(range), q: query })}`,
+			requestOptions,
 		),
 };
