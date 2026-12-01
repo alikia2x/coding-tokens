@@ -497,6 +497,8 @@ export class DefaultStorageService implements StorageService {
 			db.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMs};`);
 			db.exec("PRAGMA journal_mode = WAL;");
 			db.exec("PRAGMA synchronous = NORMAL;");
+			db.exec("PRAGMA cache_size = -65536;");
+			db.exec("PRAGMA temp_store = MEMORY;");
 
 			runMigrations(db);
 

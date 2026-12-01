@@ -43,6 +43,21 @@
 	--heat-4: #3b6fd8;
 	--tooltip: #16171a;
 	--tooltip-foreground: #f8fafc;
+	--syntax-keyword: #9a2f7b;
+	--syntax-string: #0a6847;
+	--syntax-comment: #767b84;
+	--syntax-function: #2b5fc7;
+	--syntax-number: #b45309;
+	--syntax-type: #0e7490;
+	--syntax-operator: #525760;
+	--syntax-punctuation: #6c7077;
+	--syntax-attr: #7c3aed;
+	--diff-add-bg: rgba(6, 118, 71, 0.09);
+	--diff-add-word-bg: rgba(6, 118, 71, 0.22);
+	--diff-add-gutter: rgba(6, 118, 71, 0.14);
+	--diff-del-bg: rgba(180, 35, 24, 0.09);
+	--diff-del-word-bg: rgba(180, 35, 24, 0.22);
+	--diff-del-gutter: rgba(180, 35, 24, 0.14);
 	--radius: 0.5rem;
 	--font-sans:
 		"Google Sans Flex", "PingFang SC", "Noto Sans SC", ui-sans-serif, system-ui,
@@ -99,6 +114,21 @@
 	--heat-4: #6897f0;
 	--tooltip: #e8e8ea;
 	--tooltip-foreground: #0e0e10;
+	--syntax-keyword: #e883c4;
+	--syntax-string: #6dd49b;
+	--syntax-comment: #7b7c87;
+	--syntax-function: #78a8ff;
+	--syntax-number: #f5b366;
+	--syntax-type: #63d2de;
+	--syntax-operator: #b8bac2;
+	--syntax-punctuation: #8e9099;
+	--syntax-attr: #bea4ff;
+	--diff-add-bg: rgba(71, 205, 137, 0.11);
+	--diff-add-word-bg: rgba(71, 205, 137, 0.28);
+	--diff-add-gutter: rgba(71, 205, 137, 0.16);
+	--diff-del-bg: rgba(249, 112, 102, 0.12);
+	--diff-del-word-bg: rgba(249, 112, 102, 0.28);
+	--diff-del-gutter: rgba(249, 112, 102, 0.18);
 	color-scheme: dark;
 }
 

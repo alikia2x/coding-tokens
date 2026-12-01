@@ -2,11 +2,8 @@ import {
 	defaultPlatformPathService,
 	type PlatformPathService,
 } from "./platform/paths";
-import { readAntigravityTranscripts } from "./transcripts/antigravity";
-import { codexSessionFiles, readCodexTranscripts } from "./transcripts/codex";
-import { readCommandCodeTranscripts } from "./transcripts/commandcode";
-import { readDshTranscripts } from "./transcripts/dsh";
-import { readOpenCodeTranscripts } from "./transcripts/opencode";
+import { codexSessionFiles } from "./providers/codex/discovery";
+import { defaultHarnessRegistry } from "./providers/registry";
 import {
 	cleanUserMessage,
 	type ExportDetail,
@@ -48,34 +45,19 @@ export function readTranscriptSources(
 	targets?: Partial<Record<HarnessName, ReadonlySet<string>>>,
 	paths: PlatformPathService = defaultPlatformPathService,
 ): TranscriptReadResult[] {
-	const readers: Partial<
-		Record<
-			HarnessName,
-			(
-				files?: ReadonlySet<string>,
-				pathService?: PlatformPathService,
-			) => TranscriptReadResult
-		>
-	> = {
-		codex: readCodexTranscripts,
-		dsh: readDshTranscripts,
-		opencode: readOpenCodeTranscripts,
-		commandcode: readCommandCodeTranscripts,
-		antigravity: readAntigravityTranscripts,
-	};
 	return harnesses.map((harness) => {
-		const reader = readers[harness];
-		if (!reader) {
+		const provider = defaultHarnessRegistry.get(harness);
+		if (!provider?.readTranscriptsSync) {
 			return {
 				harness,
 				available: false,
 				sessions: [],
 				warnings: [
-					`Harness ${harness} is not currently supported for transcripts`,
+					`Harness ${harness} is not currently supported for synchronous transcripts`,
 				],
 			};
 		}
-		return reader(targets?.[harness], paths);
+		return provider.readTranscriptsSync(paths, targets?.[harness]);
 	});
 }
 

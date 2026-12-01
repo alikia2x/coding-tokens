@@ -6,12 +6,13 @@ import type {
 	TurnSummary,
 } from "@shared/types";
 import { cn } from "cn";
-import { Brain, ChevronRight, Wrench } from "lucide-react";
+import { ChevronRight, PanelRightOpen, Wrench } from "lucide-react";
 import { useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ToolChain } from "~/components/tool-chain";
+import { CodeViewer } from "~/components/code/code-viewer";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { TurnWorkGroup } from "~/components/work-group";
 import {
 	formatCost,
 	formatDateTime,
@@ -21,23 +22,28 @@ import {
 	totalTokens,
 } from "~/lib/format";
 import { type TranslationKey, useT } from "~/lib/i18n";
+import { useAppStore } from "~/lib/store";
 
 type Block =
 	| { kind: "item"; item: DetailItem }
-	| { kind: "tools"; items: DetailItem[] };
+	| { kind: "work"; items: DetailItem[] };
 
 const REMARK_PLUGINS = [remarkGfm];
 
 function blocksOf(items: DetailItem[]): Block[] {
 	const blocks: Block[] = [];
-	let tools: DetailItem[] = [];
+	let work: DetailItem[] = [];
 	const flush = () => {
-		if (tools.length) blocks.push({ kind: "tools", items: tools });
-		tools = [];
+		if (work.length) blocks.push({ kind: "work", items: work });
+		work = [];
 	};
 	for (const item of items) {
-		if (item.kind === "tool_call" || item.kind === "tool_result") {
-			tools.push(item);
+		if (
+			item.kind === "reasoning" ||
+			item.kind === "tool_call" ||
+			item.kind === "tool_result"
+		) {
+			work.push(item);
 		} else {
 			flush();
 			blocks.push({ kind: "item", item });
@@ -54,11 +60,29 @@ function roleLabelKey(role: DetailItem["role"]): TranslationKey {
 }
 
 const markdownComponents: Components = {
-	pre: ({ node: _node, className, ...props }) => (
-		<ScrollArea className="chat-markdown-pre" overflow="x">
-			<pre className={className} {...props} />
-		</ScrollArea>
-	),
+	pre: ({ node: _node, children }) => <>{children}</>,
+	code: ({ node: _node, className, children, ...props }) => {
+		const match = /language-([^\s]+)/u.exec(className ?? "");
+		const text = String(children ?? "").replace(/\n$/u, "");
+		if (match || text.includes("\n")) {
+			return (
+				<CodeViewer
+					code={text}
+					language={match?.[1] ?? "plain"}
+					showLineNumbers={false}
+					stripPrefixes={false}
+					showHeader={Boolean(match?.[1])}
+					maxHeightClass="max-h-80"
+					className="my-2.5"
+				/>
+			);
+		}
+		return (
+			<code className={className} {...props}>
+				{children}
+			</code>
+		);
+	},
 	table: ({ node: _node, className, ...props }) => (
 		<ScrollArea
 			className="chat-markdown-table"
@@ -70,91 +94,78 @@ const markdownComponents: Components = {
 	),
 };
 
-function ReasoningBlock({ item }: { item: DetailItem }) {
+function SystemMetaBlock({
+	item,
+	harness,
+}: {
+	item: DetailItem;
+	harness?: HarnessName;
+}) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
-	const label =
-		item.durationMs && item.durationMs > 0
-			? t("session.thoughtFor", { duration: formatLatency(item.durationMs) })
-			: t("session.thought");
+	const openInspector = useAppStore((state) => state.openInspector);
 
 	return (
-		<div className="py-1.5" data-item-id={item.id}>
-			<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen((value) => !value)}
-				className="flex w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] text-muted-foreground outline-none transition-colors hover:bg-surface/60 hover:text-foreground focus-visible:outline-none"
-			>
-				<Brain className="size-3.5 shrink-0 text-muted-foreground/75" />
-				<span className="truncate font-medium">{label}</span>
-				<ChevronRight
-					className={cn(
-						"ml-auto size-3.5 shrink-0 text-muted-foreground/70 transition-transform",
-						open && "rotate-90",
-					)}
-				/>
-			</button>
+		<div className="py-1.5 text-[11px]" data-item-id={item.id}>
+			<div className="group/row -mx-1 flex items-center gap-1 rounded px-1.5 transition-colors hover:bg-surface/60">
+				<button
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen((value) => !value)}
+					className="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 py-1 text-left text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:outline-none"
+				>
+					<Wrench className="size-3.5 shrink-0" />
+					<span>{t(roleLabelKey(item.role))}</span>
+					<ChevronRight
+						className={cn(
+							"ml-auto size-3.5 shrink-0 transition-transform",
+							open && "rotate-90",
+						)}
+					/>
+				</button>
+				{item.text ? (
+					<button
+						type="button"
+						onClick={() =>
+							openInspector({ kind: "item", id: item.id, harness, item })
+						}
+						aria-label={t("inspector.open")}
+						title={t("inspector.open")}
+						className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+					>
+						<PanelRightOpen className="size-3" />
+					</button>
+				) : null}
+			</div>
 			{open && item.text ? (
 				<div className="mt-1 ml-3 border-l border-border/50 pl-3">
-					<div className="chat-markdown text-[12.5px] leading-6 text-muted-foreground">
-						<ReactMarkdown
-							remarkPlugins={REMARK_PLUGINS}
-							components={markdownComponents}
-						>
-							{item.text}
-						</ReactMarkdown>
-					</div>
+					<CodeViewer
+						code={item.text}
+						language="plain"
+						showLineNumbers={false}
+						stripPrefixes={false}
+						maxHeightClass="max-h-72"
+					/>
 				</div>
 			) : null}
 		</div>
 	);
 }
 
-function SystemMetaBlock({ item }: { item: DetailItem }) {
-	const t = useT();
-	const [open, setOpen] = useState(false);
-
-	return (
-		<div className="py-1.5 text-[11px]" data-item-id={item.id}>
-			<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen((value) => !value)}
-				className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md px-1.5 py-1 text-left text-muted-foreground outline-none transition-colors hover:bg-surface/60 hover:text-foreground focus-visible:outline-none"
-			>
-				<Wrench className="size-3.5 shrink-0" />
-				<span>{t(roleLabelKey(item.role))}</span>
-				<ChevronRight
-					className={cn(
-						"ml-auto size-3.5 shrink-0 transition-transform",
-						open && "rotate-90",
-					)}
-				/>
-			</button>
-			{open && item.text ? (
-				<ScrollArea className="mt-2 max-h-80" contentClassName="pr-3 pb-2.5">
-					<pre className="m-0 whitespace-pre-wrap font-mono text-[10px] leading-4 text-muted-foreground">
-						{item.text}
-					</pre>
-				</ScrollArea>
-			) : null}
-		</div>
-	);
-}
-
-function MessageBlock({ item }: { item: DetailItem }) {
-	if (item.kind === "reasoning") {
-		return <ReasoningBlock item={item} />;
-	}
-
+function MessageBlock({
+	item,
+	harness,
+}: {
+	item: DetailItem;
+	harness?: HarnessName;
+}) {
 	if (
 		item.role === "system" ||
 		item.role === "developer" ||
 		item.kind === "other" ||
 		item.role === "other"
 	) {
-		return <SystemMetaBlock item={item} />;
+		return <SystemMetaBlock item={item} harness={harness} />;
 	}
 
 	const body = item.text ? (
@@ -253,9 +264,9 @@ export function SessionTurn({
 			</div>
 			<div>
 				{blocks.map((block, index) =>
-					block.kind === "tools" ? (
-						<ToolChain
-							key={`tools-${block.items[0]?.order ?? index}`}
+					block.kind === "work" ? (
+						<TurnWorkGroup
+							key={`work-${block.items[0]?.order ?? index}`}
 							items={block.items}
 							harness={harness}
 							showRawIo={showRawIo}
@@ -265,6 +276,7 @@ export function SessionTurn({
 						<MessageBlock
 							key={`${block.item.order}-${block.item.id}`}
 							item={block.item}
+							harness={harness}
 						/>
 					),
 				)}

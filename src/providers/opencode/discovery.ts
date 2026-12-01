@@ -4,8 +4,13 @@ import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { openSafeReadonlyDatabase, tablesIn } from "../../platform/sqlite";
-import { normalizedCwd, textOrNull } from "../../util";
-import type { SessionDiscoveryItem } from "../types";
+import { normalizedCwd, objectOrEmpty, textOrNull } from "../../util";
+import type {
+	CatalogMetadataEntry,
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	SessionDiscoveryItem,
+} from "../types";
 
 export interface OpenCodeSubagentMeta {
 	isSubagent: boolean;
@@ -197,4 +202,164 @@ export async function discoverOpenCodeSessions(
 	}
 
 	return Array.from(sessionMap.values());
+}
+
+function openCodeContentText(value: unknown): string | null {
+	if (typeof value === "string") return textOrNull(value);
+	if (Array.isArray(value)) {
+		const parts: string[] = [];
+		for (const item of value) {
+			const obj = objectOrEmpty(item);
+			const text = textOrNull(obj.text ?? item);
+			if (text) parts.push(text);
+		}
+		return parts.length > 0 ? parts.join("\n") : null;
+	}
+	const obj = objectOrEmpty(value);
+	return textOrNull(obj.text);
+}
+
+function openCodeFirstUserText(
+	db: Database,
+	table: "session" | "session_v2",
+	sessionId: string,
+): string | null {
+	try {
+		if (table === "session_v2") {
+			const row = db
+				.query<{ data: string }, [string]>(
+					"SELECT data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq LIMIT 1",
+				)
+				.get(sessionId);
+			if (!row) return null;
+			const data = objectOrEmpty(JSON.parse(row.data));
+			const meta = objectOrEmpty(data.metadata);
+			return (
+				textOrNull(meta.displayText) ??
+				textOrNull(data.text) ??
+				openCodeContentText(data.content)
+			);
+		}
+		const rows = db
+			.query<{ data: string }, [string]>(
+				"SELECT data FROM message WHERE session_id = ? ORDER BY time_created LIMIT 5",
+			)
+			.all(sessionId);
+		for (const row of rows) {
+			const data = objectOrEmpty(JSON.parse(row.data));
+			if (data.role !== "user") continue;
+			const text = textOrNull(data.text) ?? openCodeContentText(data.content);
+			if (text) return text;
+		}
+	} catch {
+		// ignore missing message tables or malformed rows
+	}
+	return null;
+}
+
+interface CatalogRow {
+	id: string;
+	title: string | null;
+	directory: string | null;
+	time_created: number | null;
+	parent_id: string | null;
+	fork_session_id: string | null;
+	agent: string | null;
+}
+
+export function readOpenCodeCatalogMetadata(
+	paths: PlatformPathService,
+	options?: CatalogMetadataOptions,
+): CatalogMetadataResult {
+	const entryMap = new Map<string, CatalogMetadataEntry>();
+	const warnings: string[] = [];
+	const targetFiles =
+		options?.targetFiles && options.targetFiles.size > 0
+			? [...options.targetFiles]
+			: getOpenCodeDbPaths(paths);
+	const targetIds =
+		options?.targetSessionIds && options.targetSessionIds.size > 0
+			? options.targetSessionIds
+			: null;
+
+	for (const dbPath of targetFiles) {
+		try {
+			const handle = openSafeReadonlyDatabase(dbPath);
+			try {
+				const db = handle.db;
+				const tables = tablesIn(db);
+				const readTable = (table: "session" | "session_v2"): void => {
+					if (!tables.has(table)) return;
+					const cols = tableColumns(db, table);
+					if (!cols.has("id")) return;
+					const selectCols = [
+						"id",
+						cols.has("title") ? "title" : "NULL AS title",
+						cols.has("directory") ? "directory" : "NULL AS directory",
+						cols.has("time_created") ? "time_created" : "NULL AS time_created",
+						cols.has("parent_id") ? "parent_id" : "NULL AS parent_id",
+						cols.has("fork_session_id")
+							? "fork_session_id"
+							: "NULL AS fork_session_id",
+						cols.has("agent") ? "agent" : "NULL AS agent",
+					].join(", ");
+
+					let rows: CatalogRow[];
+					if (targetIds && targetIds.size <= 200) {
+						const ids = [...targetIds];
+						const placeholders = ids.map(() => "?").join(", ");
+						rows = db
+							.query<CatalogRow, string[]>(
+								`SELECT ${selectCols} FROM ${table} WHERE id IN (${placeholders})`,
+							)
+							.all(...ids);
+					} else {
+						rows = db
+							.query<CatalogRow, []>(`SELECT ${selectCols} FROM ${table}`)
+							.all();
+					}
+
+					for (const row of rows) {
+						if (targetIds && !targetIds.has(row.id)) continue;
+						const subagentMeta = parseOpenCodeSubagentMeta(row);
+						const rawTitle = trimmedTextOrNull(row.title);
+						const looksGeneric =
+							!rawTitle ||
+							/^(?:new(?:\s+session)?|untitled(?:\s+session)?|session|chat|subagent)$/iu.test(
+								rawTitle,
+							);
+						const title =
+							rawTitle && !looksGeneric
+								? rawTitle
+								: (openCodeFirstUserText(db, table, row.id) ?? rawTitle);
+
+						const existing = entryMap.get(row.id);
+						entryMap.set(row.id, {
+							sessionId: row.id,
+							title: existing?.title ?? title ?? null,
+							cwd: existing?.cwd ?? normalizedCwd(row.directory),
+							startedAt: existing?.startedAt ?? row.time_created,
+							isSubagent: existing?.isSubagent || subagentMeta.isSubagent,
+							parentSessionId:
+								existing?.parentSessionId ?? subagentMeta.parentSessionId,
+							subagentRole: existing?.subagentRole ?? subagentMeta.subagentRole,
+							subagentType: existing?.subagentType ?? subagentMeta.subagentType,
+							source: existing?.source ?? { kind: "opencode", path: dbPath },
+						});
+					}
+				};
+				// Prefer session_v2 first, then session (matching discoverOpenCodeSessions).
+				readTable("session_v2");
+				readTable("session");
+			} finally {
+				handle.close();
+			}
+		} catch (error) {
+			warnings.push(
+				`OpenCode: could not read session metadata (${String(error)})`,
+			);
+		}
+	}
+
+	return { entries: Array.from(entryMap.values()), warnings };
 }

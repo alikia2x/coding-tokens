@@ -7,9 +7,20 @@ import type {
 	TranscriptReadResult,
 	TranscriptSession,
 } from "../../types";
-import type { HarnessProvider, SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	HarnessProvider,
+	SessionDiscoveryItem,
+} from "../types";
 import { computeFilesFingerprint } from "../utils";
-import { collectDshLogs, discoverDshSessions, getDshRoots } from "./discovery";
+import {
+	collectDshLogs,
+	discoverDshSessions,
+	formatDshSubagentTitle,
+	getDshRoots,
+	readDshCatalogMetadata,
+} from "./discovery";
 import {
 	readDshSingleTranscriptSync,
 	readDshTranscriptsSync,
@@ -67,5 +78,27 @@ export class DshProvider implements HarnessProvider {
 		targetFiles?: ReadonlySet<string>,
 	): Promise<TranscriptReadResult> {
 		return readDshTranscriptsSync(paths, targetFiles);
+	}
+
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readDshTranscriptsSync(paths, targetFiles);
+	}
+
+	readCatalogMetadata(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult {
+		return readDshCatalogMetadata(paths, options);
+	}
+
+	formatSubagentTitle(meta: {
+		subagentRole?: string | null;
+		subagentType?: string | null;
+		isReview?: boolean;
+	}): string {
+		return formatDshSubagentTitle(meta);
 	}
 }

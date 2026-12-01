@@ -79,7 +79,8 @@ export function AppHeader({ status }: { status: StatusPayload }) {
 		<header className="drag-region relative z-40 shrink-0 border-b bg-background">
 			<div
 				className={cn(
-					"mx-auto flex h-16 max-w-[1480px] items-center gap-5 pr-5 sm:pr-8",
+					"mx-auto flex h-16 items-center gap-5 pr-5 sm:pr-8",
+					isDetail ? "max-w-none" : "max-w-[1480px]",
 					hasTrafficLights ? "pl-[96px]" : "pl-5 sm:pl-8",
 				)}
 			>

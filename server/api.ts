@@ -16,6 +16,7 @@ import { defaultPlatformPathService } from "../src/platform/paths";
 import { defaultHarnessRegistry } from "../src/providers/registry";
 import { explorePayload } from "./data/explore";
 import { heatmapPayload } from "./data/heatmap";
+import { openSessionLiveStream } from "./data/live-watcher";
 import {
 	harnessReportPayload,
 	modelReportPayload,
@@ -151,6 +152,8 @@ const exploreBreakdownSet = new Set(["harness", "project", "model", "none"]);
 const exploreChartSet = new Set(["bar", "line", "area"]);
 const overviewModelsMetricSet = new Set(["cost", "tokens"]);
 const overviewShareDimensionSet = new Set(["project", "harness"]);
+const inspectorModeSet = new Set(["side", "inline"]);
+const workBlockHeightSet = new Set(["compact", "standard", "tall"]);
 const organizationSet = new Set<BatchExportOrganization>([
 	"flat",
 	"harness",
@@ -295,6 +298,52 @@ function validateSettingsPatch(
 				break;
 			case "singleExportIncludeTokenStats":
 				patch.singleExportIncludeTokenStats = assertBoolean(value, key);
+				break;
+			case "liveTrackingEnabled":
+				patch.liveTrackingEnabled = assertBoolean(value, key);
+				break;
+			case "syncConcurrency":
+				if (value === "auto") {
+					patch.syncConcurrency = "auto";
+				} else if (
+					typeof value === "number" &&
+					Number.isInteger(value) &&
+					value >= 1 &&
+					value <= 16
+				) {
+					patch.syncConcurrency = value;
+				} else {
+					throw new ApiValidationError(
+						"syncConcurrency must be 'auto' or an integer between 1 and 16",
+					);
+				}
+				break;
+			case "defaultSessionSidebarOpen":
+				patch.defaultSessionSidebarOpen = assertBoolean(value, key);
+				break;
+			case "inspectorDefaultMode":
+				patch.inspectorDefaultMode = assertEnum(value, inspectorModeSet, key);
+				break;
+			case "workBlockMaxHeight":
+				patch.workBlockMaxHeight = assertEnum(value, workBlockHeightSet, key);
+				break;
+			case "defaultShowTools":
+				patch.defaultShowTools = assertBoolean(value, key);
+				break;
+			case "defaultShowReasoning":
+				patch.defaultShowReasoning = assertBoolean(value, key);
+				break;
+			case "defaultShowIntermediate":
+				patch.defaultShowIntermediate = assertBoolean(value, key);
+				break;
+			case "defaultShowSystem":
+				patch.defaultShowSystem = assertBoolean(value, key);
+				break;
+			case "defaultShowOther":
+				patch.defaultShowOther = assertBoolean(value, key);
+				break;
+			case "defaultShowRawIo":
+				patch.defaultShowRawIo = assertBoolean(value, key);
 				break;
 			default:
 				throw new ApiValidationError(`Unknown setting: ${key}`);
@@ -460,8 +509,114 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 			return json(store.status() satisfies StatusPayload);
 		}
 
+		if (resource === "events" && method === "GET") {
+			if (!store.hasStarted()) {
+				setTimeout(() => void store.start(), 0);
+			}
+			const encoder = new TextEncoder();
+			let unsubscribe: (() => void) | null = null;
+			let keepalive: ReturnType<typeof setInterval> | null = null;
+			let closed = false;
+
+			const cleanup = () => {
+				if (closed) return;
+				closed = true;
+				if (keepalive) {
+					clearInterval(keepalive);
+					keepalive = null;
+				}
+				unsubscribe?.();
+				unsubscribe = null;
+			};
+
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					const emit = (event: string, data: unknown) => {
+						if (closed) return;
+						try {
+							controller.enqueue(
+								encoder.encode(
+									`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+								),
+							);
+						} catch {
+							cleanup();
+						}
+					};
+					const onAbort = () => {
+						cleanup();
+						try {
+							controller.close();
+						} catch {}
+					};
+					if (request.signal.aborted) {
+						onAbort();
+						return;
+					}
+					request.signal.addEventListener("abort", onAbort, { once: true });
+
+					emit("sync:status", store.status());
+					unsubscribe = store.subscribeEvents((ev) => {
+						emit(ev.event, ev.data);
+					});
+					keepalive = setInterval(() => {
+						if (closed) return;
+						try {
+							controller.enqueue(encoder.encode(": keepalive\n\n"));
+						} catch {
+							cleanup();
+						}
+					}, 25_000);
+				},
+				cancel() {
+					cleanup();
+				},
+			});
+
+			return new Response(stream, {
+				headers: {
+					"Content-Type": "text/event-stream; charset=utf-8",
+					"Cache-Control": "no-cache",
+					Connection: "keep-alive",
+				},
+			});
+		}
+
+		if (
+			resource === "refresh" &&
+			segments[2] === "cancel" &&
+			method === "POST"
+		) {
+			return json(store.cancelRefresh());
+		}
+
 		if (resource === "refresh" && method === "POST") {
-			void store.refresh();
+			const refreshOptions: { harnesses?: HarnessName[]; force?: boolean } = {};
+			const contentType = request.headers.get("content-type") ?? "";
+			if (contentType.toLowerCase().includes("application/json")) {
+				try {
+					const rawText = await request.text();
+					if (rawText.trim()) {
+						const parsed = JSON.parse(rawText) as {
+							harnesses?: unknown;
+							force?: unknown;
+						};
+						if (Array.isArray(parsed.harnesses)) {
+							const valid = parsed.harnesses.filter(
+								(h): h is HarnessName =>
+									typeof h === "string" && isValidHarness(h),
+							);
+							if (valid.length > 0) refreshOptions.harnesses = valid;
+						}
+						if (typeof parsed.force === "boolean") {
+							refreshOptions.force = parsed.force;
+						}
+					}
+				} catch {
+					throw new ApiValidationError("Request body must be valid JSON");
+				}
+			}
+			void store.refresh(refreshOptions);
 			return json({ started: true, status: store.status() }, 202);
 		}
 
@@ -527,13 +682,13 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 		}
 
 		if (resource === "search" && method === "GET") {
-			await store.ensureReady();
+			await store.ensureHydrated();
 			const query = url.searchParams.get("q") ?? "";
 			const limit = limitParam(url, 8, 20);
 			return json(searchPayload(query, limit));
 		}
 
-		await store.ensureReady();
+		await store.ensureHydrated();
 
 		if (
 			resource === "pricing" &&
@@ -890,6 +1045,46 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 		) {
 			const query = url.searchParams.get("q") ?? "";
 			return json(sessionSearchMatches(query, rangeFrom(url)));
+		}
+
+		if (
+			resource === "sessions" &&
+			method === "GET" &&
+			segments.length >= 5 &&
+			segments.at(-1) === "stream"
+		) {
+			const harness = segments[2] ?? "";
+			if (!isValidHarness(harness))
+				return json({ error: `Unknown harness: ${harness}` }, 400);
+			const sessionId = safeDecodeComponent(
+				segments.slice(3, -1).join("/"),
+				"sessionId",
+			);
+			if (!sessionId.trim()) {
+				throw new ApiValidationError("sessionId is required");
+			}
+			const rawLevel = url.searchParams.get("level") ?? "agent_full";
+			if (!levelSet.has(rawLevel))
+				return json({ error: `Unknown detail level: ${rawLevel}` }, 400);
+			const key = `${harness}:${sessionId}`;
+			if (!store.sessionEntry(key)) {
+				return json({ error: "Session not found" }, 404);
+			}
+			return new Response(
+				openSessionLiveStream({
+					harness: harness as HarnessName,
+					sessionId,
+					level: rawLevel as SessionDetailLevel,
+					signal: request.signal,
+				}),
+				{
+					headers: {
+						"Content-Type": "text/event-stream; charset=utf-8",
+						"Cache-Control": "no-cache",
+						Connection: "keep-alive",
+					},
+				},
+			);
 		}
 
 		if (resource === "sessions" && segments.length >= 3 && method === "GET") {

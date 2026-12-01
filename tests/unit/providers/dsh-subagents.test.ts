@@ -12,7 +12,7 @@ import { withSandboxEnvironment } from "../../fixtures/helpers/mock-env";
 function createDshPaths(dshDir: string) {
 	const env = new MockOsEnvProvider({
 		platform: "linux",
-		homeDir: path.dirname(dshDir),
+		home: path.dirname(dshDir),
 		env: { DSH_HOME: dshDir },
 	});
 	return new DefaultPlatformPathService(env);

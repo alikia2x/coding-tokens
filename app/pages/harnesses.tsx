@@ -1,7 +1,7 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import type { HarnessReportRow } from "@shared/types";
 import { cn } from "cn";
-import { AlertTriangle, ChevronRight, Search } from "lucide-react";
+import { AlertTriangle, ChevronRight, Search, X } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "~/components/empty-state";
@@ -116,9 +116,19 @@ export function HarnessesPage() {
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("harnesses.search")}
-						className="pl-8 text-[12px]"
+						className="pl-8 pr-8 text-[12px]"
 						data-search-input
 					/>
+					{query ? (
+						<button
+							type="button"
+							onClick={() => setQuery("")}
+							aria-label={t("common.clear")}
+							className="absolute right-2 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+						>
+							<X className="size-3.5" />
+						</button>
+					) : null}
 				</div>
 			</div>
 

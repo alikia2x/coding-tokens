@@ -7,12 +7,18 @@ import type {
 	TranscriptReadResult,
 	TranscriptSession,
 } from "../../types";
-import type { HarnessProvider, SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	HarnessProvider,
+	SessionDiscoveryItem,
+} from "../types";
 import { computeFilesFingerprint } from "../utils";
 import {
 	discoverCommandCodeSessions,
 	getCommandCodeProjectsRoot,
 	getCommandCodeSessionFiles,
+	readCommandCodeCatalogMetadata,
 } from "./discovery";
 import {
 	readCommandCodeSingleTranscriptSync,
@@ -70,5 +76,19 @@ export class CommandCodeProvider implements HarnessProvider {
 		targetFiles?: ReadonlySet<string>,
 	): Promise<TranscriptReadResult> {
 		return readCommandCodeTranscriptsSync(paths, targetFiles);
+	}
+
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readCommandCodeTranscriptsSync(paths, targetFiles);
+	}
+
+	readCatalogMetadata(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult {
+		return readCommandCodeCatalogMetadata(paths, options);
 	}
 }

@@ -21,6 +21,7 @@ import { defaultHarnessRegistry } from "../../src/providers/registry";
 import {
 	normalizeToolOperations,
 	pairToolItems,
+	type ToolNormalizeContext,
 	type ToolResultLike,
 	unwrapToolOutput,
 } from "../../src/tools/normalize";
@@ -124,6 +125,7 @@ function detailItem(
 	level: SessionDetailLevel,
 	pairedResult?: ToolResultLike,
 	durationMs?: number | null,
+	normalizeContext?: ToolNormalizeContext,
 ): DetailItem {
 	const limits = limitsForLevel(level);
 	const unwrappedOutput =
@@ -143,11 +145,12 @@ function detailItem(
 
 	let operations: DetailItem["operations"];
 	if (item.kind === "tool_call") {
-		operations = normalizeToolOperations(item, pairedResult);
+		operations = normalizeToolOperations(item, pairedResult, normalizeContext);
 	} else if (item.kind === "tool_result" && item.name && !item.toolCallId) {
 		operations = normalizeToolOperations(
 			{ name: item.name, category: item.category, status: item.status },
 			item,
+			normalizeContext,
 		);
 	}
 
@@ -542,7 +545,7 @@ export type SessionTranscriptResult =
 export async function loadSessionTranscript(
 	key: string,
 ): Promise<SessionTranscriptResult> {
-	await store.ensureReady();
+	await store.ensureHydrated();
 	const entry = store.sessionEntry(key);
 	if (!entry) return { ok: false, warnings: ["Session not found"] };
 	const meta = store.ensureSessionSource(entry);
@@ -653,7 +656,7 @@ export async function loadSessionTranscriptsBatch(
 		onProgress?: (loaded: number, total: number, title?: string) => void;
 	} = {},
 ): Promise<Map<string, SessionTranscriptResult>> {
-	await store.ensureReady();
+	await store.ensureHydrated();
 	const results = new Map<string, SessionTranscriptResult>();
 	const byHarness = new Map<
 		HarnessName,
@@ -783,6 +786,76 @@ export async function loadSessionTranscriptsBatch(
 	return results;
 }
 
+export function buildSessionDetailPayload(
+	loaded: SessionTranscript,
+	level: SessionDetailLevel,
+): SessionDetailPayload {
+	const { meta, records, session, warnings } = loaded;
+	const effectiveMeta = {
+		...meta,
+		parentSessionId: meta.parentSessionId ?? session.parentSessionId ?? null,
+		subagentRole: meta.subagentRole ?? session.subagentRole ?? null,
+		subagentType: meta.subagentType ?? session.subagentType ?? null,
+		isSubagent: meta.isSubagent || Boolean(session.isSubagent),
+		isReview: meta.isReview || Boolean(session.isReview),
+	};
+	const family = store.sessionFamily(effectiveMeta);
+	const summary = {
+		...store.summarize(effectiveMeta, records, { from: null, until: null }),
+		projectName: projectNameFor(effectiveMeta.cwd),
+		title:
+			effectiveMeta.title !== "Untitled session"
+				? effectiveMeta.title
+				: (session.title ?? effectiveMeta.title),
+	};
+
+	const rawTurns = buildTurns(session, records);
+	const { turns, toolDurations, metrics } = computeSessionGenerationMetrics(
+		session,
+		records,
+		rawTurns,
+	);
+	const pairedResults = pairedResultsByCall(session.items);
+	const selected = selectItemsForDetail(session, level);
+	const normalizeContext: ToolNormalizeContext = {
+		harness: summary.harness,
+		cwd: summary.cwd,
+	};
+	const items = selected
+		.map((item) =>
+			detailItem(
+				item,
+				level,
+				pairedResults.get(item),
+				toolDurations.get(item) ?? null,
+				normalizeContext,
+			),
+		)
+		.sort((left, right) => left.order - right.order);
+	linkSubagentOperations(items, family.childSessions, effectiveMeta.harness);
+
+	const familyTotals = computeFamilyTotals(
+		summary.totals,
+		family.childSessions,
+	);
+
+	return {
+		summary,
+		stats: sessionStats(session, records, turns, metrics),
+		level,
+		items,
+		turns,
+		totalItems: session.items.length,
+		truncated: items.some((item) => item.truncated),
+		warnings,
+		...(family.parentSession ? { parentSession: family.parentSession } : {}),
+		...(family.childSessions.length
+			? { childSessions: family.childSessions }
+			: {}),
+		...familyTotals,
+	};
+}
+
 export async function sessionDetailPayload(
 	key: string,
 	level: SessionDetailLevel,
@@ -790,65 +863,7 @@ export async function sessionDetailPayload(
 	try {
 		const loaded = await loadSessionTranscript(key);
 		if (!loaded.ok) return emptyPayload(key, level, loaded.warnings);
-		const { meta, records, session, warnings } = loaded.value;
-		const effectiveMeta = {
-			...meta,
-			parentSessionId: meta.parentSessionId ?? session.parentSessionId ?? null,
-			subagentRole: meta.subagentRole ?? session.subagentRole ?? null,
-			subagentType: meta.subagentType ?? session.subagentType ?? null,
-			isSubagent: meta.isSubagent || Boolean(session.isSubagent),
-			isReview: meta.isReview || Boolean(session.isReview),
-		};
-		const family = store.sessionFamily(effectiveMeta);
-		const summary = {
-			...store.summarize(effectiveMeta, records, { from: null, until: null }),
-			projectName: projectNameFor(effectiveMeta.cwd),
-			title:
-				effectiveMeta.title !== "Untitled session"
-					? effectiveMeta.title
-					: (session.title ?? effectiveMeta.title),
-		};
-
-		const rawTurns = buildTurns(session, records);
-		const { turns, toolDurations, metrics } = computeSessionGenerationMetrics(
-			session,
-			records,
-			rawTurns,
-		);
-		const pairedResults = pairedResultsByCall(session.items);
-		const selected = selectItemsForDetail(session, level);
-		const items = selected
-			.map((item) =>
-				detailItem(
-					item,
-					level,
-					pairedResults.get(item),
-					toolDurations.get(item) ?? null,
-				),
-			)
-			.sort((left, right) => left.order - right.order);
-		linkSubagentOperations(items, family.childSessions, effectiveMeta.harness);
-
-		const familyTotals = computeFamilyTotals(
-			summary.totals,
-			family.childSessions,
-		);
-
-		return {
-			summary,
-			stats: sessionStats(session, records, turns, metrics),
-			level,
-			items,
-			turns,
-			totalItems: session.items.length,
-			truncated: items.some((item) => item.truncated),
-			warnings,
-			...(family.parentSession ? { parentSession: family.parentSession } : {}),
-			...(family.childSessions.length
-				? { childSessions: family.childSessions }
-				: {}),
-			...familyTotals,
-		};
+		return buildSessionDetailPayload(loaded.value, level);
 	} catch (error) {
 		return emptyPayload(key, level, [
 			`Failed to parse session detail: ${error instanceof Error ? error.message : String(error)}`,

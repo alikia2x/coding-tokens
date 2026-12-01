@@ -60,6 +60,12 @@ const SessionRow = memo(function SessionRow({
 			className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover"
 		>
 			<HarnessDot harness={session.harness} />
+			{session.isLive ? (
+				<span
+					className="size-1.5 shrink-0 rounded-full bg-success"
+					title={t("session.live")}
+				/>
+			) : null}
 			<div className="min-w-0 flex-1">
 				<div className="flex items-center gap-2">
 					<span className="truncate text-[13px] font-medium group-hover:underline">

@@ -7,7 +7,12 @@ import { LoadingScreen } from "~/components/loading-screen";
 import { ScrollArea, type ScrollAreaHandle } from "~/components/ui/scroll-area";
 import { useResolvedRange } from "~/lib/hooks";
 import { setAppLocale } from "~/lib/i18n";
-import { usePrefetchTabs, useRefreshData, useStatus } from "~/lib/queries";
+import {
+	usePrefetchTabs,
+	useRefreshData,
+	useStatus,
+	useSyncStream,
+} from "~/lib/queries";
 import { useSettings } from "~/lib/settings";
 import { useAppStore } from "~/lib/store";
 import { useTheme } from "~/lib/theme";
@@ -33,19 +38,27 @@ export function App() {
 	const { setMode } = useTheme();
 	const refresh = useRefreshData();
 	const mutateRefresh = refresh.mutate;
+	const applySettingsDefaults = useAppStore(
+		(state) => state.applySettingsDefaults,
+	);
+
 	useEffect(() => {
-		if (settingsLoaded) setMode(settings.theme);
-	}, [settingsLoaded, settings.theme, setMode]);
-	useEffect(() => {
-		if (settingsLoaded) setAppLocale(settings.locale);
-	}, [settingsLoaded, settings.locale]);
+		if (!settingsLoaded) return;
+		setMode(settings.theme);
+		setAppLocale(settings.locale);
+		applySettingsDefaults(settings);
+	}, [settingsLoaded, settings, setMode, applySettingsDefaults]);
+
 	useEffect(() => {
 		const minutes = settings.autoRefreshMinutes;
 		if (!settingsLoaded || !minutes) return;
 		const timer = window.setInterval(() => mutateRefresh(), minutes * 60_000);
 		return () => window.clearInterval(timer);
 	}, [settingsLoaded, settings.autoRefreshMinutes, mutateRefresh]);
+
+	useSyncStream(Boolean(status.data));
 	usePrefetchTabs(range, Boolean(status.data?.ready));
+
 	const indexedAt = status.data?.indexedAt ?? null;
 	const pricingVersion = status.data?.pricingVersion ?? 0;
 	const dataVersion = indexedAt ? `${indexedAt}:${pricingVersion}` : null;
@@ -54,10 +67,14 @@ export function App() {
 	const previousPathname = useRef(location.pathname);
 	const liveScrollByPath = useRef<Record<string, number>>({});
 	const restoringTargetRef = useRef<number | null>(null);
+
+	const isWorkspaceDetail = /^\/sessions\/[^/]+\/[^/]+/u.test(
+		location.pathname,
+	);
 	const ready = Boolean(status.data?.ready);
 
 	useEffect(() => {
-		if (!ready) return;
+		if (!ready || isWorkspaceDetail) return;
 		const viewport = scrollRef.current?.getViewport();
 		if (!viewport) return;
 		const onScroll = () => {
@@ -75,7 +92,7 @@ export function App() {
 			viewport.removeEventListener("wheel", cancelRestore);
 			viewport.removeEventListener("pointerdown", cancelRestore);
 		};
-	}, [ready]);
+	}, [ready, isWorkspaceDetail]);
 
 	useLayoutEffect(() => {
 		if (previousPathname.current === location.pathname) return;
@@ -85,14 +102,11 @@ export function App() {
 			liveScrollByPath.current[prevPath] ?? viewport?.scrollTop ?? 0;
 		useAppStore.getState().setScrollOffset(prevPath, captured);
 		previousPathname.current = location.pathname;
-		if (location.hash || !viewport) return;
+		if (location.hash || !viewport || isWorkspaceDetail) return;
 
-		const isSessionDetail = /^\/sessions\/[^/]+\/[^/]+/u.test(
-			location.pathname,
-		);
 		const target =
-			isSessionDetail && navigationType !== "POP"
-				? 0
+			navigationType !== "POP"
+				? (useAppStore.getState().scrollOffsets[location.pathname] ?? 0)
 				: (useAppStore.getState().scrollOffsets[location.pathname] ?? 0);
 
 		liveScrollByPath.current[location.pathname] = target;
@@ -121,7 +135,7 @@ export function App() {
 			window.cancelAnimationFrame(rafId);
 			restoringTargetRef.current = null;
 		};
-	}, [location.pathname, location.hash, navigationType]);
+	}, [location.pathname, location.hash, navigationType, isWorkspaceDetail]);
 
 	useEffect(() => {
 		if (!status.data) return;
@@ -164,36 +178,46 @@ export function App() {
 			/>
 		);
 
+	const routes = (
+		<Routes>
+			<Route path="/" element={<OverviewPage />} />
+			<Route path="/explore" element={<ExplorePage />} />
+			<Route path="/sessions" element={<SessionsPage />} />
+			<Route path="/sessions/:sessionId" element={<SessionIdRedirect />} />
+			<Route
+				path="/sessions/:harness/:sessionId"
+				element={<SessionDetailPage />}
+			/>
+			<Route path="/projects" element={<ProjectsPage />} />
+			<Route path="/models" element={<ModelsPage />} />
+			<Route path="/harnesses" element={<HarnessesPage />} />
+			<Route path="/settings" element={<SettingsPage />} />
+			<Route path="*" element={<NotFoundPage />} />
+		</Routes>
+	);
+
 	return (
 		<div className="flex h-screen flex-col overflow-hidden bg-background">
 			<AppHeader status={status.data} />
-			<ScrollArea
-				ref={scrollRef}
-				className="min-h-0 flex-1"
-				overflow="y"
-				defer={false}
-			>
-				<main key={location.pathname} className="page-enter">
-					<Routes>
-						<Route path="/" element={<OverviewPage />} />
-						<Route path="/explore" element={<ExplorePage />} />
-						<Route path="/sessions" element={<SessionsPage />} />
-						<Route
-							path="/sessions/:sessionId"
-							element={<SessionIdRedirect />}
-						/>
-						<Route
-							path="/sessions/:harness/:sessionId"
-							element={<SessionDetailPage />}
-						/>
-						<Route path="/projects" element={<ProjectsPage />} />
-						<Route path="/models" element={<ModelsPage />} />
-						<Route path="/harnesses" element={<HarnessesPage />} />
-						<Route path="/settings" element={<SettingsPage />} />
-						<Route path="*" element={<NotFoundPage />} />
-					</Routes>
+			{isWorkspaceDetail ? (
+				<main
+					key="session-workspace"
+					className="min-h-0 flex-1 overflow-hidden"
+				>
+					{routes}
 				</main>
-			</ScrollArea>
+			) : (
+				<ScrollArea
+					ref={scrollRef}
+					className="min-h-0 flex-1"
+					overflow="y"
+					defer={false}
+				>
+					<main key={location.pathname} className="page-enter">
+						{routes}
+					</main>
+				</ScrollArea>
+			)}
 			<KeyboardShortcutsDialog
 				open={shortcuts.helpOpen}
 				onOpenChange={shortcuts.setHelpOpen}

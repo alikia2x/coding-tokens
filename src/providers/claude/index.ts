@@ -7,12 +7,18 @@ import type {
 	TranscriptReadResult,
 	TranscriptSession,
 } from "../../types";
-import type { HarnessProvider, SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	HarnessProvider,
+	SessionDiscoveryItem,
+} from "../types";
 import { computeFilesFingerprint } from "../utils";
 import {
 	discoverClaudeSessions,
 	getClaudeRoots,
 	getClaudeSessionFiles,
+	readClaudeCatalogMetadata,
 } from "./discovery";
 import {
 	readClaudeSingleTranscriptSync,
@@ -46,8 +52,9 @@ export class ClaudeProvider implements HarnessProvider {
 
 	async discoverSessions(
 		paths: PlatformPathService,
+		knownStamps?: ReadonlyMap<string, SessionDiscoveryItem>,
 	): Promise<SessionDiscoveryItem[]> {
-		return discoverClaudeSessions(paths);
+		return discoverClaudeSessions(paths, knownStamps);
 	}
 
 	async readUsage(
@@ -82,10 +89,24 @@ export class ClaudeProvider implements HarnessProvider {
 		return watch;
 	}
 
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readClaudeTranscriptsSync(paths, targetFiles);
+	}
+
 	async readTranscripts(
 		paths: PlatformPathService,
 		targetFiles?: ReadonlySet<string>,
 	): Promise<TranscriptReadResult> {
 		return readClaudeTranscriptsSync(paths, targetFiles);
+	}
+
+	readCatalogMetadata(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult {
+		return readClaudeCatalogMetadata(paths, options);
 	}
 }

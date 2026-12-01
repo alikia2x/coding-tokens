@@ -385,6 +385,12 @@ export function OverviewPage() {
 								className="flex items-center gap-2.5 py-2.5 transition-colors hover:underline"
 							>
 								<HarnessDot harness={session.harness} />
+								{session.isLive ? (
+									<span
+										className="size-1.5 shrink-0 rounded-full bg-success"
+										title={t("session.live")}
+									/>
+								) : null}
 								<div className="min-w-0 flex-1">
 									<div className="truncate text-[12px] font-medium">
 										{localizeLabel(t, session.title)}

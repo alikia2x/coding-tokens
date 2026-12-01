@@ -16,6 +16,39 @@ export interface SessionDiscoveryItem {
 	mtimeMs: number;
 	sizeBytes: number;
 	cwd?: string | null;
+	title?: string | null;
+	startedAt?: number | null;
+	isSubagent?: boolean;
+	isReview?: boolean;
+	parentSessionId?: string | null;
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	sourceKind?: "file" | "opencode";
+}
+
+export interface CatalogMetadataOptions {
+	targetSessionIds?: ReadonlySet<string>;
+	targetFiles?: ReadonlySet<string>;
+}
+
+export interface CatalogMetadataEntry {
+	sessionId: string;
+	title?: string | null;
+	cwd?: string | null;
+	startedAt?: number | null;
+	isSubagent?: boolean;
+	isReview?: boolean;
+	parentSessionId?: string | null;
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	source?: { kind: "file" | "opencode"; path: string } | null;
+}
+
+export interface CatalogMetadataResult {
+	entries: CatalogMetadataEntry[];
+	/** Optional title overrides keyed by sessionId (e.g., Codex local_thread_catalog). */
+	titleOverrides?: Map<string, string>;
+	warnings: string[];
 }
 
 /**
@@ -90,6 +123,15 @@ export interface HarnessProvider {
 	): Promise<TranscriptReadResult>;
 
 	/**
+	 * Optional synchronous batch transcript reader for callers/tests that require
+	 * synchronous reading without duplicating reader tables.
+	 */
+	readTranscriptsSync?(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult;
+
+	/**
 	 * Optional resolver returning all transcript file paths for a given session ID.
 	 * Useful for harnesses that split one conversation across multiple files.
 	 */
@@ -103,4 +145,22 @@ export interface HarnessProvider {
 		paths: PlatformPathService,
 		sessionIds: ReadonlySet<string>,
 	): Map<string, string[]>;
+
+	/**
+	 * Optional synchronous catalog metadata reader for session title, parent/role
+	 * links, and source metadata without duplicating per-harness parsing in server/.
+	 */
+	readCatalogMetadata?(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult;
+
+	/**
+	 * Optional subagent fallback title formatter when no explicit session title exists.
+	 */
+	formatSubagentTitle?(meta: {
+		subagentRole?: string | null;
+		subagentType?: string | null;
+		isReview?: boolean;
+	}): string;
 }

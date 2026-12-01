@@ -2,6 +2,7 @@ import {
 	closeSync,
 	existsSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	readSync,
 	statSync,
@@ -12,13 +13,20 @@ import {
 	defaultPlatformPathService,
 	type PlatformPathService,
 } from "../../platform/paths";
+import { openSafeReadonlyDatabase, tablesIn } from "../../platform/sqlite";
 import {
+	normalizedCwd,
 	objectOrEmpty,
 	readJsonlFileSync,
 	textOrNull,
 	walkFiles,
 } from "../../util";
-import type { SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataEntry,
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	SessionDiscoveryItem,
+} from "../types";
 
 export interface CodexSubagentMeta {
 	isSubagent: boolean;
@@ -321,4 +329,184 @@ export async function discoverCodexSessions(
 	}
 
 	return Array.from(sessionMap.values());
+}
+
+function resolveRolloutPath(resolved: string): string {
+	if (existsSync(resolved)) return resolved;
+	for (const suffix of [".zst", ".zstd"]) {
+		const candidate = `${resolved}${suffix}`;
+		if (existsSync(candidate)) return candidate;
+	}
+	return resolved;
+}
+
+export function formatCodexSubagentTitle(meta: {
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	isReview?: boolean;
+}): string {
+	if (
+		meta.subagentType === "guardian" ||
+		meta.subagentType === "guardian_review"
+	) {
+		return "Guardian review";
+	}
+	if (meta.isReview) return "Review subagent";
+	if (meta.subagentType === "memory_consolidation") {
+		return "Memory consolidation";
+	}
+	if (meta.subagentRole) return `Subagent: ${meta.subagentRole}`;
+	if (
+		meta.subagentType &&
+		meta.subagentType !== "subagent" &&
+		meta.subagentType !== "thread_spawn"
+	) {
+		return `Subagent: ${meta.subagentType}`;
+	}
+	return "Subagent";
+}
+
+export function readCodexCatalogMetadata(
+	paths: PlatformPathService,
+	options?: CatalogMetadataOptions,
+): CatalogMetadataResult {
+	const entries: CatalogMetadataEntry[] = [];
+	const titleOverrides = new Map<string, string>();
+	const warnings: string[] = [];
+	const { codexHome } = getCodexRoots(paths);
+	let stateDbs: string[] = [];
+	try {
+		stateDbs = readdirSync(codexHome).filter((name) =>
+			/^state_.*\.sqlite$/u.test(name),
+		);
+	} catch {}
+
+	const databases = [
+		...stateDbs,
+		...(() => {
+			const nested = path.join(codexHome, "sqlite", "codex-dev.db");
+			return existsSync(nested) ? [path.relative(codexHome, nested)] : [];
+		})(),
+	].map((name) => path.join(codexHome, name));
+
+	const seen = new Set<string>();
+	for (const databasePath of databases) {
+		if (seen.has(databasePath) || !existsSync(databasePath)) continue;
+		seen.add(databasePath);
+		try {
+			const handle = openSafeReadonlyDatabase(databasePath);
+			try {
+				const db = handle.db;
+				const tables = tablesIn(db);
+				if (tables.has("threads")) {
+					const rows = db
+						.query<
+							{
+								id: string;
+								rollout_path: string | null;
+								title: string | null;
+								first_user_message: string | null;
+								cwd: string | null;
+								created_at_ms: number | null;
+								thread_source: string | null;
+								agent_nickname: string | null;
+								agent_path: string | null;
+							},
+							[]
+						>(
+							"SELECT id, rollout_path, title, first_user_message, cwd, " +
+								"created_at_ms, thread_source, agent_nickname, agent_path " +
+								"FROM threads",
+						)
+						.all();
+					for (const row of rows) {
+						if (
+							options?.targetSessionIds &&
+							!options.targetSessionIds.has(row.id)
+						) {
+							continue;
+						}
+						const sourcePath = row.rollout_path
+							? resolveRolloutPath(path.resolve(row.rollout_path))
+							: null;
+						const sourceLower = (row.thread_source ?? "").toLowerCase();
+						const isReview =
+							sourceLower === "guardian_review" ||
+							sourceLower === "review" ||
+							(row.title ?? "").toLowerCase() === "guardian review";
+						const isSubagent =
+							sourceLower.includes("subagent") ||
+							sourceLower === "guardian_review" ||
+							sourceLower === "memory_consolidation" ||
+							isReview;
+						const subagentRole =
+							textOrNull(row.agent_nickname?.trim()) ??
+							textOrNull(row.agent_path?.trim());
+						const subagentType = isSubagent
+							? (textOrNull(row.thread_source?.trim()) ?? "subagent")
+							: null;
+						const subagentTitle = isSubagent
+							? formatCodexSubagentTitle({
+									subagentRole,
+									subagentType,
+									isReview,
+								})
+							: null;
+						const title =
+							textOrNull(row.title?.trim()) ??
+							textOrNull(row.first_user_message?.trim()) ??
+							subagentTitle;
+						entries.push({
+							sessionId: row.id,
+							title,
+							cwd: normalizedCwd(row.cwd),
+							startedAt:
+								typeof row.created_at_ms === "number" &&
+								Number.isFinite(row.created_at_ms)
+									? row.created_at_ms
+									: null,
+							isSubagent,
+							isReview,
+							subagentRole,
+							subagentType,
+							source: sourcePath ? { kind: "file", path: sourcePath } : null,
+						});
+					}
+				}
+
+				if (tables.has("local_thread_catalog")) {
+					const catalogRows = db
+						.query<
+							{
+								thread_id: string;
+								display_title: string | null;
+							},
+							[]
+						>(
+							"SELECT thread_id, display_title FROM local_thread_catalog " +
+								"WHERE display_title IS NOT NULL",
+						)
+						.all();
+					for (const row of catalogRows) {
+						if (
+							options?.targetSessionIds &&
+							!options.targetSessionIds.has(row.thread_id)
+						) {
+							continue;
+						}
+						const title = row.display_title?.trim();
+						if (title) titleOverrides.set(row.thread_id, title);
+					}
+				}
+			} finally {
+				handle.close();
+			}
+		} catch (error) {
+			warnings.push(
+				`Codex: could not read session metadata (${String(error)})`,
+			);
+		}
+	}
+
+	return { entries, titleOverrides, warnings };
 }

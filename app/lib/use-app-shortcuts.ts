@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useResolvedRange } from "~/lib/hooks";
 import { useRefreshData } from "~/lib/queries";
+import { useAppStore } from "~/lib/store";
 import { rangeQueryString } from "~/lib/time-range";
 import type { TranslationKey } from "./i18n";
 
@@ -94,6 +95,30 @@ export function useAppShortcuts(): {
 				!meta &&
 				!event.altKey &&
 				!isTyping(event.target) &&
+				event.key === "["
+			) {
+				if (/^\/sessions/u.test(window.location.pathname)) {
+					event.preventDefault();
+					useAppStore.getState().toggleLeftSidebar();
+				}
+				return;
+			}
+			if (
+				!meta &&
+				!event.altKey &&
+				!isTyping(event.target) &&
+				event.key === "]"
+			) {
+				if (/^\/sessions\/[^/]+\/[^/]+/u.test(window.location.pathname)) {
+					event.preventDefault();
+					useAppStore.getState().toggleInspector();
+				}
+				return;
+			}
+			if (
+				!meta &&
+				!event.altKey &&
+				!isTyping(event.target) &&
 				event.key === "?"
 			) {
 				event.preventDefault();
@@ -117,6 +142,8 @@ export const shortcuts: Array<{ keys: string; label: TranslationKey }> = [
 	{ keys: "⌘ 4", label: "common.projects" },
 	{ keys: "⌘ 5", label: "common.models" },
 	{ keys: "⌘ 6", label: "common.harnesses" },
+	{ keys: "[", label: "workspace.toggleSessionList" },
+	{ keys: "]", label: "workspace.toggleInspector" },
 	{ keys: "/", label: "shortcuts.focusSearch" },
 	{ keys: "?", label: "shortcuts.title" },
 ];

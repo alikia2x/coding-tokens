@@ -3,21 +3,16 @@ import type {
 	LinkedSessionSummary,
 	TurnSummary,
 } from "@shared/types";
-import { cn } from "cn";
 import {
 	ArrowUpRight,
-	Brain,
 	ChevronLeft,
-	Code2,
 	FolderOpen,
 	GitBranch,
-	Layers,
-	MessageSquareMore,
+	PanelLeftOpen,
+	PanelRightOpen,
 	Search,
-	Settings2,
-	Wrench,
 } from "lucide-react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { HarnessBadge } from "~/components/harness-badge";
@@ -26,10 +21,13 @@ import { SessionFindBar } from "~/components/session-find-bar";
 import { SessionRoleBadge } from "~/components/session-role-badge";
 import { SessionTurn } from "~/components/session-turn";
 import { SessionUsagePanel } from "~/components/session-usage-panel";
+import { DisplayPreferencesBar } from "~/components/sessions/display-preferences";
+import { InspectorSidebar } from "~/components/sessions/inspector-sidebar";
 import {
 	SessionExportPopover,
 	type SingleExportOptions,
 } from "~/components/sessions/session-export-popover";
+import { SessionRail } from "~/components/sessions/session-rail";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -56,7 +54,11 @@ import {
 import { useProgressiveLimit, useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
-import { useResolveSession, useSessionDetail } from "~/lib/queries";
+import {
+	useLiveSessionStream,
+	useResolveSession,
+	useSessionDetail,
+} from "~/lib/queries";
 import { useSettings } from "~/lib/settings";
 import { type SessionDetailFilters, useAppStore } from "~/lib/store";
 import { sessionsPath } from "~/lib/time-range";
@@ -195,50 +197,6 @@ function SubagentsPopover({
 				</ScrollArea>
 			</PopoverContent>
 		</Popover>
-	);
-}
-
-function FilterPill({
-	active,
-	label,
-	count,
-	icon,
-	onClick,
-	className,
-}: {
-	active: boolean;
-	label: string;
-	count?: number;
-	icon?: ReactNode;
-	onClick: () => void;
-	className?: string;
-}) {
-	return (
-		<button
-			type="button"
-			aria-pressed={active}
-			onClick={onClick}
-			className={cn(
-				"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
-				active
-					? "border-border bg-secondary font-medium text-foreground"
-					: "border-border/60 bg-transparent text-muted-foreground hover:bg-hover/60 hover:text-foreground",
-				className,
-			)}
-		>
-			{icon}
-			<span>{label}</span>
-			{count !== undefined && count > 0 ? (
-				<span
-					className={cn(
-						"text-[10px] tabular",
-						active ? "text-foreground/75" : "text-muted-foreground/70",
-					)}
-				>
-					{formatNumber(count)}
-				</span>
-			) : null}
-		</button>
 	);
 }
 
@@ -388,9 +346,22 @@ export function SessionDetailPage() {
 	const backToSessionsPath = sessionsPath(range);
 
 	const detail = useSessionDetail(harness, sessionId);
+	const liveStream = useLiveSessionStream(
+		harness,
+		sessionId,
+		Boolean(settings.liveTrackingEnabled ?? true) && Boolean(detail.data),
+	);
+
 	const filters = useAppStore((state) => state.sessionDetail.filters);
-	const toggleSessionFilter = useAppStore((state) => state.toggleSessionFilter);
 	const resetSessionFilters = useAppStore((state) => state.resetSessionFilters);
+	const leftSidebarOpen = useAppStore(
+		(state) => state.sessionWorkspace.leftSidebarOpen,
+	);
+	const inspectorOpen = useAppStore(
+		(state) => state.sessionWorkspace.inspectorOpen,
+	);
+	const toggleLeftSidebar = useAppStore((state) => state.toggleLeftSidebar);
+	const toggleInspector = useAppStore((state) => state.toggleInspector);
 
 	const [exporting, setExporting] = useState(false);
 	const [exportedPath, setExportedPath] = useState<string | null>(null);
@@ -530,88 +501,50 @@ export function SessionDetailPage() {
 		}
 	}
 
-	if (detail.isLoading && !detail.data) {
-		return (
-			<PageContainer>
-				<Skeleton className="h-6 w-80" />
-				<Skeleton className="mt-3 h-40 rounded-lg" />
-				<Skeleton className="mt-3 h-[420px] rounded-lg" />
-			</PageContainer>
-		);
-	}
-
-	if (detail.isError) {
-		return (
-			<PageContainer>
-				<EmptyState
-					title={t("error.sessionLoad")}
-					description={detail.error.message}
-					action={
-						<Button variant="outline" size="sm" asChild>
-							<Link to={backToSessionsPath}>{t("nav.backToSessions")}</Link>
-						</Button>
-					}
-				/>
-			</PageContainer>
-		);
-	}
-
 	const data = detail.data;
-	if (!data) return null;
-
-	const summary = data.summary;
-	const childSessions = data.childSessions ?? [];
+	const summary = data?.summary;
+	const childSessions = data?.childSessions ?? [];
+	const isLive = Boolean(liveStream.isLive || summary?.isLive);
 
 	return (
-		<PageContainer className="pt-5">
-			<div className="mx-auto w-full max-w-[1040px]">
-				<Link
-					to={backToSessionsPath}
-					className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
-				>
-					<ChevronLeft className="size-3.5" />
-					{t("common.sessions")}
-				</Link>
+		<div className="flex h-full min-h-0 w-full overflow-hidden">
+			<SessionRail activeHarness={harness} activeSessionId={sessionId} />
 
-				<div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-					<div className="min-w-0">
-						<h1
-							className="line-clamp-2 max-w-4xl text-[22px] font-semibold leading-7 tracking-[-0.025em]"
-							title={summary.title}
+			<div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background/95 px-4 py-2 backdrop-blur-xs sm:px-6">
+					<div className="flex min-w-0 items-center gap-2">
+						{!leftSidebarOpen ? (
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								onClick={toggleLeftSidebar}
+								aria-label={t("workspace.expandSessionList")}
+								title={t("workspace.expandSessionList")}
+								className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+							>
+								<PanelLeftOpen className="size-3.5" />
+							</Button>
+						) : null}
+						<Link
+							to={backToSessionsPath}
+							className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
 						>
-							{localizeLabel(t, summary.title)}
-						</h1>
-						<div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-							<HarnessBadge harness={summary.harness} />
-							<span className="truncate">
-								{localizeLabel(t, summary.projectName)}
-							</span>
-							<span className="tabular">
-								{formatDateTime(summary.startedAt)}
-							</span>
-							<SessionRoleBadge
-								isReview={summary.isReview}
-								isSubagent={summary.isSubagent}
-								subagentRole={summary.subagentRole}
-								subagentType={summary.subagentType}
-							/>
-							{data.parentSession ? (
-								<Link
-									to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
-									className="inline-flex max-w-64 items-center gap-1 rounded-md border border-border/70 bg-card px-2 py-0.5 text-[11px] text-foreground/90 transition-colors hover:bg-hover"
-									title={data.parentSession.title}
-								>
-									<ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
-									<span className="shrink-0 text-muted-foreground">
-										{t("session.parentShort")}
+							<ChevronLeft className="size-3.5" />
+							<span>{t("common.sessions")}</span>
+						</Link>
+						{summary ? (
+							<div className="hidden min-w-0 items-center gap-2 sm:flex">
+								<HarnessBadge harness={summary.harness} />
+								{isLive ? (
+									<span className="inline-flex items-center gap-1 rounded border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success">
+										<span className="size-1.5 animate-pulse rounded-full bg-success" />
+										<span>{t("session.live")}</span>
 									</span>
-									<span className="truncate font-medium">
-										{localizeLabel(t, data.parentSession.title)}
-									</span>
-								</Link>
-							) : null}
-						</div>
+								) : null}
+							</div>
+						) : null}
 					</div>
+
 					<div className="flex shrink-0 items-center gap-1.5">
 						{childSessions.length > 0 ? (
 							<SubagentsPopover childSessions={childSessions} />
@@ -623,115 +556,159 @@ export function SessionDetailPage() {
 							aria-pressed={find.open}
 						>
 							<Search />
-							{t("common.find")}
+							<span className="hidden sm:inline">{t("common.find")}</span>
 						</Button>
 						<SessionExportPopover
 							defaultDetailLevel={settings.defaultDetailLevel}
 							exporting={exporting}
 							onExport={exportMarkdown}
 						/>
+						<Button
+							variant={inspectorOpen ? "secondary" : "outline"}
+							size="sm"
+							onClick={toggleInspector}
+							aria-pressed={inspectorOpen}
+							aria-label={t("workspace.toggleInspector")}
+							title={t("workspace.toggleInspector")}
+						>
+							<PanelRightOpen className="size-3.5" />
+							<span className="hidden xl:inline">{t("inspector.title")}</span>
+						</Button>
 					</div>
 				</div>
 
-				<div className="mt-3">
-					<SessionUsagePanel
-						summary={summary}
-						stats={data.stats}
-						turns={data.turns}
-						subagentTotals={data.subagentTotals}
-						combinedTotals={data.combinedTotals}
-						subagentCount={childSessions.length}
-					/>
-				</div>
-
-				{data.warnings.map((warning, index) => (
-					<div
-						// biome-ignore lint/suspicious/noArrayIndexKey: warning strings may repeat across sources
-						key={`${index}:${warning}`}
-						className="mt-2 rounded-md bg-warning-surface px-3 py-2 text-[11px] text-warning"
-					>
-						{warning}
-					</div>
-				))}
-
-				{data.items.length > 0 ? (
-					<div className="mt-2 flex flex-wrap items-center gap-1.5 border-y border-border/60 py-2">
-						<FilterPill
-							active={filters.showTools}
-							label={t("session.filter.tools")}
-							count={counts.tools}
-							icon={<Wrench className="size-3" />}
-							onClick={() => toggleSessionFilter("showTools")}
-						/>
-						<FilterPill
-							active={filters.showReasoning}
-							label={t("session.filter.reasoning")}
-							count={counts.reasoning}
-							icon={<Brain className="size-3" />}
-							onClick={() => toggleSessionFilter("showReasoning")}
-						/>
-						<FilterPill
-							active={filters.showIntermediate}
-							label={t("session.filter.interim")}
-							count={counts.interim}
-							icon={<MessageSquareMore className="size-3" />}
-							onClick={() => toggleSessionFilter("showIntermediate")}
-						/>
-						<FilterPill
-							active={filters.showSystem}
-							label={t("session.filter.system")}
-							count={counts.system}
-							icon={<Settings2 className="size-3" />}
-							onClick={() => toggleSessionFilter("showSystem")}
-						/>
-						<FilterPill
-							active={filters.showOther}
-							label={t("session.filter.other")}
-							count={counts.other}
-							icon={<Layers className="size-3" />}
-							onClick={() => toggleSessionFilter("showOther")}
-						/>
-						<FilterPill
-							active={filters.showRawIo}
-							label={t("session.filter.rawIo")}
-							icon={<Code2 className="size-3" />}
-							onClick={() => toggleSessionFilter("showRawIo")}
-							className="sm:ml-auto"
-						/>
-					</div>
-				) : null}
-
-				{data.items.length === 0 ? (
-					<EmptyState className="mt-4" title={t("session.emptySession")} />
-				) : filteredItems.length === 0 ? (
-					<EmptyState
-						className="mt-4"
-						title={t("session.emptyFiltered")}
-						description={t("session.emptyFilteredHint")}
-						action={
-							<Button variant="outline" size="sm" onClick={resetSessionFilters}>
-								{t("common.reset")}
-							</Button>
-						}
-					/>
-				) : (
-					<div className="mt-2" ref={conversationRef}>
-						{displayTurns.slice(0, turnWindow.limit).map((turn) => (
-							<SessionTurn
-								key={turn.id}
-								turn={turn}
-								items={itemsByTurn.get(turn.id) ?? []}
-								harness={summary.harness}
-								showRawIo={filters.showRawIo}
-								childSessions={childSessions}
+				<ScrollArea className="min-h-0 flex-1" overflow="y">
+					<div className="mx-auto w-full max-w-[920px] px-4 pb-20 pt-5 sm:px-8">
+						{detail.isLoading && !data ? (
+							<div>
+								<Skeleton className="h-6 w-80" />
+								<Skeleton className="mt-3 h-24 rounded-lg" />
+								<Skeleton className="mt-3 h-[420px] rounded-lg" />
+							</div>
+						) : detail.isError ? (
+							<EmptyState
+								title={t("error.sessionLoad")}
+								description={detail.error.message}
+								action={
+									<Button variant="outline" size="sm" asChild>
+										<Link to={backToSessionsPath}>
+											{t("nav.backToSessions")}
+										</Link>
+									</Button>
+								}
 							/>
-						))}
-						{turnWindow.hasMore ? (
-							<div ref={turnWindow.sentinelRef} className="h-px" />
+						) : data && summary ? (
+							<>
+								<div className="min-w-0">
+									<h1
+										className="line-clamp-2 max-w-4xl text-[21px] font-semibold leading-7 tracking-[-0.025em]"
+										title={summary.title}
+									>
+										{localizeLabel(t, summary.title)}
+									</h1>
+									<div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+										<span className="sm:hidden">
+											<HarnessBadge harness={summary.harness} />
+										</span>
+										<span className="truncate">
+											{localizeLabel(t, summary.projectName)}
+										</span>
+										<span className="tabular">
+											{formatDateTime(summary.startedAt)}
+										</span>
+										<SessionRoleBadge
+											isReview={summary.isReview}
+											isSubagent={summary.isSubagent}
+											subagentRole={summary.subagentRole}
+											subagentType={summary.subagentType}
+										/>
+										{data.parentSession ? (
+											<Link
+												to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
+												className="inline-flex max-w-64 items-center gap-1 rounded-md border border-border/70 bg-card px-2 py-0.5 text-[11px] text-foreground/90 transition-colors hover:bg-hover"
+												title={data.parentSession.title}
+											>
+												<ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
+												<span className="shrink-0 text-muted-foreground">
+													{t("session.parentShort")}
+												</span>
+												<span className="truncate font-medium">
+													{localizeLabel(t, data.parentSession.title)}
+												</span>
+											</Link>
+										) : null}
+									</div>
+								</div>
+
+								<div className="mt-3">
+									<SessionUsagePanel
+										summary={summary}
+										stats={data.stats}
+										turns={data.turns}
+										subagentTotals={data.subagentTotals}
+										combinedTotals={data.combinedTotals}
+										subagentCount={childSessions.length}
+									/>
+								</div>
+
+								{data.warnings.map((warning, index) => (
+									<div
+										// biome-ignore lint/suspicious/noArrayIndexKey: warning strings may repeat across sources
+										key={`${index}:${warning}`}
+										className="mt-2 rounded-md bg-warning-surface px-3 py-2 text-[11px] text-warning"
+									>
+										{warning}
+									</div>
+								))}
+
+								{data.items.length > 0 ? (
+									<DisplayPreferencesBar counts={counts} />
+								) : null}
+
+								{data.items.length === 0 ? (
+									<EmptyState
+										className="mt-4"
+										title={t("session.emptySession")}
+									/>
+								) : filteredItems.length === 0 ? (
+									<EmptyState
+										className="mt-4"
+										title={t("session.emptyFiltered")}
+										description={t("session.emptyFilteredHint")}
+										action={
+											<Button
+												variant="outline"
+												size="sm"
+												onClick={() => resetSessionFilters()}
+											>
+												{t("common.reset")}
+											</Button>
+										}
+									/>
+								) : (
+									<div className="mt-2" ref={conversationRef}>
+										{displayTurns.slice(0, turnWindow.limit).map((turn) => (
+											<SessionTurn
+												key={turn.id}
+												turn={turn}
+												items={itemsByTurn.get(turn.id) ?? []}
+												harness={summary.harness}
+												showRawIo={filters.showRawIo}
+												childSessions={childSessions}
+											/>
+										))}
+										{turnWindow.hasMore ? (
+											<div ref={turnWindow.sentinelRef} className="h-px" />
+										) : null}
+									</div>
+								)}
+							</>
 						) : null}
 					</div>
-				)}
+				</ScrollArea>
 			</div>
+
+			<InspectorSidebar />
 
 			<SessionFindBar
 				open={find.open}
@@ -754,6 +731,6 @@ export function SessionDetailPage() {
 					setExportError(null);
 				}}
 			/>
-		</PageContainer>
+		</div>
 	);
 }

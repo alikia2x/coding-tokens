@@ -87,6 +87,13 @@ export class ClineProvider implements HarnessProvider {
 		return Array.from(watch);
 	}
 
+	readTranscriptsSync(
+		paths: PlatformPathService = defaultPlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readClineTranscriptsSync(paths, targetFiles);
+	}
+
 	async readTranscripts(
 		paths: PlatformPathService = defaultPlatformPathService,
 		targetFiles?: ReadonlySet<string>,

@@ -13,12 +13,18 @@ import { defaultPlatformPathService } from "../../platform/paths";
 import {
 	normalizedCwd,
 	objectOrEmpty,
+	parseJsonl,
 	readJsonlFileSync,
 	textOrNull,
 	timestampMs,
 	walkFiles,
 } from "../../util";
-import type { SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataEntry,
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	SessionDiscoveryItem,
+} from "../types";
 
 export interface DshSessionLog {
 	filePath: string;
@@ -487,4 +493,114 @@ export async function discoverDshSessions(
 	}
 
 	return items;
+}
+
+function dshContentText(value: unknown): string | null {
+	if (typeof value === "string") return textOrNull(value);
+	if (Array.isArray(value)) {
+		const parts: string[] = [];
+		for (const item of value) {
+			const obj = objectOrEmpty(item);
+			const text = textOrNull(obj.text ?? item);
+			if (text) parts.push(text);
+		}
+		return parts.length > 0 ? parts.join("\n") : null;
+	}
+	const obj = objectOrEmpty(value);
+	return textOrNull(obj.text);
+}
+
+export function formatDshSubagentTitle(meta: {
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	isReview?: boolean;
+}): string {
+	if (meta.subagentRole) return `Subagent (${meta.subagentRole})`;
+	if (meta.subagentType && meta.subagentType !== "subagent") {
+		return `Subagent: ${meta.subagentType}`;
+	}
+	return "Subagent";
+}
+
+export function readDshCatalogMetadata(
+	paths: PlatformPathService,
+	options?: CatalogMetadataOptions,
+): CatalogMetadataResult {
+	const entries: CatalogMetadataEntry[] = [];
+	const warnings: string[] = [];
+	const seen = new Set<string>();
+	const delegations = new Map<string, DshDelegationInfo>();
+
+	const files =
+		options?.targetFiles && options.targetFiles.size > 0
+			? [...options.targetFiles].filter((filePath) =>
+					DSH_LOG_NAME_RE.test(path.basename(filePath)),
+				)
+			: collectDshLogs(paths).map((log) => log.filePath);
+
+	for (const filePath of files) {
+		try {
+			const events = (
+				DSH_ZSTD_RE.test(filePath)
+					? parseJsonl(
+							zstdDecompressSync(readFileSync(filePath)).toString("utf8"),
+						)
+					: readJsonlFileSync(filePath)
+			).map(objectOrEmpty);
+			const fallbackId = path.basename(path.dirname(filePath));
+			const meta = extractDshSessionMeta(events, fallbackId);
+			for (const delegation of extractDshDelegations(events, meta.sessionId)) {
+				if (!delegations.has(delegation.childSessionId)) {
+					delegations.set(delegation.childSessionId, delegation);
+				}
+			}
+			if (
+				options?.targetSessionIds &&
+				!options.targetSessionIds.has(meta.sessionId)
+			) {
+				continue;
+			}
+			if (seen.has(meta.sessionId)) continue;
+			seen.add(meta.sessionId);
+
+			let firstUserText: string | null = null;
+			for (const event of events) {
+				if (textOrNull(event.type) !== "user/message") continue;
+				const data = objectOrEmpty(event.data);
+				firstUserText = dshContentText(data.content);
+				if (firstUserText) break;
+			}
+
+			entries.push({
+				sessionId: meta.sessionId,
+				title: meta.title ?? firstUserText ?? null,
+				cwd: meta.cwd,
+				startedAt: meta.createdAt,
+				isSubagent: meta.isSubagent,
+				isReview: meta.isReview,
+				parentSessionId: meta.parentSessionId,
+				subagentRole: meta.subagentRole,
+				subagentType: meta.subagentType,
+				source: { kind: "file", path: filePath },
+			});
+		} catch (error) {
+			warnings.push(`DSH: could not read session metadata (${String(error)})`);
+		}
+	}
+
+	if (delegations.size > 0) {
+		for (const entry of entries) {
+			const delegation = delegations.get(entry.sessionId);
+			if (!delegation) continue;
+			entry.isSubagent = true;
+			entry.parentSessionId ??= delegation.parentSessionId;
+			entry.subagentRole ??= delegation.subagentRole;
+			entry.subagentType ??= delegation.subagentType;
+			if (!entry.title && delegation.description) {
+				entry.title = delegation.description;
+			}
+		}
+	}
+
+	return { entries, warnings };
 }

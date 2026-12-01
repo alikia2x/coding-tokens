@@ -137,6 +137,16 @@ export const api = {
 			);
 		}
 	},
+	cancelRefresh: async (): Promise<{
+		cancelled: boolean;
+		status: StatusPayload;
+	}> =>
+		sendJson<{ cancelled: boolean; status: StatusPayload }>(
+			"/api/refresh/cancel",
+			"POST",
+			{},
+			"Could not cancel refresh",
+		),
 	pricing: () => getJson<PricingPayload>("/api/pricing"),
 	searchPricingCatalog: (q: string, limit = 25) =>
 		getJson<{ items: PricingCatalogSearchItem[] }>(

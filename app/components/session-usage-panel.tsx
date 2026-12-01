@@ -49,6 +49,9 @@ const tokenParts = [
 	},
 ] as const;
 
+type ScopeMode = "main" | "subagents" | "combined";
+type DetailTab = "overview" | "models" | "turns" | "meta";
+
 export function SessionUsagePanel({
 	summary,
 	stats,
@@ -65,9 +68,11 @@ export function SessionUsagePanel({
 	subagentCount?: number;
 }) {
 	const t = useT();
-	const [open, setOpen] = useState(true);
-	const totals = summary.totals;
-	const tokens = totalTokens(totals);
+	const [open, setOpen] = useState(false);
+	const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+	const [scopeMode, setScopeMode] = useState<ScopeMode>("combined");
+
+	const mainTotals = summary.totals;
 	const hasSubagentBreakdown = Boolean(
 		subagentTotals &&
 			combinedTotals &&
@@ -75,10 +80,29 @@ export function SessionUsagePanel({
 				subagentTotals.requests > 0 ||
 				totalTokens(subagentTotals) > 0),
 	);
+
+	const activeTotals = useMemo(() => {
+		if (!hasSubagentBreakdown) return mainTotals;
+		if (scopeMode === "subagents" && subagentTotals) return subagentTotals;
+		if (scopeMode === "combined" && combinedTotals) return combinedTotals;
+		return mainTotals;
+	}, [
+		hasSubagentBreakdown,
+		scopeMode,
+		mainTotals,
+		subagentTotals,
+		combinedTotals,
+	]);
+
+	const activeTokens = totalTokens(activeTotals);
+	const mainTokens = totalTokens(mainTotals);
 	const cacheDenominator =
-		totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
+		mainTotals.inputTokens +
+		mainTotals.cacheReadTokens +
+		mainTotals.cacheWriteTokens;
 	const cacheHit =
-		cacheDenominator > 0 ? totals.cacheReadTokens / cacheDenominator : null;
+		cacheDenominator > 0 ? mainTotals.cacheReadTokens / cacheDenominator : null;
+
 	const modelMax = useMemo(
 		() =>
 			Math.max(1, ...stats.models.map((model) => totalTokens(model.totals))),
@@ -114,287 +138,360 @@ export function SessionUsagePanel({
 		splitTotalMs > 0;
 
 	return (
-		<section className="pb-3">
-			<button
-				type="button"
-				onClick={() => setOpen((value) => !value)}
-				aria-expanded={open}
-				className="flex w-full items-center justify-between py-3 text-left"
-			>
-				<span className="text-[12px] font-medium">{t("session.usage")}</span>
-				<span className="flex items-center gap-2 text-[11px] text-muted-foreground tabular">
-					<span>{formatCost(totals.costUsd)}</span>
-					{hasSubagentBreakdown && combinedTotals ? (
-						<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground/85">
-							{t("session.combinedTotal")} {formatCost(combinedTotals.costUsd)}
-						</span>
-					) : null}
-					<ChevronDown
-						className={cn(
-							"size-3.5 transition-transform duration-150",
-							open && "rotate-180",
-						)}
+		<section className="border-b border-border/70 pb-3">
+			<div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+				<div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+					<CompactMetric
+						label={t("metric.cost")}
+						value={formatCost(activeTotals.costUsd)}
 					/>
-				</span>
-			</button>
+					<CompactMetric
+						label={t("metric.tokens")}
+						value={formatTokens(activeTokens)}
+					/>
+					<CompactMetric
+						label={t("metric.requests")}
+						value={formatNumber(activeTotals.requests)}
+					/>
+					<CompactMetric
+						label={t("metric.messages")}
+						value={formatNumber(activeTotals.messages)}
+					/>
+					<CompactMetric
+						label={t("metric.duration")}
+						value={formatDuration(summary.durationMs)}
+					/>
+				</div>
+
+				<div className="flex items-center gap-2">
+					{hasSubagentBreakdown ? (
+						<div className="inline-flex items-center rounded-md border border-border/70 bg-surface/60 p-0.5 text-[10.5px]">
+							<button
+								type="button"
+								onClick={() => setScopeMode("main")}
+								className={cn(
+									"rounded-sm px-2 py-0.5 transition-colors",
+									scopeMode === "main"
+										? "bg-card font-medium text-foreground shadow-xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("session.mainSession")}
+							</button>
+							<button
+								type="button"
+								onClick={() => setScopeMode("subagents")}
+								className={cn(
+									"rounded-sm px-2 py-0.5 transition-colors",
+									scopeMode === "subagents"
+										? "bg-card font-medium text-foreground shadow-xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("session.subagents")}
+							</button>
+							<button
+								type="button"
+								onClick={() => setScopeMode("combined")}
+								className={cn(
+									"rounded-sm px-2 py-0.5 transition-colors",
+									scopeMode === "combined"
+										? "bg-card font-medium text-foreground shadow-xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("session.combinedTotal")}
+							</button>
+						</div>
+					) : null}
+
+					<button
+						type="button"
+						onClick={() => setOpen((value) => !value)}
+						aria-expanded={open}
+						className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+					>
+						<span>{t("session.usage")}</span>
+						<ChevronDown
+							className={cn(
+								"size-3.5 transition-transform duration-150",
+								open && "rotate-180",
+							)}
+						/>
+					</button>
+				</div>
+			</div>
+
+			{hasSubagentBreakdown && subagentTotals && combinedTotals ? (
+				<div className="mt-2 border-t border-border/50 pt-2">
+					<div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+						<span className="font-medium">{t("session.subagentUsage")}</span>
+						{subagentCount > 0 ? (
+							<span className="tabular">
+								{t("count.subagents", {
+									count: subagentCount,
+									formatted: formatNumber(subagentCount),
+								})}
+							</span>
+						) : null}
+					</div>
+					<div className="mt-1.5 grid gap-3 sm:grid-cols-3 sm:divide-x sm:divide-border/50">
+						<BreakdownColumn
+							label={t("session.mainSession")}
+							totals={mainTotals}
+						/>
+						<BreakdownColumn
+							label={t("session.subagents")}
+							totals={subagentTotals}
+							className="sm:pl-3"
+						/>
+						<BreakdownColumn
+							label={t("session.combinedTotal")}
+							totals={combinedTotals}
+							emphasized
+							className="sm:pl-3"
+						/>
+					</div>
+				</div>
+			) : null}
+
 			<div className="collapse-grid" data-open={open}>
 				<div>
-					<div className="pb-4">
-						<div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-5">
-							<Stat
-								label={t("metric.cost")}
-								value={formatCost(totals.costUsd)}
-							/>
-							<Stat label={t("metric.tokens")} value={formatTokens(tokens)} />
-							<Stat
-								label={t("metric.requests")}
-								value={formatNumber(totals.requests)}
-							/>
-							<Stat
-								label={t("metric.messages")}
-								value={formatNumber(totals.messages)}
-							/>
-							<Stat
-								label={t("metric.duration")}
-								value={formatDuration(summary.durationMs)}
-							/>
+					<div className="mt-3 border-t border-border/60 pt-3">
+						<div className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2 text-[11px]">
+							{(
+								[
+									{ id: "overview", label: t("metric.tokenMix") },
+									{ id: "models", label: t("common.models") },
+									...(turnData.length > 0
+										? [{ id: "turns", label: t("metric.tokensByTurn") }]
+										: []),
+									{ id: "meta", label: t("session.metadata") },
+								] as Array<{ id: DetailTab; label: string }>
+							).map((tab) => (
+								<button
+									key={tab.id}
+									type="button"
+									onClick={() => setActiveTab(tab.id)}
+									className={cn(
+										"rounded-md px-2.5 py-1 transition-colors",
+										activeTab === tab.id
+											? "bg-secondary font-medium text-foreground"
+											: "text-muted-foreground hover:bg-hover/70 hover:text-foreground",
+									)}
+								>
+									{tab.label}
+								</button>
+							))}
 						</div>
 
-						{hasSubagentBreakdown && subagentTotals && combinedTotals ? (
-							<div className="mt-4 rounded-md border border-border/70 bg-surface/40 px-3 py-2.5">
-								<div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-									<span className="font-medium">
-										{t("session.subagentUsage")}
-									</span>
-									{subagentCount > 0 ? (
-										<span className="tabular">
-											{t("count.subagents", {
-												count: subagentCount,
-												formatted: formatNumber(subagentCount),
-											})}
+						{activeTab === "overview" ? (
+							<div className="pt-3">
+								<div>
+									<div className="flex items-baseline justify-between">
+										<span className="text-[11px] text-muted-foreground">
+											{t("metric.tokenMix")}
 										</span>
-									) : null}
-								</div>
-								<div className="mt-2 grid gap-3 sm:grid-cols-3">
-									<BreakdownCard
-										label={t("session.mainSession")}
-										totals={totals}
-									/>
-									<BreakdownCard
-										label={t("session.subagents")}
-										totals={subagentTotals}
-									/>
-									<BreakdownCard
-										label={t("session.combinedTotal")}
-										totals={combinedTotals}
-										emphasized
-									/>
-								</div>
-							</div>
-						) : null}
-
-						{hasGenerationMetrics && metrics ? (
-							<div className="mt-5 border-t pt-4">
-								<div className="text-[11px] text-muted-foreground">
-									{t("metric.generationPerformance")}
-								</div>
-								<div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
-									<Stat
-										label={t("metric.ttft")}
-										value={formatLatency(metrics.avgTtftMs)}
-										detail={
-											metrics.p50TtftMs !== null &&
-											metrics.p50TtftMs !== metrics.avgTtftMs
-												? t("metric.p50", {
-														value: formatLatency(metrics.p50TtftMs),
-													})
-												: undefined
-										}
-									/>
-									<Stat
-										label={t("metric.throughput")}
-										value={formatThroughput(metrics.tokensPerSecond)}
-									/>
-									<Stat
-										label={t("metric.modelTime")}
-										value={formatLatency(metrics.modelDurationMs)}
-									/>
-									<Stat
-										label={t("metric.toolTime")}
-										value={formatLatency(metrics.toolDurationMs)}
-										detail={
-											metrics.avgToolDurationMs !== null
-												? t("metric.avgToolDuration", {
-														value: formatLatency(metrics.avgToolDurationMs),
-													})
-												: undefined
-										}
-									/>
-								</div>
-								{showTimeSplit ? (
-									<div className="mt-3">
-										<div className="flex items-baseline justify-between text-[10px] text-muted-foreground">
-											<span>{t("metric.timeSplit")}</span>
-											<span className="flex items-center gap-2 tabular">
-												<span>
-													{t("metric.modelTime")}{" "}
-													{formatPercent(
-														(metrics.modelDurationMs ?? 0) / splitTotalMs,
-													)}
-												</span>
-												<span>
-													{t("metric.toolTime")}{" "}
-													{formatPercent(
-														(metrics.toolDurationMs ?? 0) / splitTotalMs,
+										<span className="text-[10px] text-muted-foreground tabular">
+											{formatTokens(mainTokens)}
+										</span>
+									</div>
+									<div className="mt-2 flex h-2 overflow-hidden rounded-[2px] bg-muted">
+										{tokenParts.map((part) => (
+											<div
+												key={part.key}
+												style={{
+													width: `${mainTokens > 0 ? (mainTotals[part.key] / mainTokens) * 100 : 0}%`,
+													background: part.color,
+												}}
+											/>
+										))}
+									</div>
+									<div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-4">
+										{tokenParts.map((part) => (
+											<div key={part.key}>
+												<div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+													<span
+														className="size-1.5 rounded-[1px]"
+														style={{ background: part.color }}
+													/>
+													{t(part.label)}
+												</div>
+												<div className="mt-0.5 flex items-baseline gap-1.5">
+													<span className="text-[12px] tabular">
+														{formatTokens(mainTotals[part.key])}
+													</span>
+													<span className="text-[10px] text-muted-foreground tabular">
+														{formatPercent(
+															mainTokens
+																? mainTotals[part.key] / mainTokens
+																: 0,
+														)}
+													</span>
+												</div>
+											</div>
+										))}
+									</div>
+									<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px] text-muted-foreground">
+										<span>
+											{t("metric.cacheHit")}{" "}
+											<span className="text-foreground tabular">
+												{formatPercent(cacheHit)}
+											</span>
+										</span>
+										{mainTotals.costUsd > 0 ? (
+											<span>
+												{t("metric.costPerRequest")}{" "}
+												<span className="text-foreground tabular">
+													{formatCost(
+														mainTotals.requests
+															? mainTotals.costUsd / mainTotals.requests
+															: 0,
 													)}
 												</span>
 											</span>
+										) : null}
+										<span>
+											{t("metric.tokensPerRequest")}{" "}
+											<span className="text-foreground tabular">
+												{formatTokens(
+													mainTotals.requests
+														? mainTokens / mainTotals.requests
+														: 0,
+												)}
+											</span>
+										</span>
+										<span>
+											{t("metric.toolCalls")}{" "}
+											<span className="text-foreground tabular">
+												{formatNumber(stats.toolCalls)}
+											</span>
+										</span>
+									</div>
+								</div>
+
+								{hasGenerationMetrics && metrics ? (
+									<div className="mt-4 border-t border-border/50 pt-3">
+										<div className="text-[11px] text-muted-foreground">
+											{t("metric.generationPerformance")}
 										</div>
-										<div className="mt-1.5 flex h-2 overflow-hidden rounded-[2px] bg-muted">
-											<div
-												style={{
-													width: `${((metrics.modelDurationMs ?? 0) / splitTotalMs) * 100}%`,
-													background: "var(--chart-1)",
-												}}
+										<div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+											<Stat
+												label={t("metric.ttft")}
+												value={formatLatency(metrics.avgTtftMs)}
+												detail={
+													metrics.p50TtftMs !== null &&
+													metrics.p50TtftMs !== metrics.avgTtftMs
+														? t("metric.p50", {
+																value: formatLatency(metrics.p50TtftMs),
+															})
+														: undefined
+												}
 											/>
-											<div
-												style={{
-													width: `${((metrics.toolDurationMs ?? 0) / splitTotalMs) * 100}%`,
-													background: "var(--chart-2)",
-												}}
+											<Stat
+												label={t("metric.throughput")}
+												value={formatThroughput(metrics.tokensPerSecond)}
+											/>
+											<Stat
+												label={t("metric.modelTime")}
+												value={formatLatency(metrics.modelDurationMs)}
+											/>
+											<Stat
+												label={t("metric.toolTime")}
+												value={formatLatency(metrics.toolDurationMs)}
+												detail={
+													metrics.avgToolDurationMs !== null
+														? t("metric.avgToolDuration", {
+																value: formatLatency(metrics.avgToolDurationMs),
+															})
+														: undefined
+												}
 											/>
 										</div>
+										{showTimeSplit ? (
+											<div className="mt-3">
+												<div className="flex items-baseline justify-between text-[10px] text-muted-foreground">
+													<span>{t("metric.timeSplit")}</span>
+													<span className="flex items-center gap-2 tabular">
+														<span>
+															{t("metric.modelTime")}{" "}
+															{formatPercent(
+																(metrics.modelDurationMs ?? 0) / splitTotalMs,
+															)}
+														</span>
+														<span>
+															{t("metric.toolTime")}{" "}
+															{formatPercent(
+																(metrics.toolDurationMs ?? 0) / splitTotalMs,
+															)}
+														</span>
+													</span>
+												</div>
+												<div className="mt-1.5 flex h-1.5 overflow-hidden rounded-[2px] bg-muted">
+													<div
+														style={{
+															width: `${((metrics.modelDurationMs ?? 0) / splitTotalMs) * 100}%`,
+															background: "var(--chart-1)",
+														}}
+													/>
+													<div
+														style={{
+															width: `${((metrics.toolDurationMs ?? 0) / splitTotalMs) * 100}%`,
+															background: "var(--chart-2)",
+														}}
+													/>
+												</div>
+											</div>
+										) : null}
 									</div>
 								) : null}
 							</div>
 						) : null}
 
-						<div className="mt-5 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-							<div>
-								<div className="flex items-baseline justify-between">
-									<span className="text-[11px] text-muted-foreground">
-										{t("metric.tokenMix")}
-									</span>
-									<span className="text-[10px] text-muted-foreground tabular">
-										{formatTokens(tokens)}
-									</span>
-								</div>
-								<div className="mt-2 flex h-2.5 overflow-hidden rounded-[2px] bg-muted">
-									{tokenParts.map((part) => (
-										<div
-											key={part.key}
-											style={{
-												width: `${tokens > 0 ? (totals[part.key] / tokens) * 100 : 0}%`,
-												background: part.color,
-											}}
-										/>
-									))}
-								</div>
-								<div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-4">
-									{tokenParts.map((part) => (
-										<div key={part.key}>
-											<div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-												<span
-													className="size-1.5 rounded-[1px]"
-													style={{ background: part.color }}
-												/>
-												{t(part.label)}
+						{activeTab === "models" ? (
+							<div className="space-y-2.5 pt-3">
+								{stats.models.map((model) => {
+									const modelTokens = totalTokens(model.totals);
+									return (
+										<div key={model.model}>
+											<div className="flex items-baseline justify-between gap-3 text-[11.5px]">
+												<span className="truncate font-medium">
+													{model.model}
+												</span>
+												<span className="shrink-0 tabular">
+													{formatTokens(modelTokens)}
+												</span>
 											</div>
-											<div className="mt-0.5 flex items-baseline gap-1.5">
-												<span className="text-[12px] tabular">
-													{formatTokens(totals[part.key])}
+											<div className="mt-1 h-1 overflow-hidden rounded-[1px] bg-muted">
+												<div
+													className="h-full bg-chart-1"
+													style={{
+														width:
+															modelTokens > 0
+																? `${Math.max(1, (modelTokens / modelMax) * 100)}%`
+																: "0%",
+													}}
+												/>
+											</div>
+											<div className="mt-0.5 flex justify-between text-[10px] text-muted-foreground tabular">
+												<span>
+													{t("count.requests", {
+														count: model.totals.requests,
+														formatted: formatNumber(model.totals.requests),
+													})}
 												</span>
-												<span className="text-[10px] text-muted-foreground tabular">
-													{formatPercent(
-														tokens ? totals[part.key] / tokens : 0,
-													)}
-												</span>
+												{model.totals.costUsd > 0 ? (
+													<span>{formatCost(model.totals.costUsd)}</span>
+												) : null}
 											</div>
 										</div>
-									))}
-								</div>
-								<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-muted-foreground">
-									<span>
-										{t("metric.cacheHit")}{" "}
-										<span className="text-foreground tabular">
-											{formatPercent(cacheHit)}
-										</span>
-									</span>
-									{totals.costUsd > 0 ? (
-										<span>
-											{t("metric.costPerRequest")}{" "}
-											<span className="text-foreground tabular">
-												{formatCost(
-													totals.requests
-														? totals.costUsd / totals.requests
-														: 0,
-												)}
-											</span>
-										</span>
-									) : null}
-									<span>
-										{t("metric.tokensPerRequest")}{" "}
-										<span className="text-foreground tabular">
-											{formatTokens(
-												totals.requests ? tokens / totals.requests : 0,
-											)}
-										</span>
-									</span>
-									<span>
-										{t("metric.toolCalls")}{" "}
-										<span className="text-foreground tabular">
-											{formatNumber(stats.toolCalls)}
-										</span>
-									</span>
-								</div>
+									);
+								})}
 							</div>
+						) : null}
 
-							<div>
-								<div className="text-[11px] text-muted-foreground">
-									{t("common.models")}
-								</div>
-								<div className="mt-1.5 space-y-2">
-									{stats.models.map((model) => {
-										const modelTokens = totalTokens(model.totals);
-										return (
-											<div key={model.model}>
-												<div className="flex items-baseline justify-between gap-3 text-[11px]">
-													<span className="truncate">{model.model}</span>
-													<span className="shrink-0 tabular">
-														{formatTokens(modelTokens)}
-													</span>
-												</div>
-												<div className="mt-1 h-1 overflow-hidden rounded-[1px] bg-muted">
-													<div
-														className="h-full bg-chart-1"
-														style={{
-															width:
-																modelTokens > 0
-																	? `${Math.max(1, (modelTokens / modelMax) * 100)}%`
-																	: "0%",
-														}}
-													/>
-												</div>
-												<div className="mt-0.5 flex justify-between text-[10px] text-muted-foreground tabular">
-													<span>
-														{t("count.requests", {
-															count: model.totals.requests,
-															formatted: formatNumber(model.totals.requests),
-														})}
-													</span>
-													{model.totals.costUsd > 0 ? (
-														<span>{formatCost(model.totals.costUsd)}</span>
-													) : null}
-												</div>
-											</div>
-										);
-									})}
-								</div>
-							</div>
-						</div>
-
-						{turnData.length ? (
-							<div className="mt-5">
+						{activeTab === "turns" && turnData.length > 0 ? (
+							<div className="pt-3">
 								<div className="flex items-baseline justify-between">
 									<span className="text-[11px] text-muted-foreground">
 										{t("metric.tokensByTurn")}
@@ -406,7 +503,7 @@ export function SessionUsagePanel({
 										})}
 									</span>
 								</div>
-								<div className="mt-1 h-[112px]">
+								<div className="mt-1 h-[120px]">
 									<ResponsiveContainer width="100%" height="100%">
 										<BarChart data={turnData} margin={TURN_CHART_MARGIN}>
 											<CartesianGrid
@@ -445,45 +542,58 @@ export function SessionUsagePanel({
 							</div>
 						) : null}
 
-						<div className="mt-5 grid gap-x-6 gap-y-2 text-[11px] sm:grid-cols-3">
-							<Meta
-								label={t("session.started")}
-								value={formatDateTime(summary.startedAt)}
-							/>
-							<Meta
-								label={t("session.lastActivity")}
-								value={formatDateTime(summary.lastActivityAt)}
-							/>
-							<Meta label={t("common.project")} value={summary.projectName} />
-							<div>
-								<div className="text-[10px] text-muted-foreground">
-									{t("session.id")}
-								</div>
-								<div className="mt-0.5 flex items-center gap-1">
-									<span className="truncate font-mono text-[10px]">
-										{summary.sessionId}
-									</span>
-									<CopyButton
-										value={summary.sessionId}
-										label={t("session.copyId")}
-									/>
-								</div>
-							</div>
-							{summary.cwd ? (
-								<div className="sm:col-span-2">
+						{activeTab === "meta" ? (
+							<div className="grid gap-x-6 gap-y-2.5 pt-3 text-[11px] sm:grid-cols-3">
+								<Meta
+									label={t("session.started")}
+									value={formatDateTime(summary.startedAt)}
+								/>
+								<Meta
+									label={t("session.lastActivity")}
+									value={formatDateTime(summary.lastActivityAt)}
+								/>
+								<Meta label={t("common.project")} value={summary.projectName} />
+								<div>
 									<div className="text-[10px] text-muted-foreground">
-										{t("session.path")}
+										{t("session.id")}
 									</div>
-									<div className="mt-0.5 truncate font-mono text-[10px]">
-										{summary.cwd}
+									<div className="mt-0.5 flex items-center gap-1">
+										<span className="truncate font-mono text-[10px]">
+											{summary.sessionId}
+										</span>
+										<CopyButton
+											value={summary.sessionId}
+											label={t("session.copyId")}
+										/>
 									</div>
 								</div>
-							) : null}
-						</div>
+								{summary.cwd ? (
+									<div className="sm:col-span-2">
+										<div className="text-[10px] text-muted-foreground">
+											{t("session.path")}
+										</div>
+										<div className="mt-0.5 truncate font-mono text-[10px]">
+											{summary.cwd}
+										</div>
+									</div>
+								) : null}
+							</div>
+						) : null}
 					</div>
 				</div>
 			</div>
 		</section>
+	);
+}
+
+function CompactMetric({ label, value }: { label: string; value: string }) {
+	return (
+		<div className="flex items-baseline gap-1.5">
+			<span className="text-[10.5px] text-muted-foreground">{label}</span>
+			<span className="text-[13px] font-medium text-foreground tabular">
+				{value}
+			</span>
+		</div>
 	);
 }
 
@@ -556,7 +666,7 @@ function Stat({
 	return (
 		<div className="min-w-0">
 			<div className="text-[10px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 text-[15px] font-medium leading-5 tabular">
+			<div className="mt-0.5 text-[14px] font-medium leading-5 tabular">
 				{value}
 			</div>
 			{detail ? (
@@ -568,31 +678,33 @@ function Stat({
 	);
 }
 
-function BreakdownCard({
+function BreakdownColumn({
 	label,
 	totals,
 	emphasized = false,
+	className,
 }: {
 	label: string;
 	totals: UsageTotals;
 	emphasized?: boolean;
+	className?: string;
 }) {
 	const t = useT();
 	const tokens = totalTokens(totals);
 	return (
-		<div
-			className={cn(
-				"rounded border px-2.5 py-2",
-				emphasized
-					? "border-border bg-card/80"
-					: "border-border/60 bg-background/60",
-			)}
-		>
-			<div className="text-[10px] text-muted-foreground">{label}</div>
-			<div className="mt-0.5 text-[14px] font-medium leading-5 tabular">
-				{formatCost(totals.costUsd)}
+		<div className={cn("min-w-0 py-0.5", className)}>
+			<div className="flex items-baseline justify-between gap-2">
+				<span className="text-[10.5px] text-muted-foreground">{label}</span>
+				<span
+					className={cn(
+						"text-[12.5px] tabular",
+						emphasized ? "font-semibold text-foreground" : "font-medium",
+					)}
+				>
+					{formatCost(totals.costUsd)}
+				</span>
 			</div>
-			<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground tabular">
+			<div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[10px] text-muted-foreground tabular">
 				<span>
 					{t("count.tokens", {
 						count: tokens,

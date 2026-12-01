@@ -1,4 +1,10 @@
-import type { HarnessName } from "@shared/types";
+import type {
+	AppSettings,
+	DetailItem,
+	HarnessName,
+	LinkedSessionSummary,
+	ToolOperation,
+} from "@shared/types";
 import { create } from "zustand";
 import type {
 	UsageBucketUnit,
@@ -96,6 +102,32 @@ export interface SessionDetailFilters {
 export interface SessionDetailSlice {
 	turnLimits: Record<string, number>;
 	filters: SessionDetailFilters;
+	filtersDirty: boolean;
+}
+
+export type InspectedTarget =
+	| {
+			kind: "tool";
+			id: string;
+			harness?: HarnessName;
+			call: DetailItem;
+			result?: DetailItem;
+			operation?: ToolOperation;
+			childSessions?: LinkedSessionSummary[];
+	  }
+	| {
+			kind: "item";
+			id: string;
+			harness?: HarnessName;
+			item: DetailItem;
+	  };
+
+export interface SessionWorkspaceSlice {
+	leftSidebarOpen: boolean;
+	leftSidebarDirty: boolean;
+	inspectorOpen: boolean;
+	inspectorTab: "structured" | "raw";
+	inspectedTarget: InspectedTarget | null;
 }
 
 export interface AppState {
@@ -107,6 +139,7 @@ export interface AppState {
 	modelsPage: ModelsSlice;
 	harnessesPage: HarnessesSlice;
 	sessionDetail: SessionDetailSlice;
+	sessionWorkspace: SessionWorkspaceSlice;
 	setScrollOffset: (path: string, offset: number) => void;
 	setOverviewMetric: (metric: UsageMetric) => void;
 	setOverviewBucketSelection: (
@@ -149,7 +182,15 @@ export interface AppState {
 	setSessionTurnLimit: (sessionKey: string, limit: number) => void;
 	toggleSessionFilter: (key: keyof SessionDetailFilters) => void;
 	setSessionFilter: (key: keyof SessionDetailFilters, value: boolean) => void;
-	resetSessionFilters: () => void;
+	setSessionFilters: (filters: Partial<SessionDetailFilters>) => void;
+	resetSessionFilters: (defaults?: Partial<SessionDetailFilters>) => void;
+	setLeftSidebarOpen: (open: boolean) => void;
+	toggleLeftSidebar: () => void;
+	openInspector: (target: InspectedTarget, tab?: "structured" | "raw") => void;
+	closeInspector: () => void;
+	toggleInspector: () => void;
+	setInspectorTab: (tab: "structured" | "raw") => void;
+	applySettingsDefaults: (settings: AppSettings) => void;
 	resetAll: () => void;
 }
 
@@ -214,6 +255,15 @@ const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
 const DEFAULT_SESSION_DETAIL: SessionDetailSlice = {
 	turnLimits: {},
 	filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
+	filtersDirty: false,
+};
+
+const DEFAULT_SESSION_WORKSPACE: SessionWorkspaceSlice = {
+	leftSidebarOpen: true,
+	leftSidebarDirty: false,
+	inspectorOpen: false,
+	inspectorTab: "structured",
+	inspectedTarget: null,
 };
 
 export const useAppStore = create<AppState>((set) => ({
@@ -225,6 +275,7 @@ export const useAppStore = create<AppState>((set) => ({
 	modelsPage: { ...DEFAULT_MODELS },
 	harnessesPage: { ...DEFAULT_HARNESSES },
 	sessionDetail: { ...DEFAULT_SESSION_DETAIL },
+	sessionWorkspace: { ...DEFAULT_SESSION_WORKSPACE },
 
 	setScrollOffset: (path, offset) =>
 		set((state) => {
@@ -394,6 +445,7 @@ export const useAppStore = create<AppState>((set) => ({
 		set((state) => ({
 			sessionDetail: {
 				...state.sessionDetail,
+				filtersDirty: true,
 				filters: {
 					...state.sessionDetail.filters,
 					[key]: !state.sessionDetail.filters[key],
@@ -405,6 +457,7 @@ export const useAppStore = create<AppState>((set) => ({
 		set((state) => ({
 			sessionDetail: {
 				...state.sessionDetail,
+				filtersDirty: true,
 				filters: {
 					...state.sessionDetail.filters,
 					[key]: value,
@@ -412,12 +465,115 @@ export const useAppStore = create<AppState>((set) => ({
 			},
 		})),
 
-	resetSessionFilters: () =>
+	setSessionFilters: (filters) =>
 		set((state) => ({
 			sessionDetail: {
 				...state.sessionDetail,
-				filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
+				filtersDirty: true,
+				filters: {
+					...state.sessionDetail.filters,
+					...filters,
+				},
 			},
+		})),
+
+	resetSessionFilters: (defaults) =>
+		set((state) => ({
+			sessionDetail: {
+				...state.sessionDetail,
+				filtersDirty: false,
+				filters: {
+					...DEFAULT_SESSION_DETAIL_FILTERS,
+					...defaults,
+				},
+			},
+		})),
+
+	setLeftSidebarOpen: (open) =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				leftSidebarOpen: open,
+				leftSidebarDirty: true,
+			},
+		})),
+
+	toggleLeftSidebar: () =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				leftSidebarOpen: !state.sessionWorkspace.leftSidebarOpen,
+				leftSidebarDirty: true,
+			},
+		})),
+
+	openInspector: (target, tab = "structured") =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				inspectorOpen: true,
+				inspectorTab: tab,
+				inspectedTarget: target,
+			},
+		})),
+
+	closeInspector: () =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				inspectorOpen: false,
+			},
+		})),
+
+	toggleInspector: () =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				inspectorOpen: !state.sessionWorkspace.inspectorOpen,
+			},
+		})),
+
+	setInspectorTab: (inspectorTab) =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				inspectorTab,
+			},
+		})),
+
+	applySettingsDefaults: (settings) =>
+		set((state) => ({
+			sessionDetail: state.sessionDetail.filtersDirty
+				? state.sessionDetail
+				: {
+						...state.sessionDetail,
+						filters: {
+							showTools:
+								settings.defaultShowTools ??
+								DEFAULT_SESSION_DETAIL_FILTERS.showTools,
+							showReasoning:
+								settings.defaultShowReasoning ??
+								DEFAULT_SESSION_DETAIL_FILTERS.showReasoning,
+							showIntermediate:
+								settings.defaultShowIntermediate ??
+								DEFAULT_SESSION_DETAIL_FILTERS.showIntermediate,
+							showSystem:
+								settings.defaultShowSystem ??
+								DEFAULT_SESSION_DETAIL_FILTERS.showSystem,
+							showOther:
+								settings.defaultShowOther ??
+								DEFAULT_SESSION_DETAIL_FILTERS.showOther,
+							showRawIo:
+								settings.defaultShowRawIo ??
+								DEFAULT_SESSION_DETAIL_FILTERS.showRawIo,
+						},
+					},
+			sessionWorkspace: state.sessionWorkspace.leftSidebarDirty
+				? state.sessionWorkspace
+				: {
+						...state.sessionWorkspace,
+						leftSidebarOpen: settings.defaultSessionSidebarOpen ?? true,
+					},
 		})),
 
 	resetAll: () =>
@@ -432,6 +588,8 @@ export const useAppStore = create<AppState>((set) => ({
 			sessionDetail: {
 				turnLimits: {},
 				filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
+				filtersDirty: false,
 			},
+			sessionWorkspace: { ...DEFAULT_SESSION_WORKSPACE },
 		}),
 }));

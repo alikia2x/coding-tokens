@@ -66,6 +66,8 @@ export function openStoreDatabase(dbPath: string): StoreDatabase {
 	const db = new Database(resolvedPath, { create: true });
 	db.exec("PRAGMA busy_timeout = 5000;");
 	db.exec("PRAGMA synchronous = NORMAL;");
+	db.exec("PRAGMA cache_size = -65536;");
+	db.exec("PRAGMA temp_store = MEMORY;");
 
 	const userVersion =
 		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
@@ -512,19 +514,21 @@ export function replaceHarnessCatalog(
 	})();
 }
 
-export function upsertHarnessSessionDelta(
+interface SessionDeltaOptions {
+	changedSessionIds: ReadonlySet<string>;
+	removedSessionIds: ReadonlySet<string>;
+	records: readonly UsageRecord[];
+	messages: ReadonlyMap<string, number>;
+	texts: ReadonlyMap<string, string>;
+	discoveredItems: readonly SessionDiscoveryItem[];
+	catalogEntries: ReadonlyMap<string, SessionMeta>;
+	state?: SourceStateRow;
+}
+
+function applySessionDeltaTransaction(
 	db: StoreDatabase,
 	harness: HarnessName,
-	options: {
-		changedSessionIds: ReadonlySet<string>;
-		removedSessionIds: ReadonlySet<string>;
-		records: readonly UsageRecord[];
-		messages: ReadonlyMap<string, number>;
-		texts: ReadonlyMap<string, string>;
-		discoveredItems: readonly SessionDiscoveryItem[];
-		catalogEntries: ReadonlyMap<string, SessionMeta>;
-		state: SourceStateRow;
-	},
+	options: SessionDeltaOptions,
 ): void {
 	const affected = new Set([
 		...options.changedSessionIds,
@@ -581,11 +585,13 @@ export function upsertHarnessSessionDelta(
 			(harness, session_id, file_path, mtime_ms, size_bytes)
 		VALUES (?, ?, ?, ?, ?)`,
 	);
-	const upsertState = db.prepare(
-		`INSERT OR REPLACE INTO source_state
-			(harness, fingerprint, indexed_at, available, warnings)
-		VALUES (?, ?, ?, ?, ?)`,
-	);
+	const upsertState = options.state
+		? db.prepare(
+				`INSERT OR REPLACE INTO source_state
+					(harness, fingerprint, indexed_at, available, warnings)
+				VALUES (?, ?, ?, ?, ?)`,
+			)
+		: null;
 
 	db.transaction(() => {
 		for (const sessionId of affected) {
@@ -670,14 +676,85 @@ export function upsertHarnessSessionDelta(
 				item.sizeBytes,
 			);
 		}
-		upsertState.run(
-			harness,
-			options.state.fingerprint,
-			options.state.indexedAt,
-			options.state.available,
-			options.state.warnings,
-		);
+		if (upsertState && options.state) {
+			upsertState.run(
+				harness,
+				options.state.fingerprint,
+				options.state.indexedAt,
+				options.state.available,
+				options.state.warnings,
+			);
+		}
 	})();
+}
+
+/**
+ * Commits a partial batch of updated sessions for a harness without advancing
+ * `source_state.fingerprint`, allowing streaming persistence and safe resume.
+ */
+export function upsertHarnessSessionBatch(
+	db: StoreDatabase,
+	harness: HarnessName,
+	options: {
+		sessionIds: ReadonlySet<string>;
+		records: readonly UsageRecord[];
+		messages: ReadonlyMap<string, number>;
+		texts: ReadonlyMap<string, string>;
+		discoveredItems: readonly SessionDiscoveryItem[];
+		catalogEntries: ReadonlyMap<string, SessionMeta>;
+	},
+): void {
+	if (options.sessionIds.size === 0) return;
+	applySessionDeltaTransaction(db, harness, {
+		changedSessionIds: options.sessionIds,
+		removedSessionIds: new Set(),
+		records: options.records,
+		messages: options.messages,
+		texts: options.texts,
+		discoveredItems: options.discoveredItems,
+		catalogEntries: options.catalogEntries,
+	});
+}
+
+/**
+ * Removes deleted sessions for a harness and records its final `source_state`
+ * once all parsing batches have completed.
+ */
+export function finalizeHarnessSyncState(
+	db: StoreDatabase,
+	harness: HarnessName,
+	options: {
+		removedSessionIds: ReadonlySet<string>;
+		state: SourceStateRow;
+	},
+): void {
+	applySessionDeltaTransaction(db, harness, {
+		changedSessionIds: new Set(),
+		removedSessionIds: options.removedSessionIds,
+		records: [],
+		messages: new Map(),
+		texts: new Map(),
+		discoveredItems: [],
+		catalogEntries: new Map(),
+		state: options.state,
+	});
+}
+
+export function upsertHarnessSessionDelta(
+	db: StoreDatabase,
+	harness: HarnessName,
+	options: {
+		changedSessionIds: ReadonlySet<string>;
+		removedSessionIds: ReadonlySet<string>;
+		records: readonly UsageRecord[];
+		messages: ReadonlyMap<string, number>;
+		texts: ReadonlyMap<string, string>;
+		discoveredItems: readonly SessionDiscoveryItem[];
+		catalogEntries: ReadonlyMap<string, SessionMeta>;
+		state: SourceStateRow;
+	},
+): void {
+	applySessionDeltaTransaction(db, harness, options);
 }
 
 export function replaceHarnessAll(

@@ -6,9 +6,18 @@ import type {
 	TranscriptReadResult,
 	TranscriptSession,
 } from "../../types";
-import type { HarnessProvider, SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	HarnessProvider,
+	SessionDiscoveryItem,
+} from "../types";
 import { computeFilesFingerprint } from "../utils";
-import { discoverOpenCodeSessions, getOpenCodeDbPaths } from "./discovery";
+import {
+	discoverOpenCodeSessions,
+	getOpenCodeDbPaths,
+	readOpenCodeCatalogMetadata,
+} from "./discovery";
 import {
 	readOpenCodeSingleTranscriptSync,
 	readOpenCodeTranscriptsSync,
@@ -64,5 +73,19 @@ export class OpenCodeProvider implements HarnessProvider {
 		targetFiles?: ReadonlySet<string>,
 	): Promise<TranscriptReadResult> {
 		return readOpenCodeTranscriptsSync(paths, targetFiles);
+	}
+
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readOpenCodeTranscriptsSync(paths, targetFiles);
+	}
+
+	readCatalogMetadata(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult {
+		return readOpenCodeCatalogMetadata(paths, options);
 	}
 }

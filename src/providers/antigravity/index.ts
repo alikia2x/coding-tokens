@@ -8,6 +8,8 @@ import type {
 	TranscriptSession,
 } from "../../types";
 import type {
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
 	HarnessCapabilities,
 	HarnessProvider,
 	SessionDiscoveryItem,
@@ -16,7 +18,9 @@ import { computeFilesFingerprint } from "../utils";
 import {
 	discoverAntigravitySessions,
 	existingAntigravityRoots,
+	formatAntigravitySubagentTitle,
 	getAntigravityDbFiles,
+	readAntigravityCatalogMetadata,
 } from "./discovery";
 import {
 	readAntigravitySingleTranscriptSync,
@@ -79,5 +83,27 @@ export class AntigravityProvider implements HarnessProvider {
 		targetFiles?: ReadonlySet<string>,
 	): Promise<TranscriptReadResult> {
 		return readAntigravityTranscriptsSync(paths, targetFiles);
+	}
+
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readAntigravityTranscriptsSync(paths, targetFiles);
+	}
+
+	readCatalogMetadata(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult {
+		return readAntigravityCatalogMetadata(paths, options);
+	}
+
+	formatSubagentTitle(meta: {
+		subagentRole?: string | null;
+		subagentType?: string | null;
+		isReview?: boolean;
+	}): string {
+		return formatAntigravitySubagentTitle(meta);
 	}
 }

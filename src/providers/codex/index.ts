@@ -8,6 +8,8 @@ import type {
 	TranscriptSession,
 } from "../../types";
 import type {
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
 	HarnessCapabilities,
 	HarnessProvider,
 	SessionDiscoveryItem,
@@ -17,8 +19,10 @@ import {
 	codexSessionFiles,
 	codexSessionFilesBatch,
 	discoverCodexSessions,
+	formatCodexSubagentTitle,
 	getCodexRolloutFiles,
 	getCodexRoots,
+	readCodexCatalogMetadata,
 } from "./discovery";
 import {
 	readCodexSingleTranscriptSync,
@@ -79,11 +83,33 @@ export class CodexProvider implements HarnessProvider {
 		return watch;
 	}
 
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readCodexTranscriptsSync(paths, targetFiles);
+	}
+
 	async readTranscripts(
 		paths: PlatformPathService,
 		targetFiles?: ReadonlySet<string>,
 	): Promise<TranscriptReadResult> {
 		return readCodexTranscriptsSync(paths, targetFiles);
+	}
+
+	readCatalogMetadata(
+		paths: PlatformPathService,
+		options?: CatalogMetadataOptions,
+	): CatalogMetadataResult {
+		return readCodexCatalogMetadata(paths, options);
+	}
+
+	formatSubagentTitle(meta: {
+		subagentRole?: string | null;
+		subagentType?: string | null;
+		isReview?: boolean;
+	}): string {
+		return formatCodexSubagentTitle(meta);
 	}
 
 	resolveSessionFiles(paths: PlatformPathService, sessionId: string): string[] {

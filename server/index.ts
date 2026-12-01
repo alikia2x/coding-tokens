@@ -12,6 +12,12 @@ if (worker === "index-sync") {
 	process.exit(0);
 }
 
+if (worker === "parse-worker") {
+	const { runParseWorker } = await import("./data/parse-worker");
+	await runParseWorker();
+	process.exit(0);
+}
+
 const { startServer } = await import("./start");
 const { store } = await import("./data/store");
 

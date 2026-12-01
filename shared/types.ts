@@ -197,6 +197,7 @@ export interface SessionSummary {
 	parentSessionId?: string | null;
 	subagentRole?: string | null;
 	subagentType?: string | null;
+	isLive?: boolean;
 }
 
 export interface UsageBucket {
@@ -429,11 +430,30 @@ export interface HarnessInfo {
 	warnings: string[];
 }
 
+export type SyncState =
+	| "idle"
+	| "discovering"
+	| "syncing"
+	| "saving"
+	| "cancelling"
+	| "error";
+
+export interface StatusProgress {
+	completed: number;
+	total: number;
+	unit?: "harnesses" | "sessions";
+	activeHarness?: HarnessName;
+	activeWorkers?: number;
+}
+
 export interface StatusPayload {
 	ready: boolean;
 	indexing: boolean;
 	phase: string;
-	progress: { completed: number; total: number };
+	progress: StatusProgress;
+	syncState?: SyncState;
+	canCancel?: boolean;
+	generation?: number;
 	indexedAt: number | null;
 	durationMs: number | null;
 	error: string | null;
@@ -452,6 +472,24 @@ export interface StatusPayload {
 		unpricedModels: number;
 		customRuleCount: number;
 	};
+}
+
+export interface SyncBatchEvent {
+	generation: number;
+	harness: HarnessName;
+	completedSessions: number;
+	totalSessions: number;
+	updatedKeys: string[];
+	removedKeys: string[];
+	sessions: SessionSummary[];
+}
+
+export interface SyncDoneEvent {
+	generation: number;
+	durationMs: number;
+	indexedAt: number;
+	updatedHarnesses: HarnessName[];
+	warnings: string[];
 }
 
 export type ToolVerb =
@@ -478,7 +516,31 @@ export interface ToolDiffInfo {
 	removed: number;
 	targetPreview?: string;
 	replacementPreview?: string;
+	unifiedDiff?: string;
+	movePath?: string;
 }
+
+export interface ToolSearchMatch {
+	filePath: string;
+	line?: number;
+	text: string;
+}
+
+export interface ToolTodoItem {
+	id?: string;
+	content: string;
+	status: "pending" | "in_progress" | "completed" | "cancelled";
+	priority?: string;
+}
+
+export type ToolCommandKind =
+	| "read"
+	| "search"
+	| "list"
+	| "test"
+	| "build"
+	| "git"
+	| "shell";
 
 export interface ToolSubagentRef {
 	sessionId?: string;
@@ -509,16 +571,39 @@ export interface ToolOperation {
 		| "other";
 	filePath?: string;
 	lineRange?: string;
+	startLine?: number;
+	endLine?: number;
+	language?: string;
 	diff?: ToolDiffInfo;
 	contentPreview?: string;
 	command?: string;
+	commandKind?: ToolCommandKind;
 	cwd?: string;
 	exitCode?: number;
 	outputPreview?: string;
 	query?: string;
 	scope?: string;
 	matchSummary?: string;
+	matches?: ToolSearchMatch[];
+	todos?: ToolTodoItem[];
 	subagent?: ToolSubagentRef;
+}
+
+export interface LiveSessionDeltaEvent {
+	key: string;
+	harness: HarnessName;
+	sessionId: string;
+	mode: "append" | "replace";
+	items: DetailItem[];
+	turns: TurnSummary[];
+	summary: SessionSummary;
+	stats: SessionStats;
+	childSessions?: LinkedSessionSummary[];
+	subagentTotals?: UsageTotals;
+	combinedTotals?: UsageTotals;
+	isLive: boolean;
+	cursor: string;
+	timestamp: number;
 }
 
 export interface GenerationMetrics {
@@ -766,6 +851,17 @@ export interface AppSettings {
 	singleExportDetailLevel?: SessionDetailLevel;
 	singleExportIncludeTimestamps: boolean;
 	singleExportIncludeTokenStats: boolean;
+	liveTrackingEnabled?: boolean;
+	syncConcurrency?: number | "auto";
+	defaultSessionSidebarOpen?: boolean;
+	inspectorDefaultMode?: "side" | "inline";
+	workBlockMaxHeight?: "compact" | "standard" | "tall";
+	defaultShowTools?: boolean;
+	defaultShowReasoning?: boolean;
+	defaultShowIntermediate?: boolean;
+	defaultShowSystem?: boolean;
+	defaultShowOther?: boolean;
+	defaultShowRawIo?: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -790,4 +886,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	batchExportAsZip: false,
 	singleExportIncludeTimestamps: true,
 	singleExportIncludeTokenStats: false,
+	liveTrackingEnabled: true,
+	syncConcurrency: "auto",
+	defaultSessionSidebarOpen: true,
+	inspectorDefaultMode: "side",
+	workBlockMaxHeight: "standard",
+	defaultShowTools: true,
+	defaultShowReasoning: true,
+	defaultShowIntermediate: true,
+	defaultShowSystem: false,
+	defaultShowOther: false,
+	defaultShowRawIo: false,
 };

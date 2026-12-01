@@ -1,15 +1,30 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	statSync,
+} from "node:fs";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
+import { cleanUserMessage } from "../../transcripts/shared";
 import {
 	normalizedCwd,
 	objectOrEmpty,
 	parseJsonl,
 	textOrNull,
+	timestampMs,
 	walkFiles,
 } from "../../util";
-import type { SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataEntry,
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	SessionDiscoveryItem,
+} from "../types";
 
 export interface ClaudeRoots {
 	root: string;
@@ -139,8 +154,30 @@ export function getClaudeSessionFiles(
 	};
 }
 
+function readClaudeHeadLines(
+	filePath: string,
+	maxBytes = 65536,
+): Record<string, unknown>[] {
+	const fd = openSync(filePath, "r");
+	try {
+		const buf = Buffer.alloc(maxBytes);
+		const bytesRead = readSync(fd, buf, 0, maxBytes, 0);
+		if (bytesRead <= 0) return [];
+		const chunk = buf.subarray(0, bytesRead).toString("utf8");
+		// Drop trailing incomplete line if we hit the cap.
+		const text =
+			bytesRead === maxBytes
+				? chunk.slice(0, Math.max(0, chunk.lastIndexOf("\n")))
+				: chunk;
+		return parseJsonl(text).map(objectOrEmpty);
+	} finally {
+		closeSync(fd);
+	}
+}
+
 export async function discoverClaudeSessions(
 	paths: PlatformPathService,
+	knownStamps?: ReadonlyMap<string, SessionDiscoveryItem>,
 ): Promise<SessionDiscoveryItem[]> {
 	const { allFiles } = getClaudeSessionFiles(paths);
 	const items: SessionDiscoveryItem[] = [];
@@ -148,18 +185,32 @@ export async function discoverClaudeSessions(
 	for (const filePath of allFiles) {
 		try {
 			const stat = statSync(filePath);
+			const known = knownStamps?.get(filePath);
+			if (
+				known &&
+				known.mtimeMs === stat.mtimeMs &&
+				known.sizeBytes === stat.size
+			) {
+				items.push({
+					sessionId: known.sessionId,
+					harness: "claude",
+					filePath,
+					mtimeMs: stat.mtimeMs,
+					sizeBytes: stat.size,
+					cwd: known.cwd ?? null,
+				});
+				continue;
+			}
+
 			const defaultSessionId = path.basename(filePath, ".jsonl");
 			const isSubagentFile = isClaudeSubagentFile(filePath);
 			let sessionId = defaultSessionId;
 			let cwd: string | null = null;
 
-			// Peek lines to extract exact session ID (main sessions) and cwd
+			// Peek head lines to extract exact session ID (main sessions) and cwd
 			try {
-				const file = Bun.file(filePath);
-				const text = await file.text();
-				const lines = parseJsonl(text);
-				for (const rawLine of lines) {
-					const line = objectOrEmpty(rawLine);
+				const lines = readClaudeHeadLines(filePath);
+				for (const line of lines) {
 					if (!isSubagentFile && sessionId === defaultSessionId) {
 						sessionId = textOrNull(line.sessionId) ?? sessionId;
 					}
@@ -190,4 +241,110 @@ export async function discoverClaudeSessions(
 	}
 
 	return items;
+}
+
+function claudeMessageText(content: unknown): string | null {
+	if (typeof content === "string") return textOrNull(content);
+	if (Array.isArray(content)) {
+		const parts: string[] = [];
+		for (const item of content) {
+			const obj = objectOrEmpty(item);
+			if (obj.type === "text" || typeof item === "string") {
+				const text = textOrNull(obj.text ?? item);
+				if (text) parts.push(text);
+			}
+		}
+		return parts.length > 0 ? parts.join("\n") : null;
+	}
+	const obj = objectOrEmpty(content);
+	return textOrNull(obj.text);
+}
+
+export function readClaudeCatalogMetadata(
+	paths: PlatformPathService,
+	options?: CatalogMetadataOptions,
+): CatalogMetadataResult {
+	const entries: CatalogMetadataEntry[] = [];
+	const warnings: string[] = [];
+	const { projectsRoot } = getClaudeRoots(paths);
+	const resolvedProjectsPrefix = `${path.resolve(projectsRoot)}${path.sep}`;
+	const files =
+		options?.targetFiles && options.targetFiles.size > 0
+			? [...options.targetFiles].filter((filePath) =>
+					path.resolve(filePath).startsWith(resolvedProjectsPrefix),
+				)
+			: getClaudeSessionFiles(paths).allFiles;
+
+	for (const filePath of files) {
+		try {
+			const defaultSessionId = path.basename(filePath, ".jsonl");
+			const isSubagentFile = isClaudeSubagentFile(filePath);
+			const lines = readClaudeHeadLines(filePath);
+
+			let sessionId = defaultSessionId;
+			let cwd: string | null = null;
+			let startedAt: number | null = null;
+			let summaryTitle: string | null = null;
+			let firstUserText: string | null = null;
+			let isSidechain = false;
+
+			for (const line of lines) {
+				if (!isSubagentFile && sessionId === defaultSessionId) {
+					sessionId = textOrNull(line.sessionId) ?? sessionId;
+				}
+				if (!cwd && line.cwd) {
+					cwd = normalizedCwd(line.cwd);
+				}
+				const ts = timestampMs(line.timestamp);
+				if (ts !== null && (startedAt === null || ts < startedAt)) {
+					startedAt = ts;
+				}
+				if (line.isSidechain === true) {
+					isSidechain = true;
+				}
+				if (!summaryTitle && line.type === "summary") {
+					summaryTitle = textOrNull(line.summary);
+				}
+				if (!firstUserText && line.type === "user" && line.isMeta !== true) {
+					const message = objectOrEmpty(line.message);
+					const raw = claudeMessageText(message.content ?? line.content);
+					const cleaned = raw ? cleanUserMessage("claude", raw) : "";
+					if (cleaned) firstUserText = cleaned;
+				}
+			}
+
+			if (
+				options?.targetSessionIds &&
+				!options.targetSessionIds.has(sessionId)
+			) {
+				continue;
+			}
+
+			if (!cwd) {
+				cwd = decodeClaudeProjectPath(getClaudeProjectDirName(filePath));
+			}
+
+			const sidecarMeta = isSubagentFile
+				? readClaudeSubagentMetaSidecar(filePath)
+				: { subagentRole: null, subagentType: null };
+
+			entries.push({
+				sessionId,
+				title: summaryTitle ?? firstUserText ?? null,
+				cwd,
+				startedAt,
+				isSubagent: isSubagentFile || isSidechain,
+				parentSessionId: getClaudeParentSessionIdFromPath(filePath),
+				subagentRole: sidecarMeta.subagentRole,
+				subagentType: sidecarMeta.subagentType,
+				source: { kind: "file", path: filePath },
+			});
+		} catch (error) {
+			warnings.push(
+				`Claude Code: could not read session metadata (${String(error)})`,
+			);
+		}
+	}
+
+	return { entries, warnings };
 }

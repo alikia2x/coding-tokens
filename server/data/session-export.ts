@@ -332,7 +332,7 @@ export async function renderBatchSessionEntries(options: {
 		throw new DOMException("Export cancelled", "AbortError");
 	}
 
-	await store.ensureReady();
+	await store.ensureHydrated();
 	const organization = options.organization ?? "flat";
 	const includeTimestamps = options.includeTimestamps ?? true;
 	const includeTokenStats = options.includeTokenStats ?? false;

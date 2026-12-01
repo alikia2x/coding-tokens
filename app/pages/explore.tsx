@@ -1,4 +1,5 @@
 import { getHarnessLabel, HARNESS_NAMES } from "@shared/types";
+import { X } from "lucide-react";
 import {
 	type ReactElement,
 	type ReactNode,
@@ -511,6 +512,61 @@ export function ExplorePage() {
 						{t("common.reset")}
 					</Button>
 				</div>
+
+				{harnesses.length > 0 ||
+				projectValues.length > 0 ||
+				modelValues.length > 0 ? (
+					<div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
+						{harnesses.map((item) => (
+							<button
+								key={`h-${item}`}
+								type="button"
+								onClick={() =>
+									setList(
+										"harness",
+										harnesses.filter((v) => v !== item),
+									)
+								}
+								className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface/60 px-2 py-0.5 text-[11px] text-foreground hover:bg-hover"
+							>
+								<span>{getHarnessLabel(item)}</span>
+								<X className="size-3 text-muted-foreground" />
+							</button>
+						))}
+						{projectValues.map((item) => (
+							<button
+								key={`p-${item}`}
+								type="button"
+								onClick={() =>
+									setList(
+										"project",
+										projectValues.filter((v) => v !== item),
+									)
+								}
+								className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface/60 px-2 py-0.5 font-mono text-[10.5px] text-foreground hover:bg-hover"
+							>
+								<span>{item.split("/").at(-1) || item}</span>
+								<X className="size-3 text-muted-foreground" />
+							</button>
+						))}
+						{modelValues.map((item) => (
+							<button
+								key={`m-${item}`}
+								type="button"
+								onClick={() =>
+									setList(
+										"model",
+										modelValues.filter((v) => v !== item),
+									)
+								}
+								className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface/60 px-2 py-0.5 text-[11px] text-foreground hover:bg-hover"
+							>
+								<span>{item}</span>
+								<X className="size-3 text-muted-foreground" />
+							</button>
+						))}
+					</div>
+				) : null}
 
 				<div className="grid grid-cols-2 gap-3 px-3 py-3 md:grid-cols-3 xl:grid-cols-5">
 					<Field label={t("explore.mode")}>

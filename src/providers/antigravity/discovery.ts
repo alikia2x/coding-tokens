@@ -11,9 +11,16 @@ import {
 	openSafeReadonlyDatabase as openSafeReadonlyDatabaseHelper,
 	tablesIn,
 } from "../../platform/sqlite";
+import { cleanUserMessage } from "../../transcripts/shared";
 import { normalizedCwd, textOrNull, walkFiles } from "../../util";
-import type { SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataEntry,
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	SessionDiscoveryItem,
+} from "../types";
 import { decodeProto, protoSub, protoText } from "./proto";
+import { extractAntigravityUserText } from "./transcripts";
 
 export function openSafeReadonlyDatabase(dbPath: string): {
 	db: Database;
@@ -522,4 +529,166 @@ export async function discoverAntigravitySessions(
 	}
 
 	return items;
+}
+
+function antigravityFirstUserMessage(db: Database): string | null {
+	try {
+		const rows = db
+			.query<{ step_payload: Uint8Array | null }, []>(
+				"SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx LIMIT 5",
+			)
+			.all();
+		for (const row of rows) {
+			if (!row.step_payload) continue;
+			const payload = decodeProto(row.step_payload);
+			const rawText = extractAntigravityUserText(payload);
+			const cleaned = rawText ? cleanUserMessage("antigravity", rawText) : "";
+			if (cleaned) return cleaned;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+function antigravityEarliestStepTimestamp(db: Database): number | null {
+	try {
+		const row = db
+			.query<{ metadata: Uint8Array | null }, []>(
+				"SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx LIMIT 1",
+			)
+			.get();
+		return readAntigravityStepTimestamp(row?.metadata ?? null);
+	} catch {
+		return null;
+	}
+}
+
+export function formatAntigravitySubagentTitle(meta: {
+	subagentRole?: string | null;
+	subagentType?: string | null;
+	isReview?: boolean;
+}): string {
+	return `Subagent: ${meta.subagentRole ?? meta.subagentType ?? "unnamed"}`;
+}
+
+export function readAntigravityCatalogMetadata(
+	paths: PlatformPathService,
+	options?: CatalogMetadataOptions,
+): CatalogMetadataResult {
+	const entries: CatalogMetadataEntry[] = [];
+	const warnings: string[] = [];
+	const seen = new Set<string>();
+	const t3Meta = loadT3AntigravityMeta(paths);
+	const roots = existingAntigravityRoots(paths);
+	const emptySummaries = new Map<
+		string,
+		{ title: string; cwd: string | null }
+	>();
+	const summariesByRoot = new Map<string, ReturnType<typeof loadSummaries>>();
+	const getSummaries = (root: string | null) => {
+		if (!root) return emptySummaries;
+		let cached = summariesByRoot.get(root);
+		if (!cached) {
+			try {
+				cached = loadSummaries(root);
+			} catch {
+				cached = emptySummaries;
+			}
+			summariesByRoot.set(root, cached);
+		}
+		return cached;
+	};
+
+	const fileEntries: Array<{ filePath: string; root: string | null }> = [];
+	if (options?.targetFiles && options.targetFiles.size > 0) {
+		const resolvedRoots = roots.map((root) => ({
+			root,
+			convPrefix: path.resolve(root, "conversations") + path.sep,
+		}));
+		for (const filePath of options.targetFiles) {
+			if (!existsSync(filePath)) continue;
+			const resolved = path.resolve(filePath);
+			const matched = resolvedRoots.find((entry) =>
+				resolved.startsWith(entry.convPrefix),
+			);
+			fileEntries.push({ filePath, root: matched?.root ?? null });
+		}
+	} else {
+		for (const root of roots) {
+			const files = walkFiles(
+				path.join(root, "conversations"),
+				(_filePath, name) => name.endsWith(".db"),
+			);
+			for (const filePath of files) {
+				fileEntries.push({ filePath, root });
+			}
+		}
+	}
+
+	for (const { filePath, root } of fileEntries) {
+		const sessionId = path.basename(filePath, ".db");
+		if (seen.has(sessionId)) continue;
+		seen.add(sessionId);
+		if (options?.targetSessionIds && !options.targetSessionIds.has(sessionId)) {
+			continue;
+		}
+		const summary = getSummaries(root).get(sessionId);
+		try {
+			const { db, cleanup } = openSafeReadonlyDatabase(filePath);
+			try {
+				const blobMeta = readAntigravityBlobMeta(db, sessionId);
+				const subagentMeta = resolveAntigravitySubagentMeta(
+					sessionId,
+					blobMeta,
+					t3Meta,
+				);
+				const isSubagent = subagentMeta.isSubagent;
+				const cwd =
+					summary?.cwd ?? blobMeta.cwd ?? readAntigravitySidecarCwd(filePath);
+				const startedAt =
+					blobMeta.startedAt ?? antigravityEarliestStepTimestamp(db);
+				const t3SubTitle = textOrNull(
+					t3Meta.subagentMeta.get(sessionId)?.title?.trim(),
+				);
+				const roleOrType =
+					subagentMeta.subagentRole ?? subagentMeta.subagentType;
+				const explicitTitle =
+					textOrNull(t3Meta.titles.get(sessionId)) ??
+					textOrNull(summary?.title) ??
+					t3SubTitle;
+
+				let fallbackTitle: string | null = explicitTitle;
+				if (!fallbackTitle) {
+					if (isSubagent) {
+						fallbackTitle = roleOrType
+							? formatAntigravitySubagentTitle(subagentMeta)
+							: (antigravityFirstUserMessage(db) ?? "Subagent: unnamed");
+					} else {
+						fallbackTitle = antigravityFirstUserMessage(db);
+					}
+				}
+
+				entries.push({
+					sessionId,
+					title: fallbackTitle,
+					cwd,
+					startedAt,
+					isSubagent,
+					parentSessionId: subagentMeta.parentSessionId,
+					subagentRole: subagentMeta.subagentRole,
+					subagentType: subagentMeta.subagentType,
+					source: { kind: "file", path: filePath },
+				});
+			} finally {
+				cleanup();
+			}
+		} catch (error) {
+			warnings.push(
+				`Antigravity: could not read session metadata (${String(error)})`,
+			);
+		}
+	}
+
+	return { entries, warnings };
 }

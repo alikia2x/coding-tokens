@@ -3,13 +3,31 @@ import { statSync } from "node:fs";
 
 export const INDEX_VERSION = 12;
 
-export function stampFile(filePath: string): string {
+const SQLITE_FILE_EXT_RE = /\.(?:db|sqlite|sqlite3|vscdb)$/iu;
+
+function singleFileStamp(filePath: string): string {
 	try {
 		const stat = statSync(filePath);
 		return `${filePath}:${stat.mtimeMs}:${stat.size}`;
 	} catch {
 		return `${filePath}:missing`;
 	}
+}
+
+export function stampFile(filePath: string): string {
+	const base = singleFileStamp(filePath);
+	if (!SQLITE_FILE_EXT_RE.test(filePath)) return base;
+	let wal = "";
+	let shm = "";
+	try {
+		const walStat = statSync(`${filePath}-wal`);
+		wal = `|wal:${walStat.mtimeMs}:${walStat.size}`;
+	} catch {}
+	try {
+		const shmStat = statSync(`${filePath}-shm`);
+		shm = `|shm:${shmStat.mtimeMs}:${shmStat.size}`;
+	} catch {}
+	return `${base}${wal}${shm}`;
 }
 
 export function hashFiles(files: string[]): string {

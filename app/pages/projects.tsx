@@ -1,10 +1,11 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import { HARNESS_LABELS, type ProjectReportRow } from "@shared/types";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { Sparkline } from "~/components/charts/sparkline";
 import { EmptyState } from "~/components/empty-state";
+import { HarnessDot } from "~/components/harness-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SortableHead } from "~/components/sortable-head";
@@ -168,9 +169,19 @@ export function ProjectsPage() {
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("projects.search")}
-						className="pl-8 text-[12px]"
+						className="pl-8 pr-8 text-[12px]"
 						data-search-input
 					/>
+					{query ? (
+						<button
+							type="button"
+							onClick={() => setQuery("")}
+							aria-label={t("common.clear")}
+							className="absolute right-2 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+						>
+							<X className="size-3.5" />
+						</button>
+					) : null}
 				</div>
 			</div>
 
@@ -262,9 +273,17 @@ export function ProjectsPage() {
 										</span>
 									</TableCell>
 									<TableCell className="py-2 text-[10px] text-muted-foreground">
-										{row.harnesses
-											.map((harness) => HARNESS_LABELS[harness])
-											.join(", ")}
+										<div className="flex flex-wrap items-center gap-2">
+											{row.harnesses.map((harness) => (
+												<span
+													key={harness}
+													className="inline-flex items-center gap-1"
+												>
+													<HarnessDot harness={harness} />
+													<span>{HARNESS_LABELS[harness]}</span>
+												</span>
+											))}
+										</div>
 									</TableCell>
 									<TableCell className="py-2 text-right tabular">
 										{formatNumber(row.totals.sessions)}

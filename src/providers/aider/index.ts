@@ -75,6 +75,13 @@ export class AiderProvider implements HarnessProvider {
 		return Array.from(watch);
 	}
 
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readAiderTranscriptsSync(paths, targetFiles);
+	}
+
 	async readTranscripts(
 		paths: PlatformPathService,
 		targetFiles?: ReadonlySet<string>,

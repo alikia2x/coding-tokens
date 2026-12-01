@@ -67,6 +67,13 @@ export class GooseProvider implements HarnessProvider {
 		return [...dbFiles, ...legacyFiles];
 	}
 
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readGooseTranscriptsSync(paths, targetFiles);
+	}
+
 	async readTranscripts(
 		paths: PlatformPathService,
 		targetFiles?: ReadonlySet<string>,

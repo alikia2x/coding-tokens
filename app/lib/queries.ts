@@ -1,10 +1,19 @@
 import type {
 	AppSettings,
 	CustomModelPriceRule,
+	DetailItem,
 	ExploreBucket,
 	ExploreDimension,
 	ExploreMetric,
 	ExploreMode,
+	LiveSessionDeltaEvent,
+	SessionDetailPayload,
+	SessionSummary,
+	SessionsPayload,
+	StatusPayload,
+	SyncBatchEvent,
+	SyncDoneEvent,
+	TurnSummary,
 } from "@shared/types";
 import {
 	keepPreviousData,
@@ -12,7 +21,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { ResolvedRange } from "./time-range";
 
@@ -168,6 +177,251 @@ export function useRefreshData() {
 	});
 }
 
+export function useCancelRefresh() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: api.cancelRefresh,
+		onSuccess: (result) => {
+			if (result?.status) {
+				queryClient.setQueryData(queryKeys.status, result.status);
+			} else {
+				void queryClient.invalidateQueries({ queryKey: queryKeys.status });
+			}
+		},
+	});
+}
+
+function mergeSessionBatchIntoList(
+	existing: SessionSummary[],
+	batch: SyncBatchEvent,
+): SessionSummary[] {
+	const removed = new Set(batch.removedKeys);
+	const byKey = new Map<string, SessionSummary>();
+	for (const session of existing) {
+		if (!removed.has(session.key)) {
+			byKey.set(session.key, session);
+		}
+	}
+	for (const session of batch.sessions) {
+		byKey.set(session.key, session);
+	}
+	return [...byKey.values()].sort(
+		(left, right) =>
+			(right.lastActivityAt ?? right.startedAt ?? 0) -
+			(left.lastActivityAt ?? left.startedAt ?? 0),
+	);
+}
+
+export function useSyncStream(enabled: boolean): void {
+	const queryClient = useQueryClient();
+	const lastInvalidateRef = useRef(0);
+
+	useEffect(() => {
+		if (!enabled || typeof EventSource === "undefined") return;
+		let closed = false;
+		const source = new EventSource("/api/events");
+
+		const onStatus = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const payload = JSON.parse(event.data) as StatusPayload;
+				queryClient.setQueryData(queryKeys.status, payload);
+			} catch {}
+		};
+
+		const onBatch = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const batch = JSON.parse(event.data) as SyncBatchEvent;
+				queryClient.setQueryData<StatusPayload>(queryKeys.status, (prev) => {
+					if (!prev) return prev;
+					return {
+						...prev,
+						indexing: true,
+						syncState: "syncing",
+						progress: {
+							...prev.progress,
+							completed: batch.completedSessions,
+							total: Math.max(prev.progress.total, batch.totalSessions),
+							unit: "sessions",
+							activeHarness: batch.harness,
+						},
+					};
+				});
+				queryClient.setQueriesData<SessionsPayload>(
+					{ queryKey: ["sessions"] },
+					(prev) => {
+						if (!prev) return prev;
+						return {
+							...prev,
+							sessions: mergeSessionBatchIntoList(prev.sessions, batch),
+						};
+					},
+				);
+				const now = Date.now();
+				if (now - lastInvalidateRef.current > 2500) {
+					lastInvalidateRef.current = now;
+					void queryClient.invalidateQueries({
+						predicate: (query) =>
+							query.queryKey[0] === "overview" ||
+							query.queryKey[0] === "projects" ||
+							query.queryKey[0] === "models" ||
+							query.queryKey[0] === "harnesses",
+					});
+				}
+			} catch {}
+		};
+
+		const onTerminal = () => {
+			if (closed) return;
+			void queryClient.invalidateQueries({
+				predicate: (query) => query.queryKey[0] !== "settings",
+			});
+		};
+
+		const onDone = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const done = JSON.parse(event.data) as SyncDoneEvent;
+				queryClient.setQueryData<StatusPayload>(queryKeys.status, (prev) =>
+					prev
+						? {
+								...prev,
+								indexing: false,
+								syncState: "idle",
+								canCancel: false,
+								indexedAt: done.indexedAt,
+								durationMs: done.durationMs,
+								warnings: done.warnings,
+							}
+						: prev,
+				);
+			} catch {}
+			onTerminal();
+		};
+
+		source.addEventListener("sync:status", onStatus as EventListener);
+		source.addEventListener("sync:batch", onBatch as EventListener);
+		source.addEventListener("sync:done", onDone as EventListener);
+		source.addEventListener("sync:cancelled", onTerminal);
+		source.addEventListener("sync:error", onTerminal);
+
+		return () => {
+			closed = true;
+			source.close();
+		};
+	}, [enabled, queryClient]);
+}
+
+function mergeDetailItems(
+	existing: DetailItem[],
+	incoming: DetailItem[],
+): DetailItem[] {
+	const byId = new Map<string, DetailItem>();
+	for (const item of existing) byId.set(item.id, item);
+	for (const item of incoming) byId.set(item.id, item);
+	return [...byId.values()].sort((left, right) => left.order - right.order);
+}
+
+function mergeTurnSummaries(
+	existing: TurnSummary[],
+	incoming: TurnSummary[],
+): TurnSummary[] {
+	const byId = new Map<string, TurnSummary>();
+	for (const turn of existing) byId.set(turn.id, turn);
+	for (const turn of incoming) byId.set(turn.id, turn);
+	return [...byId.values()].sort((left, right) => left.index - right.index);
+}
+
+export function useLiveSessionStream(
+	harness: string,
+	sessionId: string,
+	enabled: boolean,
+): { isLive: boolean; lastPulseAt: number | null } {
+	const queryClient = useQueryClient();
+	const [isLive, setIsLive] = useState(false);
+	const [lastPulseAt, setLastPulseAt] = useState<number | null>(null);
+
+	useEffect(() => {
+		setIsLive(false);
+		setLastPulseAt(null);
+		if (
+			!enabled ||
+			!harness ||
+			!sessionId ||
+			typeof EventSource === "undefined"
+		) {
+			return;
+		}
+		let closed = false;
+		const url = `/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(sessionId)}/stream?level=agent_full`;
+		const source = new EventSource(url);
+
+		const onDelta = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const delta = JSON.parse(event.data) as LiveSessionDeltaEvent;
+				setIsLive(delta.isLive);
+				setLastPulseAt(delta.timestamp);
+				queryClient.setQueryData<SessionDetailPayload>(
+					queryKeys.session(harness, sessionId),
+					(prev) => {
+						if (!prev) return prev;
+						const nextItems =
+							delta.mode === "replace"
+								? delta.items
+								: mergeDetailItems(prev.items, delta.items);
+						const nextTurns =
+							delta.mode === "replace"
+								? delta.turns
+								: mergeTurnSummaries(prev.turns, delta.turns);
+						return {
+							...prev,
+							summary: delta.summary,
+							stats: delta.stats,
+							items: nextItems,
+							turns: nextTurns,
+							totalItems: nextItems.length,
+							...(delta.childSessions !== undefined
+								? { childSessions: delta.childSessions }
+								: {}),
+							...(delta.subagentTotals !== undefined
+								? { subagentTotals: delta.subagentTotals }
+								: {}),
+							...(delta.combinedTotals !== undefined
+								? { combinedTotals: delta.combinedTotals }
+								: {}),
+						};
+					},
+				);
+			} catch {}
+		};
+
+		const onHeartbeat = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const payload = JSON.parse(event.data) as {
+					isLive?: boolean;
+					timestamp?: number;
+				};
+				if (typeof payload.isLive === "boolean") setIsLive(payload.isLive);
+				if (typeof payload.timestamp === "number")
+					setLastPulseAt(payload.timestamp);
+			} catch {}
+		};
+
+		source.addEventListener("session:delta", onDelta as EventListener);
+		source.addEventListener("session:heartbeat", onHeartbeat as EventListener);
+
+		return () => {
+			closed = true;
+			source.close();
+		};
+	}, [harness, sessionId, enabled, queryClient]);
+
+	return { isLive, lastPulseAt };
+}
+
 export function usePrefetchTabs(range: ResolvedRange, enabled: boolean): void {
 	const queryClient = useQueryClient();
 	const from = range.from;
@@ -282,7 +536,7 @@ export function usePricing() {
 		queryFn: api.pricing,
 		staleTime: 30_000,
 		refetchInterval: (query) =>
-			query.state.data?.status.fetching ? 1000 : false,
+			query.state.data?.status?.fetching ? 1000 : false,
 	});
 }
 

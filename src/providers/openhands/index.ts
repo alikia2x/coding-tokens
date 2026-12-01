@@ -87,6 +87,13 @@ export class OpenHandsProvider implements HarnessProvider {
 		return conversations.map((c) => c.directory);
 	}
 
+	readTranscriptsSync(
+		paths: PlatformPathService,
+		targetFiles?: ReadonlySet<string>,
+	): TranscriptReadResult {
+		return readOpenHandsTranscriptsSync(paths, targetFiles);
+	}
+
 	async readTranscripts(
 		paths: PlatformPathService,
 		targetFiles?: ReadonlySet<string>,

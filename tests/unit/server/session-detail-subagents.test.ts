@@ -382,7 +382,7 @@ describe("sessionDetailPayload subagent linking, totals, and API default level",
 		expect(firstSpawn?.subagent).toMatchObject({
 			sessionId: child1Id,
 			harness: "codex",
-			title: "Subagent: explorer",
+			title: "Schema Explorer",
 			role: "explorer",
 			prompt: "Inspect schema",
 		});
@@ -392,7 +392,7 @@ describe("sessionDetailPayload subagent linking, totals, and API default level",
 		expect(secondSpawn?.subagent).toMatchObject({
 			sessionId: child2Id,
 			harness: "codex",
-			title: "Subagent: explorer",
+			title: "API Explorer",
 			role: "explorer",
 			prompt: "Inspect API routes",
 		});
@@ -402,7 +402,7 @@ describe("sessionDetailPayload subagent linking, totals, and API default level",
 		expect(sendInput?.subagent).toMatchObject({
 			sessionId: child2Id,
 			harness: "codex",
-			title: "Subagent: explorer",
+			title: "API Explorer",
 			prompt: "Check errors",
 		});
 	});

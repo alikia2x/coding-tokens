@@ -60,16 +60,16 @@ describe("tool normalization across harnesses", () => {
 					text: "1 fail",
 				},
 			),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "command",
 				rawName: "exec_command",
 				target: "bun test",
 				fullTarget: "bun test",
-				meta: undefined,
 				errorBadge: "exit 2",
 				detailKind: "command",
 				command: "bun test",
+				commandKind: "test",
 				cwd: "/repo",
 				exitCode: 2,
 				outputPreview: "1 fail",
@@ -89,16 +89,15 @@ describe("tool normalization across harnesses", () => {
 		].join("\n");
 		expect(
 			normalizeToolOperations({ name: "apply_patch", input: freeformPatch }),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "edit",
 				rawName: "apply_patch",
 				target: "~/repo/a.ts",
 				fullTarget: "/Users/alice/repo/a.ts",
-				meta: undefined,
-				errorBadge: undefined,
 				detailKind: "file_edit",
 				filePath: "~/repo/a.ts",
+				language: "typescript",
 				diff: {
 					added: 1,
 					removed: 1,
@@ -111,10 +110,9 @@ describe("tool normalization across harnesses", () => {
 				rawName: "apply_patch",
 				target: "~/repo/b.ts",
 				fullTarget: "/Users/alice/repo/b.ts",
-				meta: undefined,
-				errorBadge: undefined,
 				detailKind: "file_write",
 				filePath: "~/repo/b.ts",
+				language: "typescript",
 				diff: { added: 1, removed: 0 },
 				contentPreview: "hello",
 			},
@@ -150,14 +148,17 @@ describe("tool normalization across harnesses", () => {
 					],
 				},
 			}),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "plan",
 				rawName: "update_plan",
 				target: "Inspect DB",
 				meta: "1/2",
-				errorBadge: undefined,
 				detailKind: "todo",
+				todos: [
+					{ content: "Inspect DB", status: "completed" },
+					{ content: "Add tests", status: "in_progress" },
+				],
 			},
 		]);
 	});
@@ -217,16 +218,16 @@ describe("tool normalization across harnesses", () => {
 					patchText: "*** Begin Patch\n*** Delete File: old.ts\n*** End Patch",
 				},
 			}),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "edit",
 				rawName: "apply_patch",
 				target: "old.ts",
 				fullTarget: "old.ts",
 				meta: "delete",
-				errorBadge: undefined,
 				detailKind: "file_edit",
 				filePath: "old.ts",
+				language: "typescript",
 				diff: { added: 0, removed: 0 },
 			},
 		]);
@@ -236,17 +237,19 @@ describe("tool normalization across harnesses", () => {
 				name: "read",
 				input: { path: "/home/dev/src/index.ts", offset: 10, limit: 50 },
 			}),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "read",
 				rawName: "read",
 				target: "~/src/index.ts",
 				fullTarget: "/home/dev/src/index.ts",
 				meta: "#L10-60",
-				errorBadge: undefined,
 				detailKind: "file_read",
 				filePath: "~/src/index.ts",
 				lineRange: "L10-60",
+				startLine: 10,
+				endLine: 60,
+				language: "typescript",
 			},
 		]);
 
@@ -280,17 +283,19 @@ describe("tool normalization across harnesses", () => {
 					end_line: 40,
 				},
 			}),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "read",
 				rawName: "client_view_file",
 				target: "~/project/main.ts",
 				fullTarget: "/Users/alice/project/main.ts",
 				meta: "#L1-40",
-				errorBadge: undefined,
 				detailKind: "file_read",
 				filePath: "~/project/main.ts",
 				lineRange: "L1-40",
+				startLine: 1,
+				endLine: 40,
+				language: "typescript",
 			},
 		]);
 
@@ -311,7 +316,7 @@ describe("tool normalization across harnesses", () => {
 			})[0],
 		).toMatchObject({
 			verb: "mcp",
-			target: "t3-code · preview_open",
+			target: "t3-code / preview_open",
 		});
 
 		expect(
@@ -372,14 +377,12 @@ describe("tool normalization across harnesses", () => {
 
 		expect(
 			normalizeToolOperations({ name: "exec", input: { code: multiCall } }),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "openPage",
 				rawName: "web__run",
 				target: "turn0search0",
 				fullTarget: "turn0search0",
-				meta: undefined,
-				errorBadge: undefined,
 				detailKind: "web",
 			},
 			{
@@ -387,17 +390,17 @@ describe("tool normalization across harnesses", () => {
 				rawName: "exec_command",
 				target: "rg -n 'a|b' src/",
 				fullTarget: "rg -n 'a|b' src/",
-				meta: undefined,
-				errorBadge: undefined,
 				detailKind: "command",
 				command: "rg -n 'a|b' src/",
+				commandKind: "search",
+				query: "a|b",
+				scope: "src/",
 			},
 			{
 				verb: "mcp",
 				rawName: "mcp__context7__query_docs",
-				target: "context7 · query_docs",
+				target: "context7 / query_docs",
 				meta: "Tooltip",
-				errorBadge: undefined,
 				detailKind: "mcp",
 			},
 		]);
@@ -488,21 +491,22 @@ describe("tool normalization across harnesses", () => {
 				input:
 					'text(await tools.apply_patch("*** Begin Patch\\n*** Update File: /Users/alice/app/server.ts\\n@@\\n-a\\n+b\\n*** End Patch"));',
 			}),
-		).toEqual([
+		).toMatchObject([
 			{
 				verb: "edit",
 				rawName: "apply_patch",
 				target: "~/app/server.ts",
 				fullTarget: "/Users/alice/app/server.ts",
-				meta: undefined,
-				errorBadge: undefined,
 				detailKind: "file_edit",
 				filePath: "~/app/server.ts",
+				language: "typescript",
 				diff: {
 					added: 1,
 					removed: 1,
 					targetPreview: "a",
 					replacementPreview: "b",
+					unifiedDiff:
+						"--- a/~/app/server.ts\n+++ b/~/app/server.ts\n@@ -1 +1 @@\n-a\n+b",
 				},
 			},
 		]);
@@ -900,5 +904,227 @@ describe("tool normalization across harnesses", () => {
 				prompt: "Find auth handlers",
 			},
 		});
+	});
+
+	test("classifies Codex shell commands, parses search matches, strips line numbers, and handles Cline/Goose/Move diffs", () => {
+		// 1. Codex shell cd + sed -n + trailing pipe + context cwd fallback
+		const sedRead = normalizeToolOperations(
+			{
+				name: "exec_command",
+				input: { cmd: "cd packages/core && sed -n '12,48p' src/main.ts" },
+			},
+			{
+				text: "Chunk ID: c1\nWall time: 0.1s\nProcess exited with code 0\nOutput:\n   12\tconst a = 1;\n   13\tconst b = 2;\n",
+			},
+		)[0];
+		expect(sedRead).toMatchObject({
+			verb: "command",
+			detailKind: "command",
+			commandKind: "read",
+			cwd: "packages/core",
+			filePath: "src/main.ts",
+			startLine: 12,
+			endLine: 48,
+			lineRange: "L12-48",
+			language: "typescript",
+			contentPreview: "const a = 1;\nconst b = 2;",
+		});
+
+		// Trailing pipe formatter stripped on read command
+		const pipedRead = normalizeToolOperations({
+			name: "shell_command",
+			input: { command: "nl -ba server/index.ts | sed -n '1,20p'" },
+		})[0];
+		expect(pipedRead).toMatchObject({
+			commandKind: "read",
+			filePath: "server/index.ts",
+			startLine: 1,
+			endLine: 20,
+			lineRange: "L1-20",
+			language: "typescript",
+		});
+
+		// rg search extraction + structured matches
+		const rgCmd = normalizeToolOperations(
+			{
+				name: "exec_command",
+				input: { cmd: "rg -n 'TODO' src" },
+			},
+			{
+				text: "src/a.ts:10:  // TODO: fix\nsrc/b.ts:24:  // TODO: test\n",
+			},
+			{ harness: "codex", cwd: "/Users/alice/workspace" },
+		)[0];
+		expect(rgCmd).toMatchObject({
+			commandKind: "search",
+			query: "TODO",
+			scope: "src",
+			cwd: "~/workspace",
+			matches: [
+				{ filePath: "src/a.ts", line: 10, text: "// TODO: fix" },
+				{ filePath: "src/b.ts", line: 24, text: "// TODO: test" },
+			],
+		});
+
+		expect(
+			normalizeToolOperations({
+				name: "exec_command",
+				input: { cmd: "fd '*.tsx' app" },
+			})[0],
+		).toMatchObject({
+			commandKind: "list",
+			query: "*.tsx",
+			scope: "app",
+		});
+
+		expect(
+			normalizeToolOperations({
+				name: "exec_command",
+				input: { cmd: "git status -sb" },
+			})[0]?.commandKind,
+		).toBe("git");
+		expect(
+			normalizeToolOperations({
+				name: "exec_command",
+				input: { cmd: "vite build" },
+			})[0]?.commandKind,
+		).toBe("build");
+		expect(
+			normalizeToolOperations({
+				name: "exec_command",
+				input: { cmd: "pytest tests/" },
+			})[0]?.commandKind,
+		).toBe("test");
+
+		// 2. OpenCode <file>/<content> + colon line numbers stripped cleanly
+		const openCodeRead = normalizeToolOperations(
+			{
+				name: "read",
+				input: { filePath: "/Users/alice/repo/src/app.ts" },
+			},
+			{
+				text: "<path>/Users/alice/repo/src/app.ts</path>\n<type>file</type>\n<content>\n42: const ok = true;\n43: return ok;\n\n(End of file - total 100 lines)\n</content>",
+			},
+		)[0];
+		expect(openCodeRead).toMatchObject({
+			verb: "read",
+			filePath: "~/repo/src/app.ts",
+			language: "typescript",
+			startLine: 42,
+			endLine: 43,
+			lineRange: "L42-43",
+			contentPreview: "const ok = true;\nreturn ok;",
+		});
+
+		// Claude/Goose arrow line numbers stripped cleanly, non-sequential YAML preserved
+		const arrowRead = normalizeToolOperations(
+			{
+				name: "Read",
+				input: { file_path: "/Users/alice/repo/src/main.rs" },
+			},
+			{
+				text: '  10→fn main() {\n  11→    println!("hi");\n  12→}',
+			},
+		)[0];
+		expect(arrowRead).toMatchObject({
+			language: "rust",
+			startLine: 10,
+			endLine: 12,
+			lineRange: "L10-12",
+			contentPreview: 'fn main() {\n    println!("hi");\n}',
+		});
+
+		const yamlRead = normalizeToolOperations(
+			{ name: "read_file", input: { Path: "config.yml" } },
+			{ text: "1: first\n5: non-sequential" },
+		)[0];
+		expect(yamlRead?.contentPreview).toBe("1: first\n5: non-sequential");
+
+		// 3. OpenCode grep grouped output + todowrite structured items
+		const openCodeGrep = normalizeToolOperations(
+			{ name: "grep", input: { pattern: "export", path: "/Users/alice/repo" } },
+			{
+				text: "Found 2 matches in 1 file\n/Users/alice/repo/src/a.ts:\n  Line 3: export const a = 1;\n  Line 9: export const b = 2;\n",
+			},
+		)[0];
+		expect(openCodeGrep?.matches).toEqual([
+			{ filePath: "~/repo/src/a.ts", line: 3, text: "export const a = 1;" },
+			{ filePath: "~/repo/src/a.ts", line: 9, text: "export const b = 2;" },
+		]);
+
+		const todoOp = normalizeToolOperations({
+			name: "todowrite",
+			input: {
+				todos: [
+					{ id: "1", content: "Parse logs", status: "done", priority: "high" },
+					{ id: "2", content: "Verify UI", status: "pending" },
+				],
+			},
+		})[0];
+		expect(todoOp).toMatchObject({
+			verb: "todo",
+			meta: "1/2",
+			todos: [
+				{
+					id: "1",
+					content: "Parse logs",
+					status: "completed",
+					priority: "high",
+				},
+				{ id: "2", content: "Verify UI", status: "pending" },
+			],
+		});
+
+		// 4. Codex Move to + Cline SEARCH/REPLACE + Cline batch + Goose edit
+		const movePatch = normalizeToolOperations({
+			name: "apply_patch",
+			input:
+				"*** Begin Patch\n*** Update File: src/old.ts\n*** Move to: src/new.ts\n@@\n-a\n+b\n*** End Patch",
+		})[0];
+		expect(movePatch?.diff?.movePath).toBe("src/new.ts");
+		expect(movePatch?.diff?.unifiedDiff).toContain("+++ b/src/new.ts");
+
+		const clineEdit = normalizeToolOperations({
+			name: "replace_in_file",
+			input: {
+				path: "/Users/alice/repo/index.ts",
+				diff: "------- SEARCH\nconst x = 1;\n=======\nconst x = 2;\n+++++++ REPLACE",
+			},
+		})[0];
+		expect(clineEdit).toMatchObject({
+			verb: "edit",
+			filePath: "~/repo/index.ts",
+			language: "typescript",
+			diff: { added: 1, removed: 1 },
+		});
+		expect(clineEdit?.diff?.unifiedDiff).toContain("-const x = 1;");
+		expect(clineEdit?.diff?.unifiedDiff).toContain("+const x = 2;");
+
+		const clineBatchRead = normalizeToolOperations({
+			name: "read_files",
+			input: { files: [{ path: "a.ts" }, { path: "b.py" }] },
+		});
+		expect(
+			clineBatchRead.map((op) => [op.verb, op.filePath, op.language]),
+		).toEqual([
+			["read", "a.ts", "typescript"],
+			["read", "b.py", "python"],
+		]);
+
+		const gooseEdit = normalizeToolOperations({
+			name: "edit",
+			input: {
+				path: "/Users/alice/repo/lib.py",
+				before: "x = 1",
+				after: "x = 2",
+			},
+		})[0];
+		expect(gooseEdit).toMatchObject({
+			verb: "edit",
+			filePath: "~/repo/lib.py",
+			language: "python",
+			diff: { added: 1, removed: 1 },
+		});
+		expect(gooseEdit?.diff?.unifiedDiff).toContain("+x = 2");
 	});
 });

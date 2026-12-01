@@ -7,9 +7,15 @@ import {
 	objectOrEmpty,
 	parseJsonl,
 	textOrNull,
+	timestampMs,
 	walkFiles,
 } from "../../util";
-import type { SessionDiscoveryItem } from "../types";
+import type {
+	CatalogMetadataEntry,
+	CatalogMetadataOptions,
+	CatalogMetadataResult,
+	SessionDiscoveryItem,
+} from "../types";
 
 export function getCommandCodeProjectsRoot(
 	paths: PlatformPathService = defaultPlatformPathService,
@@ -85,4 +91,63 @@ export async function discoverCommandCodeSessions(
 	}
 
 	return items;
+}
+
+export function readCommandCodeCatalogMetadata(
+	paths: PlatformPathService,
+	options?: CatalogMetadataOptions,
+): CatalogMetadataResult {
+	const entries: CatalogMetadataEntry[] = [];
+	const warnings: string[] = [];
+	const files: string[] = [];
+
+	if (options?.targetFiles && options.targetFiles.size > 0) {
+		for (const filePath of options.targetFiles) {
+			if (existsSync(filePath)) files.push(filePath);
+		}
+	} else {
+		files.push(...getCommandCodeSessionFiles(paths));
+	}
+
+	for (const filePath of files) {
+		try {
+			const text = readFileSync(filePath, "utf8");
+			const newline = text.indexOf("\n");
+			const firstLine = newline >= 0 ? text.slice(0, newline) : text;
+			const header = objectOrEmpty(JSON.parse(firstLine));
+			if (header.type !== "session") continue;
+			const sessionId =
+				textOrNull(header.id) ?? path.basename(filePath, ".jsonl");
+			if (
+				options?.targetSessionIds &&
+				!options.targetSessionIds.has(sessionId)
+			) {
+				continue;
+			}
+			let metadataTitle: string | null = null;
+			try {
+				const meta = objectOrEmpty(
+					JSON.parse(
+						readFileSync(filePath.replace(/\.jsonl$/u, ".meta.json"), "utf8"),
+					),
+				);
+				metadataTitle = textOrNull(meta.title);
+			} catch {
+				// Older sessions may not have a metadata sidecar.
+			}
+			entries.push({
+				sessionId,
+				title: metadataTitle ?? textOrNull(header.title),
+				cwd: normalizedCwd(header.cwd),
+				startedAt: timestampMs(header.timestamp),
+				source: { kind: "file", path: filePath },
+			});
+		} catch (error) {
+			warnings.push(
+				`Command Code: could not read session metadata (${String(error)})`,
+			);
+		}
+	}
+
+	return { entries, warnings };
 }

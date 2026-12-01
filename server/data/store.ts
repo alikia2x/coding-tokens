@@ -13,6 +13,10 @@ import type {
 	SessionSummary,
 	SourceResult,
 	StatusPayload,
+	StatusProgress,
+	SyncBatchEvent,
+	SyncDoneEvent,
+	SyncState,
 	UsageRecord,
 	UsageTotals,
 } from "@shared/types";
@@ -50,13 +54,12 @@ import {
 	updateRecordPricingBatch,
 	writeSetting,
 } from "./database";
-import {
-	type IndexSyncResult,
-	syncHarnessesToDatabase,
-	yieldTick,
-} from "./index-sync";
-import type { IndexWorkerEvent } from "./index-worker";
 import { harnessPaths } from "./paths";
+import {
+	runStreamingSync,
+	type StreamingSyncResult,
+	type SyncBatchCommit,
+} from "./sync-coordinator";
 import {
 	appendAll,
 	projectName,
@@ -66,12 +69,25 @@ import {
 	summarizeSessionRecords,
 	timestampBounds,
 } from "./totals";
-import { resolveWorkerCommand } from "./worker-command";
 
 export interface SessionEntry {
 	meta: SessionMeta;
 	records: UsageRecord[];
 }
+
+export type StoreStreamEvent =
+	| { event: "sync:status"; data: StatusPayload }
+	| { event: "sync:batch"; data: SyncBatchEvent }
+	| { event: "sync:done"; data: SyncDoneEvent }
+	| { event: "sync:cancelled"; data: { generation: number } }
+	| { event: "sync:error"; data: { generation: number; error: string } };
+
+export interface RefreshOptions {
+	harnesses?: HarnessName[];
+	force?: boolean;
+}
+
+const LIVE_RECENCY_WINDOW_MS = 30_000;
 
 function groupRecordsBySession(
 	records: readonly UsageRecord[],
@@ -88,6 +104,8 @@ function groupRecordsBySession(
 
 export class DataStore {
 	private records: UsageRecord[] = [];
+	private recordsDirty = false;
+	private totalRecordCount = 0;
 	private recordsBySession = new Map<string, UsageRecord[]>();
 	private messagesBySession = new Map<string, number>();
 	private textsBySession = new Map<string, string>();
@@ -95,6 +113,7 @@ export class DataStore {
 	private catalog = new Map<string, SessionMeta>();
 	private sources = new Map<HarnessName, SourceResult>();
 	private fingerprints = new Map<HarnessName, string>();
+	private liveSessions = new Map<string, number>();
 	private paths: Record<string, string[]> | null = null;
 	private warnings: string[] = [];
 	private indexedAt: number | null = null;
@@ -102,15 +121,25 @@ export class DataStore {
 	private error: string | null = null;
 	private indexing = false;
 	private ready = false;
+	private hydrated = false;
 	private started = false;
 	private phase = "Starting";
-	private progress: { completed: number; total: number } = {
+	private syncState: SyncState = "idle";
+	private progress: StatusProgress = {
 		completed: 0,
 		total: HARNESS_NAMES.length,
+		unit: "harnesses",
 	};
+	private hydratePromise: Promise<void> | null = null;
 	private refreshPromise: Promise<void> | null = null;
 	private refreshQueued = false;
+	private pendingRefreshOptions: RefreshOptions | null = null;
+	private activeSyncAbort: AbortController | null = null;
 	private generation = 0;
+	private syncGeneration = 0;
+	private eventListeners = new Set<(event: StoreStreamEvent) => void>();
+	private lastStatusBroadcastAt = 0;
+	private statusBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
 	private db: StoreDatabase | null = null;
 	private dbOpenedPath: string | null = null;
 	private pricingRefreshInFlight: Promise<{
@@ -156,9 +185,18 @@ export class DataStore {
 
 	close(): void {
 		this.generation += 1;
+		this.activeSyncAbort?.abort();
+		this.activeSyncAbort = null;
+		if (this.statusBroadcastTimer) {
+			clearTimeout(this.statusBroadcastTimer);
+			this.statusBroadcastTimer = null;
+		}
 		this.indexing = false;
+		this.syncState = "idle";
 		this.refreshPromise = null;
+		this.hydratePromise = null;
 		this.refreshQueued = false;
+		this.pendingRefreshOptions = null;
 		this.pricingRefreshInFlight = null;
 		this.closeDb();
 	}
@@ -175,16 +213,21 @@ export class DataStore {
 	): void {
 		if (options.dbPath && options.dbPath !== this.dbPath) {
 			this.generation += 1;
+			this.activeSyncAbort?.abort();
+			this.activeSyncAbort = null;
 			this.closeDb();
 			this.dbPath = options.dbPath;
 			this.indexing = false;
 			this.refreshPromise = null;
+			this.hydratePromise = null;
 			this.refreshQueued = false;
-			this.pricingRefreshInFlight = null;
+			this.pendingRefreshOptions = null;
 			this.ready = false;
+			this.hydrated = false;
 			this.started = false;
 			this.error = null;
 			this.phase = "Starting";
+			this.syncState = "idle";
 			this.indexedAt = null;
 			this.durationMs = null;
 			this.warnings = [];
@@ -197,9 +240,12 @@ export class DataStore {
 			this.sources.clear();
 			this.catalog.clear();
 			this.records = [];
+			this.recordsDirty = false;
+			this.totalRecordCount = 0;
 			this.recordsBySession.clear();
 			this.messagesBySession.clear();
 			this.textsBySession.clear();
+			this.liveSessions.clear();
 			this.paths = null;
 		}
 		if (options.desktopPlatform !== undefined) {
@@ -216,6 +262,45 @@ export class DataStore {
 		}
 		if (options.revealPath !== undefined) {
 			this.revealPath = options.revealPath;
+		}
+	}
+
+	subscribeEvents(listener: (event: StoreStreamEvent) => void): () => void {
+		this.eventListeners.add(listener);
+		return () => {
+			this.eventListeners.delete(listener);
+		};
+	}
+
+	private emitStreamEvent(event: StoreStreamEvent): void {
+		for (const listener of this.eventListeners) {
+			try {
+				listener(event);
+			} catch {}
+		}
+	}
+
+	private broadcastStatus(immediate = false): void {
+		if (this.eventListeners.size === 0) return;
+		const now = Date.now();
+		if (immediate || now - this.lastStatusBroadcastAt >= 100) {
+			if (this.statusBroadcastTimer) {
+				clearTimeout(this.statusBroadcastTimer);
+				this.statusBroadcastTimer = null;
+			}
+			this.lastStatusBroadcastAt = now;
+			this.emitStreamEvent({ event: "sync:status", data: this.status() });
+			return;
+		}
+		if (!this.statusBroadcastTimer) {
+			const delay = Math.max(20, 100 - (now - this.lastStatusBroadcastAt));
+			this.statusBroadcastTimer = setTimeout(() => {
+				this.statusBroadcastTimer = null;
+				this.lastStatusBroadcastAt = Date.now();
+				if (this.eventListeners.size > 0) {
+					this.emitStreamEvent({ event: "sync:status", data: this.status() });
+				}
+			}, delay);
 		}
 	}
 
@@ -299,6 +384,95 @@ export class DataStore {
 		return next;
 	}
 
+	async ensureHydrated(): Promise<void> {
+		if (this.hydrated && this.ready) return;
+		if (this.hydratePromise) {
+			await this.hydratePromise;
+			return;
+		}
+		const myGen = this.generation;
+		const task = (async () => {
+			const phase1Db = this.getDb();
+			this.ensurePricingLoaded(phase1Db);
+			const states = readAllSourceStates(phase1Db);
+			if (states.size > 0) {
+				const cachedCatalog = readCatalogMap(phase1Db);
+				const cachedMessages = readSessionMessages(phase1Db);
+				const catalogHarnesses = new Set<HarnessName>();
+				for (const meta of cachedCatalog.values()) {
+					catalogHarnesses.add(meta.harness);
+				}
+				const providers = defaultHarnessRegistry.getAll();
+				const hydratedSources = new Map<HarnessName, SourceResult>();
+				const hydratedFingerprints = new Map<HarnessName, string>();
+				const hydratedRecords: UsageRecord[] = [];
+				let latestIndexedAt: number | null = null;
+				const recordHarnesses = new Set<HarnessName>();
+
+				for (const provider of providers) {
+					if (this.generation !== myGen) return;
+					const harness = provider.metadata.id;
+					const st = states.get(harness);
+					if (!st) continue;
+					const recs = readHarnessRecords(phase1Db, harness);
+					if (recs.length > 0) recordHarnesses.add(harness);
+					appendAll(hydratedRecords, recs);
+					hydratedSources.set(harness, {
+						harness,
+						records: recs,
+						warnings: parseWarnings(st.warnings),
+						available: st.available === 1,
+						messages: new Map(),
+					});
+					hydratedFingerprints.set(harness, st.fingerprint);
+					if (latestIndexedAt === null || st.indexedAt > latestIndexedAt) {
+						latestIndexedAt = st.indexedAt;
+					}
+				}
+
+				if (this.generation !== myGen) return;
+
+				const catalogCoversRecords = [...recordHarnesses].every((h) =>
+					catalogHarnesses.has(h),
+				);
+
+				if (catalogCoversRecords) {
+					applyPricingToRecords(hydratedRecords, {
+						catalog: this.pricingManager.getCatalog(),
+						rules: this.pricingManager.getSettings().customRules,
+					});
+					this.catalog = cachedCatalog;
+					this.messagesBySession = cachedMessages;
+					this.sources = hydratedSources;
+					this.fingerprints = hydratedFingerprints;
+					this.records = hydratedRecords;
+					this.recordsDirty = false;
+					this.totalRecordCount = hydratedRecords.length;
+					this.recordsBySession = groupRecordsBySession(hydratedRecords);
+					this.indexedAt = latestIndexedAt;
+					this.warnings = [...hydratedSources.values()].flatMap(
+						(source) => source.warnings,
+					);
+					this.pricingSummaryCache = null;
+				}
+			}
+			if (this.generation === myGen) {
+				this.hydrated = true;
+				this.ready = true;
+				if (!this.indexing) {
+					this.phase = "Ready";
+				}
+				this.broadcastStatus(true);
+			}
+		})().finally(() => {
+			if (this.generation === myGen) {
+				this.hydratePromise = null;
+			}
+		});
+		this.hydratePromise = task;
+		await task;
+	}
+
 	start(): Promise<void> {
 		this.started = true;
 		return this.runRefreshLoop();
@@ -315,23 +489,39 @@ export class DataStore {
 			throw new Error(this.error ?? "Usage data has not been indexed yet");
 	}
 
+	private getRecordsArray(): UsageRecord[] {
+		if (!this.recordsDirty) return this.records;
+		const rebuilt: UsageRecord[] = [];
+		for (const recs of this.recordsBySession.values()) {
+			appendAll(rebuilt, recs);
+		}
+		this.records = rebuilt;
+		this.totalRecordCount = rebuilt.length;
+		this.recordsDirty = false;
+		return this.records;
+	}
+
 	private getPricingSummary(): PricingCatalogSummary {
+		const recordCount = this.recordsDirty
+			? this.totalRecordCount
+			: this.records.length;
 		if (
 			this.pricingSummaryCache &&
 			this.pricingSummaryCache.version === this.pricingVersion &&
 			this.pricingSummaryCache.indexedAt === this.indexedAt &&
-			this.pricingSummaryCache.recordCount === this.records.length
+			this.pricingSummaryCache.recordCount === recordCount
 		) {
 			return this.pricingSummaryCache.summary;
 		}
-		const summary = summarizeActiveModelsPricing(this.records, {
+		const all = this.getRecordsArray();
+		const summary = summarizeActiveModelsPricing(all, {
 			catalog: this.pricingManager.getCatalog(),
 			rules: this.pricingManager.getSettings().customRules,
 		});
 		this.pricingSummaryCache = {
 			version: this.pricingVersion,
 			indexedAt: this.indexedAt,
-			recordCount: this.records.length,
+			recordCount: all.length,
 			summary,
 		};
 		return summary;
@@ -343,9 +533,15 @@ export class DataStore {
 		const customRuleCount = Object.keys(
 			this.pricingManager.getSettings().customRules,
 		).length;
+		const recordCount = this.recordsDirty
+			? this.totalRecordCount
+			: this.records.length;
 		return {
 			ready: this.ready,
 			indexing: this.indexing,
+			syncState: this.syncState,
+			canCancel: this.indexing && this.syncState !== "cancelling",
+			generation: this.syncGeneration,
 			phase: this.phase,
 			progress: this.progress,
 			indexedAt: this.indexedAt,
@@ -357,7 +553,7 @@ export class DataStore {
 			canPickDirectory: Boolean(this.pickDirectory),
 			totals: {
 				sessions: this.recordsBySession.size,
-				records: this.records.length,
+				records: recordCount,
 			},
 			harnesses: this.harnessInfo(),
 			warnings: this.warnings,
@@ -402,95 +598,9 @@ export class DataStore {
 		});
 	}
 
-	private async runIndexWorker(
-		targetDbPath: string,
-		myGen: number,
-	): Promise<IndexSyncResult | null> {
-		this.closeDb();
-		let proc: ReturnType<typeof Bun.spawn>;
-		try {
-			proc = Bun.spawn(resolveWorkerCommand("index-worker.ts"), {
-				env: {
-					...process.env,
-					CODING_TOKENS_WORKER: "index-sync",
-				},
-				stdin: new TextEncoder().encode(
-					JSON.stringify({ dbPath: targetDbPath }),
-				),
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-		} catch {
-			return null;
-		}
-
-		const stdout = proc.stdout;
-		if (!stdout || typeof stdout === "number") {
-			return null;
-		}
-		const stderrPromise =
-			proc.stderr && typeof proc.stderr !== "number"
-				? new Response(proc.stderr).text().catch(() => "")
-				: Promise.resolve("");
-
-		const reader = stdout.getReader();
-		const decoder = new TextDecoder();
-		let buffer = "";
-		let result: IndexSyncResult | null = null;
-		let workerFailed = false;
-
-		const handleLine = (line: string) => {
-			const trimmed = line.trim();
-			if (!trimmed) return;
-			try {
-				const event = JSON.parse(trimmed) as IndexWorkerEvent;
-				if (event.type === "progress") {
-					if (this.generation === myGen) {
-						this.phase = event.phase;
-						this.progress = {
-							completed: event.completed,
-							total: event.total,
-						};
-					}
-				} else if (event.type === "done") {
-					result = {
-						fingerprints: event.fingerprints,
-						updatedHarnesses: event.updatedHarnesses,
-						catalogRebuiltHarnesses: event.catalogRebuiltHarnesses,
-						warnings: event.warnings,
-					};
-				} else if (event.type === "error") {
-					workerFailed = true;
-				}
-			} catch {}
-		};
-
-		try {
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				buffer += decoder.decode(value, { stream: true });
-				const lines = buffer.split("\n");
-				buffer = lines.pop() ?? "";
-				for (const line of lines) {
-					handleLine(line);
-				}
-			}
-			const tail = buffer + decoder.decode();
-			if (tail.trim()) handleLine(tail);
-		} catch {
-			workerFailed = true;
-		}
-
-		const [exitCode] = await Promise.all([proc.exited, stderrPromise]);
-		if (exitCode !== 0 || workerFailed || !result) {
-			return null;
-		}
-		return result;
-	}
-
 	private applyAndPersistInMemoryPricing(db: StoreDatabase): void {
-		const { changed } = applyPricingToRecords(this.records, {
+		const all = this.getRecordsArray();
+		const { changed } = applyPricingToRecords(all, {
 			catalog: this.pricingManager.getCatalog(),
 			rules: this.pricingManager.getSettings().customRules,
 		});
@@ -509,13 +619,149 @@ export class DataStore {
 		}
 	}
 
+	private applyBatchCommit(
+		batch: SyncBatchCommit,
+		syncGeneration: number,
+	): void {
+		const {
+			harness,
+			mode,
+			completedSessions,
+			totalSessions,
+			sessionIds,
+			removedSessionIds,
+			records,
+			messages,
+			catalogEntries,
+			warnings,
+			available,
+			harnessCompleted,
+			fingerprint,
+		} = batch;
+
+		if (records.length > 0) {
+			applyPricingToRecords(records, {
+				catalog: this.pricingManager.getCatalog(),
+				rules: this.pricingManager.getSettings().customRules,
+			});
+		}
+
+		const updatedKeys: string[] = [];
+		const removedKeys: string[] = [];
+
+		if (mode === "full") {
+			for (const [key, prev] of this.recordsBySession) {
+				if (!key.startsWith(`${harness}:`)) continue;
+				this.totalRecordCount -= prev.length;
+				this.recordsBySession.delete(key);
+				removedKeys.push(key);
+			}
+			for (const key of this.catalog.keys()) {
+				if (key.startsWith(`${harness}:`)) this.catalog.delete(key);
+			}
+			for (const key of this.messagesBySession.keys()) {
+				if (key.startsWith(`${harness}:`)) this.messagesBySession.delete(key);
+			}
+		} else {
+			for (const sid of removedSessionIds) {
+				const key = sessionKey({ harness, sessionId: sid });
+				const prev = this.recordsBySession.get(key);
+				if (prev) {
+					this.totalRecordCount -= prev.length;
+					this.recordsBySession.delete(key);
+				}
+				this.catalog.delete(key);
+				this.messagesBySession.delete(key);
+				removedKeys.push(key);
+			}
+			for (const sid of sessionIds) {
+				const key = sessionKey({ harness, sessionId: sid });
+				const prev = this.recordsBySession.get(key);
+				if (prev) {
+					this.totalRecordCount -= prev.length;
+					this.recordsBySession.delete(key);
+				}
+			}
+		}
+
+		const groupedBatch = groupRecordsBySession(records);
+		for (const [key, recs] of groupedBatch) {
+			this.recordsBySession.set(key, recs);
+			this.totalRecordCount += recs.length;
+		}
+		for (const [sid, count] of messages) {
+			this.messagesBySession.set(
+				sessionKey({ harness, sessionId: sid }),
+				count,
+			);
+		}
+		for (const [key, meta] of catalogEntries) {
+			this.catalog.set(key, meta);
+		}
+
+		const harnessRecords: UsageRecord[] = [];
+		for (const [key, recs] of this.recordsBySession) {
+			if (key.startsWith(`${harness}:`)) {
+				appendAll(harnessRecords, recs);
+			}
+		}
+		const prevSource = this.sources.get(harness);
+		this.sources.set(harness, {
+			harness,
+			records: harnessRecords,
+			warnings:
+				mode === "full"
+					? warnings
+					: [...(prevSource?.warnings ?? []), ...warnings],
+			available: available || harnessRecords.length > 0,
+			messages: new Map(),
+		});
+		if (harnessCompleted) {
+			this.fingerprints.set(harness, fingerprint);
+		}
+
+		this.recordsDirty = true;
+		this.textsLoaded = false;
+		this.textsBySession.clear();
+		this.pricingSummaryCache = null;
+		this.indexedAt = Date.now();
+
+		const sessions: SessionSummary[] = [];
+		for (const sid of sessionIds) {
+			const key = sessionKey({ harness, sessionId: sid });
+			updatedKeys.push(key);
+			const meta = this.catalog.get(key);
+			if (!meta) continue;
+			const recs = this.recordsBySession.get(key) ?? [];
+			if (!recs.length) continue;
+			sessions.push(this.summarize(meta, recs, { from: null, until: null }));
+		}
+
+		if (this.eventListeners.size > 0) {
+			this.emitStreamEvent({
+				event: "sync:batch",
+				data: {
+					generation: syncGeneration,
+					harness,
+					completedSessions,
+					totalSessions,
+					updatedKeys,
+					removedKeys,
+					sessions,
+				},
+			});
+		}
+	}
+
 	private runRefreshLoop(): Promise<void> {
 		if (this.refreshPromise) return this.refreshPromise;
 		const myGen = this.generation;
 		const loop = (async () => {
 			do {
 				this.refreshQueued = false;
-				await this.executeRefresh(myGen);
+				const opts = this.pendingRefreshOptions ?? undefined;
+				this.pendingRefreshOptions = null;
+				await this.executeRefresh(myGen, opts);
 			} while (this.refreshQueued && this.generation === myGen);
 		})().finally(() => {
 			if (this.generation === myGen) {
@@ -526,237 +772,238 @@ export class DataStore {
 		return loop;
 	}
 
-	refresh(): Promise<void> {
+	refresh(options?: RefreshOptions): Promise<void> {
 		this.started = true;
+		if (options) {
+			this.pendingRefreshOptions = {
+				...(this.pendingRefreshOptions ?? {}),
+				...options,
+				force: Boolean(options.force || this.pendingRefreshOptions?.force),
+			};
+		}
 		if (this.indexing) {
 			this.refreshQueued = true;
 		}
 		return this.runRefreshLoop();
 	}
 
-	private async executeRefresh(myGen: number): Promise<void> {
+	cancelRefresh(): { cancelled: boolean; status: StatusPayload } {
+		if (!this.indexing || !this.activeSyncAbort) {
+			return { cancelled: false, status: this.status() };
+		}
+		this.refreshQueued = false;
+		this.pendingRefreshOptions = null;
+		this.syncState = "cancelling";
+		this.phase = "Cancelling";
+		this.activeSyncAbort.abort();
+		this.broadcastStatus(true);
+		return { cancelled: true, status: this.status() };
+	}
+
+	private async executeRefresh(
+		myGen: number,
+		options?: RefreshOptions,
+	): Promise<void> {
 		if (this.generation !== myGen) return;
-		const targetDbPath = this.dbPath;
+		this.syncGeneration += 1;
+		const activeSyncGen = this.syncGeneration;
+		const abortController = new AbortController();
+		this.activeSyncAbort = abortController;
 		this.indexing = true;
 		this.started = true;
 		this.error = null;
-		this.phase = "Opening local index";
+		this.syncState = "discovering";
+		this.phase = "Scanning local sources";
 		const providers = defaultHarnessRegistry.getAll();
-		this.progress = { completed: 0, total: providers.length };
+		this.progress = {
+			completed: 0,
+			total: providers.length,
+			unit: "harnesses",
+		};
+		this.broadcastStatus(true);
 		const startedAt = Date.now();
-		const wasReadyBeforeRefresh = this.ready;
+		const wasHydratedBefore = this.hydrated;
 
 		try {
-			// Phase 1: Fast cache-first hydration on cold start so cached UI loads immediately.
-			if (!wasReadyBeforeRefresh) {
-				const phase1Db = this.getDb();
-				this.ensurePricingLoaded(phase1Db);
-				const states = readAllSourceStates(phase1Db);
-				if (states.size > 0) {
-					const cachedCatalog = readCatalogMap(phase1Db);
-					const cachedMessages = readSessionMessages(phase1Db);
-					const catalogHarnesses = new Set<HarnessName>();
-					for (const meta of cachedCatalog.values()) {
-						catalogHarnesses.add(meta.harness);
-					}
-					const hydratedSources = new Map<HarnessName, SourceResult>();
-					const hydratedFingerprints = new Map<HarnessName, string>();
-					const hydratedRecords: UsageRecord[] = [];
-					let latestIndexedAt: number | null = null;
-					const recordHarnesses = new Set<HarnessName>();
+			// Phase 1: Fast cache-first hydration on cold start so UI never blocks.
+			await this.ensureHydrated();
+			if (this.generation !== myGen) return;
 
-					for (const [index, provider] of providers.entries()) {
-						if (this.generation !== myGen) return;
-						const harness = provider.metadata.id;
-						const st = states.get(harness);
-						if (!st) continue;
-						this.phase = `Loading ${provider.metadata.displayName}`;
-						this.progress = { completed: index + 1, total: providers.length };
-						const recs = readHarnessRecords(phase1Db, harness);
-						if (recs.length > 0) recordHarnesses.add(harness);
-						appendAll(hydratedRecords, recs);
-						hydratedSources.set(harness, {
-							harness,
-							records: recs,
-							warnings: parseWarnings(st.warnings),
-							available: st.available === 1,
-							messages: new Map(),
-						});
-						hydratedFingerprints.set(harness, st.fingerprint);
-						if (latestIndexedAt === null || st.indexedAt > latestIndexedAt) {
-							latestIndexedAt = st.indexedAt;
-						}
-						await yieldTick();
-					}
+			// Phase 2: Parallel worker streaming sync.
+			const syncDb = this.getDb();
+			this.ensurePricingLoaded(syncDb);
+			const settings = this.readSettingsFromDb(syncDb);
+			const targetHarnesses = options?.harnesses?.length
+				? new Set<HarnessName>(options.harnesses)
+				: undefined;
 
+			const syncResult: StreamingSyncResult = await runStreamingSync({
+				db: syncDb,
+				catalog: this.pricingManager.getCatalog(),
+				rules: this.pricingManager.getSettings().customRules,
+				useWorkers: this.useIndexWorker,
+				concurrency: settings.syncConcurrency ?? "auto",
+				force: options?.force ?? false,
+				targetHarnesses,
+				yieldBetweenSteps: true,
+				signal: abortController.signal,
+				onProgress: (event) => {
 					if (this.generation !== myGen) return;
-
-					const catalogCoversRecords = [...recordHarnesses].every((h) =>
-						catalogHarnesses.has(h),
-					);
-
-					if (catalogCoversRecords) {
-						applyPricingToRecords(hydratedRecords, {
-							catalog: this.pricingManager.getCatalog(),
-							rules: this.pricingManager.getSettings().customRules,
-						});
-						this.catalog = cachedCatalog;
-						this.messagesBySession = cachedMessages;
-						this.sources = hydratedSources;
-						this.fingerprints = hydratedFingerprints;
-						this.records = hydratedRecords;
-						this.recordsBySession = groupRecordsBySession(hydratedRecords);
-						this.indexedAt = latestIndexedAt;
-						this.warnings = [...hydratedSources.values()].flatMap(
-							(source) => source.warnings,
-						);
-						this.pricingSummaryCache = null;
-						this.ready = true;
-					}
-				}
-			}
-
-			if (this.generation !== myGen) return;
-
-			// Phase 2: Sync harnesses (isolated worker when enabled, yielded in-process fallback).
-			let syncResult: IndexSyncResult | null = null;
-			if (this.useIndexWorker) {
-				syncResult = await this.runIndexWorker(targetDbPath, myGen);
-			}
-			if (this.generation !== myGen) return;
-			if (!syncResult) {
-				const syncDb = this.getDb();
-				this.ensurePricingLoaded(syncDb);
-				syncResult = await syncHarnessesToDatabase({
-					db: syncDb,
-					catalog: this.pricingManager.getCatalog(),
-					rules: this.pricingManager.getSettings().customRules,
-					yieldBetweenSteps: true,
-					onProgress: (event) => {
-						if (this.generation !== myGen) return;
+					if (this.syncState !== "cancelling") {
+						this.syncState = event.syncState;
 						this.phase = event.phase;
-						this.progress = {
-							completed: event.completed,
-							total: event.total,
-						};
-					},
-				});
-			}
+					}
+					this.progress = {
+						completed: event.completed,
+						total: event.total,
+						unit: event.unit,
+						...(event.activeHarness
+							? { activeHarness: event.activeHarness }
+							: {}),
+						...(event.activeWorkers !== undefined
+							? { activeWorkers: event.activeWorkers }
+							: {}),
+					};
+					this.broadcastStatus(false);
+				},
+				onBatch: (batch) => {
+					if (this.generation !== myGen) return;
+					this.applyBatchCommit(batch, activeSyncGen);
+				},
+			});
 
 			if (this.generation !== myGen) return;
 
-			const updatedSet = new Set<HarnessName>(syncResult.updatedHarnesses);
+			if (syncResult.cancelled) {
+				this.syncState = "idle";
+				this.phase = "Ready";
+				this.emitStreamEvent({
+					event: "sync:cancelled",
+					data: { generation: activeSyncGen },
+				});
+				return;
+			}
+
 			const rebuiltSet = new Set<HarnessName>(
 				syncResult.catalogRebuiltHarnesses,
 			);
-			const noSourceChanges =
-				this.ready && updatedSet.size === 0 && rebuiltSet.size === 0;
+			const states = readAllSourceStates(syncDb);
+			const missingFromMemory = providers.some((p) => {
+				const h = p.metadata.id;
+				return states.has(h) && !this.sources.has(h);
+			});
 
-			if (noSourceChanges) {
-				const nextFingerprints = new Map<HarnessName, string>();
-				for (const [harness, fp] of Object.entries(syncResult.fingerprints)) {
-					nextFingerprints.set(harness as HarnessName, fp);
-				}
-				this.fingerprints = nextFingerprints;
-				this.paths = harnessPaths();
-				const pricingError = this.pricingManager.getLastError();
-				this.warnings = [
-					...[...this.sources.values()].flatMap((source) => source.warnings),
-					...syncResult.warnings,
-					...(pricingError ? [pricingError] : []),
-				];
-				if (wasReadyBeforeRefresh || this.indexedAt === null) {
-					this.indexedAt = Date.now();
-				}
-				this.durationMs = Date.now() - startedAt;
-				this.phase = "Ready";
-			} else {
-				const loadDb = this.getDb();
-				const states = readAllSourceStates(loadDb);
-				const nextCatalog = readCatalogMap(loadDb);
-				const nextMessages = readSessionMessages(loadDb);
-				const nextSources = new Map<HarnessName, SourceResult>();
-				const nextFingerprints = new Map<HarnessName, string>();
-				const nextRecords: UsageRecord[] = [];
-
-				for (const [index, provider] of providers.entries()) {
-					if (this.generation !== myGen) return;
-					const harness = provider.metadata.id;
-					const nextFp = syncResult.fingerprints[harness];
-					if (nextFp) nextFingerprints.set(harness, nextFp);
-					const existing = this.sources.get(harness);
-					const existingFp = this.fingerprints.get(harness);
-					if (
-						existing &&
-						existingFp === nextFp &&
-						!updatedSet.has(harness) &&
-						!rebuiltSet.has(harness)
-					) {
-						nextSources.set(harness, existing);
-						appendAll(nextRecords, existing.records);
-						continue;
+			if (rebuiltSet.size > 0 || missingFromMemory) {
+				const nextCatalog = readCatalogMap(syncDb);
+				const nextMessages = readSessionMessages(syncDb);
+				for (const [key, meta] of nextCatalog) {
+					if (rebuiltSet.has(meta.harness) || !this.sources.has(meta.harness)) {
+						this.catalog.set(key, meta);
 					}
-					this.phase = `Loading ${provider.metadata.displayName}`;
-					this.progress = { completed: index + 1, total: providers.length };
+				}
+				for (const [key, count] of nextMessages) {
+					const sep = key.indexOf(":");
+					const h = (sep > 0 ? key.slice(0, sep) : "") as HarnessName;
+					if (rebuiltSet.has(h) || !this.sources.has(h)) {
+						this.messagesBySession.set(key, count);
+					}
+				}
+				for (const provider of providers) {
+					const harness = provider.metadata.id;
+					if (!rebuiltSet.has(harness) && this.sources.has(harness)) continue;
 					const st = states.get(harness);
-					const recs = readHarnessRecords(loadDb, harness);
-					const source: SourceResult = {
+					if (!st && !rebuiltSet.has(harness)) continue;
+					const recs = readHarnessRecords(syncDb, harness);
+					for (const [key, prev] of this.recordsBySession) {
+						if (key.startsWith(`${harness}:`)) {
+							this.totalRecordCount -= prev.length;
+							this.recordsBySession.delete(key);
+						}
+					}
+					const grouped = groupRecordsBySession(recs);
+					for (const [key, list] of grouped) {
+						this.recordsBySession.set(key, list);
+						this.totalRecordCount += list.length;
+					}
+					this.sources.set(harness, {
 						harness,
 						records: recs,
 						warnings: st ? parseWarnings(st.warnings) : [],
 						available: st?.available === 1 || recs.length > 0,
 						messages: new Map(),
-					};
-					nextSources.set(harness, source);
-					appendAll(nextRecords, recs);
-					await yieldTick();
+					});
+					this.recordsDirty = true;
 				}
-
-				if (this.generation !== myGen) return;
-
-				// Reload pricing state synchronously right before applying pricing to nextRecords
-				// so concurrent custom rule edits made while indexing aren't overwritten.
-				this.pricingManager.loadLocalState(loadDb);
-				this.pricingLoaded = true;
-
-				if (updatedSet.size > 0) {
-					this.textsLoaded = false;
-					this.textsBySession.clear();
-				}
-
-				this.records = nextRecords;
-				this.applyAndPersistInMemoryPricing(loadDb);
-				this.recordsBySession = groupRecordsBySession(this.records);
-				this.catalog = nextCatalog;
-				this.messagesBySession = nextMessages;
-				this.sources = nextSources;
-				this.fingerprints = nextFingerprints;
-
-				this.paths = harnessPaths();
-				const pricingError = this.pricingManager.getLastError();
-				this.warnings = [
-					...[...this.sources.values()].flatMap((source) => source.warnings),
-					...syncResult.warnings,
-					...(pricingError ? [pricingError] : []),
-				];
-				this.indexedAt = Date.now();
-				this.durationMs = this.indexedAt - startedAt;
-				this.pricingSummaryCache = null;
-				this.ready = true;
-				this.phase = "Ready";
 			}
+
+			for (const [harness, fp] of Object.entries(syncResult.fingerprints)) {
+				this.fingerprints.set(harness as HarnessName, fp);
+			}
+
+			this.pricingManager.loadLocalState(syncDb);
+			this.pricingLoaded = true;
+			if (syncResult.updatedHarnesses.length > 0) {
+				this.applyAndPersistInMemoryPricing(syncDb);
+			}
+
+			this.paths = harnessPaths();
+			const pricingError = this.pricingManager.getLastError();
+			this.warnings = [
+				...[...this.sources.values()].flatMap((source) => source.warnings),
+				...syncResult.warnings,
+				...(pricingError ? [pricingError] : []),
+			];
+			if (
+				wasHydratedBefore ||
+				syncResult.updatedHarnesses.length > 0 ||
+				this.indexedAt === null
+			) {
+				this.indexedAt = Date.now();
+			}
+			this.durationMs = Date.now() - startedAt;
+			this.pricingSummaryCache = null;
+			this.ready = true;
+			this.syncState = "idle";
+			this.phase = "Ready";
+
+			this.emitStreamEvent({
+				event: "sync:done",
+				data: {
+					generation: activeSyncGen,
+					durationMs: this.durationMs,
+					indexedAt: this.indexedAt,
+					updatedHarnesses: syncResult.updatedHarnesses,
+					warnings: this.warnings,
+				},
+			});
 		} catch (error) {
 			if (this.generation !== myGen) return;
-			this.error = String(error);
+			const msg = error instanceof Error ? error.message : String(error);
+			this.error = msg;
+			this.syncState = "error";
 			this.phase = "Failed";
-			if (!this.ready) this.ready = false;
+			this.emitStreamEvent({
+				event: "sync:error",
+				data: { generation: activeSyncGen, error: msg },
+			});
 		} finally {
+			if (this.activeSyncAbort === abortController) {
+				this.activeSyncAbort = null;
+			}
 			if (this.generation === myGen) {
 				this.indexing = false;
+				if (abortController.signal.aborted) {
+					this.syncState = "idle";
+					this.phase = "Ready";
+				}
 				this.progress = {
-					completed: providers.length,
-					total: providers.length,
+					completed:
+						this.progress.total > 0 ? this.progress.total : providers.length,
+					total:
+						this.progress.total > 0 ? this.progress.total : providers.length,
+					unit: this.progress.unit ?? "harnesses",
 				};
+				this.broadcastStatus(true);
 			}
 		}
 
@@ -956,7 +1203,7 @@ export class DataStore {
 	}
 
 	allRecords(): readonly UsageRecord[] {
-		return this.records;
+		return this.getRecordsArray();
 	}
 
 	allSessions(): ReadonlyMap<string, UsageRecord[]> {
@@ -1038,6 +1285,60 @@ export class DataStore {
 		return entry.meta;
 	}
 
+	isSessionLive(key: string, lastActivityAt: number | null = null): boolean {
+		const markedAt = this.liveSessions.get(key);
+		if (markedAt !== undefined) {
+			if (Date.now() - markedAt < LIVE_RECENCY_WINDOW_MS) return true;
+			this.liveSessions.delete(key);
+		}
+		if (
+			lastActivityAt !== null &&
+			Date.now() - lastActivityAt < LIVE_RECENCY_WINDOW_MS
+		) {
+			return true;
+		}
+		return false;
+	}
+
+	setSessionLive(key: string, live: boolean): void {
+		if (live) {
+			this.liveSessions.set(key, Date.now());
+		} else {
+			this.liveSessions.delete(key);
+		}
+	}
+
+	applyLiveSessionUpdate(
+		key: string,
+		update: {
+			records?: UsageRecord[];
+			messageCount?: number;
+			isLive?: boolean;
+		},
+	): void {
+		if (update.records) {
+			const priced = [...update.records];
+			if (priced.length > 0) {
+				applyPricingToRecords(priced, {
+					catalog: this.pricingManager.getCatalog(),
+					rules: this.pricingManager.getSettings().customRules,
+				});
+			}
+			const prev = this.recordsBySession.get(key);
+			if (prev) this.totalRecordCount -= prev.length;
+			this.recordsBySession.set(key, priced);
+			this.totalRecordCount += priced.length;
+			this.recordsDirty = true;
+			this.pricingSummaryCache = null;
+		}
+		if (update.messageCount !== undefined) {
+			this.messagesBySession.set(key, update.messageCount);
+		}
+		if (update.isLive !== undefined) {
+			this.setSessionLive(key, update.isLive);
+		}
+	}
+
 	summarize(
 		meta: SessionMeta,
 		records: UsageRecord[],
@@ -1055,6 +1356,7 @@ export class DataStore {
 					? meta.startedAt
 					: Math.min(meta.startedAt, recordedStart);
 		const models = [...new Set(records.map((record) => record.model))];
+		const isLive = this.isSessionLive(meta.key, lastActivityAt);
 		return {
 			key: meta.key,
 			harness: meta.harness,
@@ -1073,6 +1375,7 @@ export class DataStore {
 			isSubagent: meta.isSubagent,
 			isReview: meta.isReview,
 			hasTranscript: meta.hasTranscript,
+			...(isLive ? { isLive: true } : {}),
 			...(meta.parentSessionId
 				? { parentSessionId: meta.parentSessionId }
 				: {}),

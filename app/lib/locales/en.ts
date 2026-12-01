@@ -518,6 +518,63 @@ export const en = {
 	"units.minutesCount": "{{formatted}} min",
 	"units.minutesCount_one": "{{formatted}} min",
 	"units.minutesCount_other": "{{formatted}} min",
+	"count.steps": "{{formatted}} steps",
+	"count.steps_one": "{{formatted}} step",
+	"count.steps_other": "{{formatted}} steps",
+	"diff.split": "Split",
+	"diff.unified": "Unified",
+	"inspector.emptyHint":
+		"Select any tool step, diff, file read, or reasoning block to inspect it here.",
+	"inspector.open": "Inspect",
+	"inspector.structured": "Structured",
+	"inspector.title": "Inspector",
+	"session.displayOptions": "Display",
+	"session.live": "Live",
+	"session.metadata": "Metadata",
+	"session.preset.clean": "Clean chat",
+	"session.preset.full": "Full trace",
+	"session.preset.work": "Work & tools",
+	"session.saveDisplayDefault": "Save as default",
+	"session.workedFor": "Worked for {{duration}}",
+	"settings.concurrencyAuto": "Auto",
+	"settings.concurrencyWorkers": "{{formatted}} workers",
+	"settings.concurrencyWorkers_one": "{{formatted}} worker",
+	"settings.concurrencyWorkers_other": "{{formatted}} workers",
+	"settings.defaultSidebarOpen": "Open session list sidebar",
+	"settings.defaultSidebarOpenHint":
+		"Dock the session list on the left when opening a session.",
+	"settings.displayDefaults": "Display defaults",
+	"settings.exploreAndPricing": "Explore & pricing",
+	"settings.heightCompact": "Compact (260px)",
+	"settings.heightStandard": "Standard (380px)",
+	"settings.heightTall": "Tall (520px)",
+	"settings.inspectorInline": "Inline",
+	"settings.inspectorMode": "Step inspection",
+	"settings.inspectorModeHint":
+		"Choose whether clicking a tool step opens the side inspector or expands inline.",
+	"settings.inspectorSide": "Side inspector",
+	"settings.liveTracking": "Live session tracking",
+	"settings.liveTrackingHint":
+		"Stream newly appended turns and tool steps for active sessions.",
+	"settings.rawIoHint": "Disabled by default for cleaner transcripts.",
+	"settings.subtitle":
+		"Workspace layout, display layers, live tracking, and pricing preferences.",
+	"settings.syncAndLive": "Live tracking & sync",
+	"settings.syncConcurrency": "Worker concurrency",
+	"settings.syncConcurrencyHint":
+		"Maximum background parser workers used during indexing.",
+	"settings.themeHint":
+		"Match the desktop appearance or lock to light or dark.",
+	"settings.workBlockHeight": "Work group scroll height",
+	"settings.workBlockHeightHint":
+		"Maximum height of an expanded reasoning and tool block before scrolling.",
+	"settings.workspace": "Workspace",
+	"status.cancel": "Cancel sync",
+	"status.clickToCancel": "Click to cancel sync",
+	"workspace.collapseSessionList": "Hide session list",
+	"workspace.expandSessionList": "Show session list",
+	"workspace.toggleInspector": "Toggle inspector",
+	"workspace.toggleSessionList": "Toggle session list",
 } as const;
 
 export type TranslationKey = keyof typeof en;
