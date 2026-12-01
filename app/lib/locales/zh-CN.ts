@@ -23,6 +23,7 @@ export const zhCN: Record<TranslationKey, string> = {
 	"common.allSessions": "所有会话",
 	"common.apply": "应用",
 	"common.back": "返回",
+	"common.forward": "前进",
 	"common.cancel": "取消",
 	"common.clear": "清除",
 	"common.clearField": "清除{{label}}",
@@ -587,4 +588,10 @@ export const zhCN: Record<TranslationKey, string> = {
 	"settings.navLabel": "设置分组",
 	"nav.toggleSidebar": "切换导航栏",
 	"common.showMore": "展开其余 {{formatted}} 项",
+	"inspector.wrapLines": "自动换行",
+	"turns.loadEarlier": "加载更早轮次",
+	"turns.count": "{{formatted}} 轮对话",
+	"turns.count_one": "{{formatted}} 轮对话",
+	"turns.count_other": "{{formatted}} 轮对话",
+	"turns.range": "第 {{start}} - {{end}} 轮",
 };

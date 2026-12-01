@@ -68,6 +68,7 @@ const userDataDir =
 	Utils?.paths?.userData ??
 	defaultPlatformPathService.getDataDir("coding-tokens");
 const databasePath = path.join(userDataDir, "coding-tokens.sqlite");
+let mainWindow: BrowserWindow | undefined;
 const { server, port } = startServer({
 	port: 0,
 	hostname: "127.0.0.1",
@@ -88,9 +89,17 @@ const { server, port } = startServer({
 	revealPath: (targetPath: string) => {
 		Utils.showItemInFolder(targetPath);
 	},
+	toggleWindowMaximize: () => {
+		if (!mainWindow) return;
+		if (mainWindow.isMaximized()) {
+			mainWindow.unmaximize();
+		} else {
+			mainWindow.maximize();
+		}
+	},
 });
 
-const mainWindow = new BrowserWindow({
+mainWindow = new BrowserWindow({
 	title: "Coding Tokens",
 	url: `http://127.0.0.1:${port}`,
 	frame: {
@@ -98,7 +107,7 @@ const mainWindow = new BrowserWindow({
 		height: 900,
 	},
 	titleBarStyle: isMac ? "hiddenInset" : "default",
-	trafficLightOffset: isMac ? { x: 16, y: 15 } : undefined,
+	trafficLightOffset: isMac ? { x: 14, y: 5 } : undefined,
 });
 
 let serverStopped = false;

@@ -1,7 +1,14 @@
 import type { StatusPayload } from "@shared/types";
 import { cn } from "cn";
 import {
+	ChevronLeft,
+	ChevronRight,
+	PanelLeftClose,
+	PanelLeftOpen,
+} from "lucide-react";
+import {
 	createContext,
+	type MouseEvent,
 	type ReactNode,
 	useCallback,
 	useContext,
@@ -11,16 +18,21 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation } from "react-router";
+import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { AppMobileNav, AppRail } from "~/components/app-rail";
 import { CommandSearch } from "~/components/command-search";
 import { LanguageToggle } from "~/components/language-toggle";
 import { RefreshButton } from "~/components/refresh-button";
 import { ThemeToggle } from "~/components/theme-toggle";
 import { TimeRangePicker } from "~/components/time-range-picker";
-import { useResolvedRange } from "~/lib/hooks";
-import { type TranslationKey, useT } from "~/lib/i18n";
-import { rangeQueryString } from "~/lib/time-range";
+import { Button } from "~/components/ui/button";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
+import { api } from "~/lib/api";
+import { useT } from "~/lib/i18n";
 
 const NAV_EXPANDED_STORAGE_KEY = "coding-tokens:nav-expanded";
 
@@ -41,31 +53,6 @@ interface TopBarSlotContextValue {
 }
 
 const TopBarSlotContext = createContext<TopBarSlotContextValue | null>(null);
-
-const ROUTE_TITLES: Array<{
-	prefix: string;
-	label: TranslationKey;
-	exact?: boolean;
-}> = [
-	{ prefix: "/", label: "nav.overview", exact: true },
-	{ prefix: "/explore", label: "nav.explore" },
-	{ prefix: "/sessions", label: "common.sessions" },
-	{ prefix: "/projects", label: "common.projects" },
-	{ prefix: "/models", label: "common.models" },
-	{ prefix: "/harnesses", label: "common.harnesses" },
-	{ prefix: "/settings", label: "nav.settings" },
-];
-
-function getRouteLabel(pathname: string): TranslationKey | null {
-	for (const item of ROUTE_TITLES) {
-		if (
-			item.exact ? pathname === item.prefix : pathname.startsWith(item.prefix)
-		) {
-			return item.label;
-		}
-	}
-	return null;
-}
 
 export function TopBarSlot({
 	left,
@@ -130,12 +117,29 @@ export function AppShell({
 	children: ReactNode;
 }) {
 	const location = useLocation();
+	const navigate = useNavigate();
+	const navigationType = useNavigationType();
 	const t = useT();
-	const range = useResolvedRange();
-	const rangeQuery = rangeQueryString(range);
 	const isDetail = /^\/sessions\/[^/]+\/[^/]+/u.test(location.pathname);
 	const isSettings = location.pathname.startsWith("/settings");
 	const hasTrafficLights = status.desktopPlatform === "darwin";
+	const historyIdx: number =
+		typeof window !== "undefined" &&
+		typeof window.history.state?.idx === "number"
+			? window.history.state.idx
+			: 0;
+	const [maxHistoryIdx, setMaxHistoryIdx] = useState<number>(historyIdx);
+
+	useEffect(() => {
+		if (navigationType === "PUSH") {
+			setMaxHistoryIdx(historyIdx);
+		} else {
+			setMaxHistoryIdx((prev) => Math.max(prev, historyIdx));
+		}
+	}, [historyIdx, navigationType]);
+
+	const canGoBack = historyIdx > 0;
+	const canGoForward = historyIdx < maxHistoryIdx;
 
 	const [navExpandedPref, setNavExpandedPref] =
 		useState<boolean>(readNavPreference);
@@ -167,14 +171,13 @@ export function AppShell({
 
 	const [leftTarget, setLeftTarget] = useState<HTMLDivElement | null>(null);
 	const [rightTarget, setRightTarget] = useState<HTMLDivElement | null>(null);
-	const [customLeftCount, setCustomLeftCount] = useState(0);
 	const [customRightCount, setCustomRightCount] = useState(0);
 
 	const registerSlot = useCallback((side: "left" | "right") => {
-		const setCount = side === "left" ? setCustomLeftCount : setCustomRightCount;
-		setCount((prev) => prev + 1);
+		if (side !== "right") return () => {};
+		setCustomRightCount((prev) => prev + 1);
 		return () => {
-			setCount((prev) => Math.max(0, prev - 1));
+			setCustomRightCount((prev) => Math.max(0, prev - 1));
 		};
 	}, []);
 
@@ -183,53 +186,116 @@ export function AppShell({
 		[leftTarget, rightTarget, registerSlot],
 	);
 
-	const routeLabel = getRouteLabel(location.pathname);
-	const showDefaultLeft = customLeftCount === 0 && !isDetail;
 	const showDefaultRight = customRightCount === 0 && !isDetail && !isSettings;
+
+	const handleDragRegionDoubleClick = useCallback(
+		(event: MouseEvent<HTMLElement>) => {
+			if (event.button !== 0) return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest(".no-drag, button, a, input, select, textarea")) {
+				return;
+			}
+			void api.toggleWindowMaximize().catch(() => {});
+		},
+		[],
+	);
 
 	return (
 		<TopBarSlotContext.Provider value={slotCtx}>
 			<div className="flex h-screen flex-col overflow-hidden bg-rail text-foreground">
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: desktop window drag region double-click maximizes or restores window */}
 				<header
+					onDoubleClick={handleDragRegionDoubleClick}
 					className={cn(
-						"drag-region relative z-40 flex h-11 shrink-0 items-center gap-3 pr-4 sm:pr-6",
-						hasTrafficLights ? "pl-[86px]" : "pl-4",
+						"drag-region electrobun-webkit-app-region-drag relative z-40 flex h-[40px] shrink-0 items-center gap-2 bg-rail pr-2.5 sm:pr-3",
+						hasTrafficLights ? "pl-[86px]" : "pl-3",
 					)}
 				>
+					<div className="no-drag electrobun-webkit-app-region-no-drag flex shrink-0 items-center gap-1">
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-xs"
+									onClick={toggleNavExpanded}
+									aria-label={t("nav.toggleSidebar")}
+									aria-expanded={effectiveNavExpanded}
+									className="hidden size-7 shrink-0 text-muted-foreground hover:bg-hover hover:text-foreground md:inline-flex"
+								>
+									{effectiveNavExpanded ? (
+										<PanelLeftClose className="size-4" />
+									) : (
+										<PanelLeftOpen className="size-4" />
+									)}
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">
+								{t("nav.toggleSidebar")}
+							</TooltipContent>
+						</Tooltip>
+						<div className="flex shrink-0 items-center gap-0.5">
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-xs"
+										disabled={!canGoBack}
+										onClick={() => navigate(-1)}
+										aria-label={t("common.back")}
+										className="size-7 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-30"
+									>
+										<ChevronLeft className="size-4" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
+									{t("common.back")}
+								</TooltipContent>
+							</Tooltip>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-xs"
+										disabled={!canGoForward}
+										onClick={() => navigate(1)}
+										aria-label={t("common.forward")}
+										className="size-7 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-30"
+									>
+										<ChevronRight className="size-4" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
+									{t("common.forward")}
+								</TooltipContent>
+							</Tooltip>
+						</div>
+						<span className="mx-1 h-3.5 w-px shrink-0 bg-border-subtle/80" />
+					</div>
+
+					{!hasTrafficLights && !effectiveNavExpanded && !isDetail ? (
+						<span className="font-display hidden shrink-0 truncate pr-1 text-[13px] font-semibold tracking-[-0.015em] text-foreground/90 md:inline">
+							Coding Tokens
+						</span>
+					) : null}
+
 					<div
 						ref={setLeftTarget}
 						id="app-topbar-left"
-						className="no-drag flex min-w-0 flex-1 items-center gap-3"
-					>
-						{showDefaultLeft ? (
-							<div className="flex min-w-0 items-center gap-2 text-[12.5px]">
-								<Link
-									to={rangeQuery ? `/?${rangeQuery}` : "/"}
-									className="font-display shrink-0 font-semibold tracking-[-0.015em] text-foreground/90 transition-colors hover:text-foreground"
-								>
-									Coding Tokens
-								</Link>
-								{routeLabel ? (
-									<>
-										<span className="text-muted-foreground/45">/</span>
-										<span className="truncate font-medium text-muted-foreground">
-											{t(routeLabel)}
-										</span>
-									</>
-								) : null}
-							</div>
-						) : null}
-					</div>
+						className="flex min-w-0 flex-1 items-center gap-3"
+					/>
 
 					<div
 						ref={setRightTarget}
 						id="app-topbar-right"
-						className="no-drag ml-auto flex shrink-0 items-center gap-1.5"
+						className="no-drag electrobun-webkit-app-region-no-drag ml-auto flex shrink-0 items-center gap-1.5"
 					>
 						{showDefaultRight ? <TimeRangePicker /> : null}
 					</div>
 
-					<div className="no-drag flex items-center gap-1 md:hidden">
+					<div className="no-drag electrobun-webkit-app-region-no-drag flex items-center gap-1 md:hidden">
 						<CommandSearch variant="icon" tooltipSide="bottom" />
 						<RefreshButton status={status} tooltipSide="bottom" />
 						<LanguageToggle tooltipSide="bottom" />
@@ -237,13 +303,19 @@ export function AppShell({
 					</div>
 				</header>
 
-				<div className="flex min-h-0 flex-1 overflow-hidden">
-					<AppRail
-						status={status}
-						expanded={effectiveNavExpanded}
-						onToggleExpanded={toggleNavExpanded}
-					/>
-					<div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-tl-xl md:border-t md:border-l md:border-border-subtle">
+				<div
+					data-app-frame
+					className={cn(
+						"flex min-h-0 flex-1 flex-col overflow-hidden bg-rail transition-[padding] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] md:flex-row md:pb-2 md:pr-2",
+						effectiveNavExpanded ? "md:pl-0" : "md:pl-2",
+					)}
+				>
+					<AppRail status={status} expanded={effectiveNavExpanded} />
+
+					<div
+						data-app-sheet
+						className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-border-subtle/75 bg-background md:rounded-xl md:border md:border-border-subtle/80"
+					>
 						{children}
 					</div>
 				</div>

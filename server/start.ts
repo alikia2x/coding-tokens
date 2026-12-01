@@ -14,6 +14,7 @@ export interface StartServerOptions {
 	useIndexWorker?: boolean;
 	pickDirectory?: () => Promise<string | null>;
 	revealPath?: (targetPath: string) => void | Promise<void>;
+	toggleWindowMaximize?: () => void;
 }
 
 const contentTypes: Record<string, string> = {
@@ -116,6 +117,9 @@ export function startServer(options: StartServerOptions = {}) {
 		pickDirectory: options.pickDirectory,
 		revealPath: options.revealPath,
 	});
+	const apiOptions = options.toggleWindowMaximize
+		? { toggleWindowMaximize: options.toggleWindowMaximize }
+		: undefined;
 	const server = Bun.serve({
 		port,
 		hostname,
@@ -123,7 +127,7 @@ export function startServer(options: StartServerOptions = {}) {
 		async fetch(request) {
 			const url = new URL(request.url);
 			if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-				return handleApi(request, url);
+				return handleApi(request, url, apiOptions);
 			}
 			return serveStatic(request, url, staticDir);
 		},

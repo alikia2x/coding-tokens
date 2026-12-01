@@ -53,6 +53,30 @@ export function useAppShortcuts(): {
 		function onKeyDown(event: KeyboardEvent): void {
 			const meta = event.metaKey || event.ctrlKey;
 			const key = event.key.toLowerCase();
+			if (
+				(meta && !event.altKey && !event.shiftKey && event.key === "[") ||
+				(!meta &&
+					event.altKey &&
+					!event.shiftKey &&
+					!isTyping(event.target) &&
+					event.key === "ArrowLeft")
+			) {
+				event.preventDefault();
+				navigate(-1);
+				return;
+			}
+			if (
+				(meta && !event.altKey && !event.shiftKey && event.key === "]") ||
+				(!meta &&
+					event.altKey &&
+					!event.shiftKey &&
+					!isTyping(event.target) &&
+					event.key === "ArrowRight")
+			) {
+				event.preventDefault();
+				navigate(1);
+				return;
+			}
 			if (meta && key === "k") {
 				event.preventDefault();
 				window.dispatchEvent(new Event("coding-tokens:search"));

@@ -125,8 +125,11 @@ export type InspectedTarget =
 export interface SessionWorkspaceSlice {
 	leftSidebarOpen: boolean;
 	leftSidebarDirty: boolean;
+	leftSidebarWidth: number;
 	inspectorOpen: boolean;
+	inspectorWidth: number;
 	inspectorTab: "structured" | "raw";
+	codeWrap: boolean;
 	inspectedTarget: InspectedTarget | null;
 }
 
@@ -186,10 +189,14 @@ export interface AppState {
 	resetSessionFilters: (defaults?: Partial<SessionDetailFilters>) => void;
 	setLeftSidebarOpen: (open: boolean) => void;
 	toggleLeftSidebar: () => void;
+	setLeftSidebarWidth: (width: number) => void;
 	openInspector: (target: InspectedTarget, tab?: "structured" | "raw") => void;
 	closeInspector: () => void;
 	toggleInspector: () => void;
+	setInspectorWidth: (width: number) => void;
 	setInspectorTab: (tab: "structured" | "raw") => void;
+	setCodeWrap: (wrap: boolean) => void;
+	toggleCodeWrap: () => void;
 	applySettingsDefaults: (settings: AppSettings) => void;
 	resetAll: () => void;
 }
@@ -258,11 +265,27 @@ const DEFAULT_SESSION_DETAIL: SessionDetailSlice = {
 	filtersDirty: false,
 };
 
+export const LEFT_SIDEBAR_MIN_WIDTH = 220;
+export const LEFT_SIDEBAR_MAX_WIDTH = 420;
+export const LEFT_SIDEBAR_DEFAULT_WIDTH = 260;
+
+export const INSPECTOR_MIN_WIDTH = 360;
+export const INSPECTOR_MAX_WIDTH = 860;
+export const INSPECTOR_DEFAULT_WIDTH = 440;
+
+function clampWidth(value: number, min: number, max: number): number {
+	if (!Number.isFinite(value)) return min;
+	return Math.min(max, Math.max(min, Math.round(value)));
+}
+
 const DEFAULT_SESSION_WORKSPACE: SessionWorkspaceSlice = {
 	leftSidebarOpen: true,
 	leftSidebarDirty: false,
+	leftSidebarWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
 	inspectorOpen: false,
+	inspectorWidth: INSPECTOR_DEFAULT_WIDTH,
 	inspectorTab: "structured",
+	codeWrap: true,
 	inspectedTarget: null,
 };
 
@@ -507,6 +530,22 @@ export const useAppStore = create<AppState>((set) => ({
 			},
 		})),
 
+	setLeftSidebarWidth: (width) =>
+		set((state) => {
+			const next = clampWidth(
+				width,
+				LEFT_SIDEBAR_MIN_WIDTH,
+				LEFT_SIDEBAR_MAX_WIDTH,
+			);
+			if (state.sessionWorkspace.leftSidebarWidth === next) return state;
+			return {
+				sessionWorkspace: {
+					...state.sessionWorkspace,
+					leftSidebarWidth: next,
+				},
+			};
+		}),
+
 	openInspector: (target, tab = "structured") =>
 		set((state) => ({
 			sessionWorkspace: {
@@ -533,11 +572,39 @@ export const useAppStore = create<AppState>((set) => ({
 			},
 		})),
 
+	setInspectorWidth: (width) =>
+		set((state) => {
+			const next = clampWidth(width, INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH);
+			if (state.sessionWorkspace.inspectorWidth === next) return state;
+			return {
+				sessionWorkspace: {
+					...state.sessionWorkspace,
+					inspectorWidth: next,
+				},
+			};
+		}),
+
 	setInspectorTab: (inspectorTab) =>
 		set((state) => ({
 			sessionWorkspace: {
 				...state.sessionWorkspace,
 				inspectorTab,
+			},
+		})),
+
+	setCodeWrap: (codeWrap) =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				codeWrap,
+			},
+		})),
+
+	toggleCodeWrap: () =>
+		set((state) => ({
+			sessionWorkspace: {
+				...state.sessionWorkspace,
+				codeWrap: !state.sessionWorkspace.codeWrap,
 			},
 		})),
 

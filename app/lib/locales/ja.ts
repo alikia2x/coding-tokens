@@ -23,6 +23,7 @@ export const ja: Record<TranslationKey, string> = {
 	"common.allSessions": "すべてのセッション",
 	"common.apply": "適用",
 	"common.back": "戻る",
+	"common.forward": "進む",
 	"common.cancel": "キャンセル",
 	"common.clear": "クリア",
 	"common.clearField": "{{label}}をクリア",
@@ -600,4 +601,10 @@ export const ja: Record<TranslationKey, string> = {
 	"settings.navLabel": "設定セクション",
 	"nav.toggleSidebar": "ナビゲーションを切替",
 	"common.showMore": "他 {{formatted}} 件を表示",
+	"inspector.wrapLines": "行を折り返す",
+	"turns.loadEarlier": "以前のターンを読み込む",
+	"turns.count": "{{formatted}} ターン",
+	"turns.count_one": "{{formatted}} ターン",
+	"turns.count_other": "{{formatted}} ターン",
+	"turns.range": "ターン {{start}} - {{end}}",
 };

@@ -21,6 +21,7 @@ export const en = {
 	"common.allSessions": "All sessions",
 	"common.apply": "Apply",
 	"common.back": "Back",
+	"common.forward": "Forward",
 	"common.cancel": "Cancel",
 	"common.clear": "Clear",
 	"common.clearField": "Clear {{label}}",
@@ -595,6 +596,12 @@ export const en = {
 	"settings.navLabel": "Settings sections",
 	"nav.toggleSidebar": "Toggle navigation",
 	"common.showMore": "Show {{formatted}} more",
+	"inspector.wrapLines": "Wrap lines",
+	"turns.loadEarlier": "Load earlier turns",
+	"turns.count": "{{formatted}} turns",
+	"turns.count_one": "{{formatted}} turn",
+	"turns.count_other": "{{formatted}} turns",
+	"turns.range": "Turns {{start}} - {{end}}",
 } as const;
 
 export type TranslationKey = keyof typeof en;

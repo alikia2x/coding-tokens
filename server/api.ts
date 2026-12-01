@@ -37,6 +37,12 @@ import {
 } from "./data/session-export";
 import { store } from "./data/store";
 import type { RecordFilters } from "./data/totals";
+import type { StartServerOptions } from "./start";
+
+export type ApiHandlerOptions = Pick<
+	StartServerOptions,
+	"toggleWindowMaximize"
+>;
 
 class ApiValidationError extends Error {
 	readonly status: number;
@@ -436,6 +442,11 @@ function limitParam(url: URL, defaultValue: number, maxValue: number): number {
 	return Math.min(maxValue, value);
 }
 
+function boolFlagParam(url: URL, name: string): boolean {
+	const raw = url.searchParams.get(name)?.trim().toLowerCase();
+	return raw === "1" || raw === "true";
+}
+
 function safeDecodeComponent(raw: string, label: string): string {
 	try {
 		return decodeURIComponent(raw);
@@ -484,7 +495,11 @@ function filtersFrom(url: URL): RecordFilters {
 	};
 }
 
-export async function handleApi(request: Request, url: URL): Promise<Response> {
+export async function handleApi(
+	request: Request,
+	url: URL,
+	options?: ApiHandlerOptions,
+): Promise<Response> {
 	const segments = url.pathname.split("/").filter(Boolean);
 	const resource = segments[1] ?? "";
 	const method = request.method.toUpperCase();
@@ -493,6 +508,19 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 		if (forbidden) return forbidden;
 	}
 	try {
+		if (
+			resource === "window" &&
+			segments.length === 3 &&
+			segments[2] === "toggle-maximize" &&
+			method === "POST"
+		) {
+			options?.toggleWindowMaximize?.();
+			return json({
+				ok: true,
+				supported: Boolean(options?.toggleWindowMaximize),
+			});
+		}
+
 		if (resource === "settings" && method === "GET")
 			return json(store.readSettings());
 
@@ -685,7 +713,8 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 			await store.ensureHydrated();
 			const query = url.searchParams.get("q") ?? "";
 			const limit = limitParam(url, 8, 20);
-			return json(searchPayload(query, limit));
+			const includeInternal = boolFlagParam(url, "includeInternal");
+			return json(searchPayload(query, limit, undefined, { includeInternal }));
 		}
 
 		await store.ensureHydrated();
@@ -1044,7 +1073,12 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 			method === "GET"
 		) {
 			const query = url.searchParams.get("q") ?? "";
-			return json(sessionSearchMatches(query, rangeFrom(url)));
+			const includeInternal = boolFlagParam(url, "includeInternal");
+			return json(
+				sessionSearchMatches(query, rangeFrom(url), undefined, {
+					includeInternal,
+				}),
+			);
 		}
 
 		if (

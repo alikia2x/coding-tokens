@@ -191,10 +191,22 @@ export function useSessionFind({
 			}
 			if (shouldScrollRef.current) {
 				shouldScrollRef.current = false;
-				current.startContainer.parentElement?.scrollIntoView({
-					block: "center",
-					behavior: "smooth",
-				});
+				const target = current.startContainer.parentElement;
+				const viewport = target?.closest<HTMLElement>(
+					"[data-slot='scroll-area']",
+				);
+				if (target && viewport) {
+					const offset =
+						target.getBoundingClientRect().top -
+						viewport.getBoundingClientRect().top +
+						viewport.scrollTop -
+						viewport.clientHeight / 2;
+					if (typeof viewport.scrollTo === "function") {
+						viewport.scrollTo({ top: Math.max(0, offset), behavior: "smooth" });
+					} else {
+						viewport.scrollTop = Math.max(0, offset);
+					}
+				}
 			}
 		}
 

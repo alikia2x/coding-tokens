@@ -266,6 +266,8 @@ export const api = {
 	}> => sendJson("/api/dialog/directory", "POST", {}),
 	revealPath: (targetPath: string): Promise<{ ok: boolean }> =>
 		sendJson("/api/dialog/reveal", "POST", { path: targetPath }),
+	toggleWindowMaximize: (): Promise<{ ok: boolean; supported: boolean }> =>
+		sendJson("/api/window/toggle-maximize", "POST", {}),
 	exportSession: (
 		harness: string,
 		sessionId: string,

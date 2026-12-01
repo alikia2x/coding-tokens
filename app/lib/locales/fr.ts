@@ -23,6 +23,7 @@ export const fr: Record<TranslationKey, string> = {
 	"common.allSessions": "Toutes les sessions",
 	"common.apply": "Appliquer",
 	"common.back": "Retour",
+	"common.forward": "Suivant",
 	"common.cancel": "Annuler",
 	"common.clear": "Effacer",
 	"common.clearField": "Effacer {{label}}",
@@ -600,4 +601,10 @@ export const fr: Record<TranslationKey, string> = {
 	"settings.navLabel": "Sections des paramètres",
 	"nav.toggleSidebar": "Basculer la navigation",
 	"common.showMore": "Afficher {{formatted}} de plus",
+	"inspector.wrapLines": "Retour à la ligne",
+	"turns.loadEarlier": "Charger les tours précédents",
+	"turns.count": "{{formatted}} tours",
+	"turns.count_one": "{{formatted}} tour",
+	"turns.count_other": "{{formatted}} tours",
+	"turns.range": "Tours {{start}} - {{end}}",
 };

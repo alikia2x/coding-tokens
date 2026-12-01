@@ -23,6 +23,7 @@ export const ko: Record<TranslationKey, string> = {
 	"common.allSessions": "모든 세션",
 	"common.apply": "적용",
 	"common.back": "뒤로",
+	"common.forward": "앞으로",
 	"common.cancel": "취소",
 	"common.clear": "지우기",
 	"common.clearField": "{{label}} 지우기",
@@ -595,4 +596,10 @@ export const ko: Record<TranslationKey, string> = {
 	"settings.navLabel": "설정 섹션",
 	"nav.toggleSidebar": "탐색 사이드바 전환",
 	"common.showMore": "나머지 {{formatted}}개 보기",
+	"inspector.wrapLines": "줄 바꿈",
+	"turns.loadEarlier": "이전 턴 불러오기",
+	"turns.count": "턴 {{formatted}}개",
+	"turns.count_one": "턴 {{formatted}}개",
+	"turns.count_other": "턴 {{formatted}}개",
+	"turns.range": "턴 {{start}} - {{end}}",
 };

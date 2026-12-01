@@ -23,6 +23,7 @@ export const zhTW: Record<TranslationKey, string> = {
 	"common.allSessions": "所有工作階段",
 	"common.apply": "套用",
 	"common.back": "返回",
+	"common.forward": "前進",
 	"common.cancel": "取消",
 	"common.clear": "清除",
 	"common.clearField": "清除{{label}}",
@@ -589,4 +590,10 @@ export const zhTW: Record<TranslationKey, string> = {
 	"settings.navLabel": "設定分區",
 	"nav.toggleSidebar": "切換導覽列",
 	"common.showMore": "顯示其餘 {{formatted}} 項",
+	"inspector.wrapLines": "自動換行",
+	"turns.loadEarlier": "載入較早輪次",
+	"turns.count": "{{formatted}} 輪對話",
+	"turns.count_one": "{{formatted}} 輪對話",
+	"turns.count_other": "{{formatted}} 輪對話",
+	"turns.range": "第 {{start}} - {{end}} 輪",
 };

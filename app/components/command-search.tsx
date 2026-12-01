@@ -7,7 +7,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { HarnessDot } from "~/components/harness-badge";
 import { Highlight } from "~/components/highlight";
-import { ModelBrandIcon } from "~/components/model-badge";
 import { Button } from "~/components/ui/button";
 import {
 	Command,
@@ -159,7 +158,7 @@ export function CommandSearch({
 						className="flex items-center gap-2"
 					>
 						<span>{t("common.search")}</span>
-						<kbd className="rounded bg-background/15 px-1 py-0.5 font-mono text-[10px] leading-none">
+						<kbd className="rounded bg-tooltip-foreground/15 px-1 py-0.5 font-mono text-[10px] leading-none">
 							{shortcutLabel}
 						</kbd>
 					</TooltipContent>
@@ -174,7 +173,7 @@ export function CommandSearch({
 			>
 				<DialogContent
 					showCloseButton={false}
-					className="top-[15%] max-w-[640px] translate-y-0 gap-0 overflow-hidden rounded-2xl border border-border bg-popover/95 p-0 shadow-2xl backdrop-blur-md"
+					className="top-[14%] max-w-[640px] translate-y-0 gap-0 overflow-hidden rounded-2xl border border-border bg-popover/95 p-0 shadow-2xl backdrop-blur-md"
 				>
 					<DialogHeader className="sr-only">
 						<DialogTitle>{t("common.search")}</DialogTitle>
@@ -314,7 +313,6 @@ export function CommandSearch({
 											}
 											className="rounded-lg py-2"
 										>
-											<ModelBrandIcon model={model.model} />
 											<div className="min-w-0 flex-1 truncate text-[13px] font-medium">
 												<Highlight text={model.model} terms={parsed.terms} />
 											</div>
@@ -379,7 +377,7 @@ export function CommandSearch({
 										className={cn(
 											"rounded-md px-2 py-1 text-[11.5px] transition-colors",
 											category === item.id
-												? "bg-active-surface font-medium text-foreground"
+												? "bg-tab-active font-medium text-foreground ring-1 ring-border shadow-xs"
 												: "text-muted-foreground hover:bg-hover hover:text-foreground",
 										)}
 									>
