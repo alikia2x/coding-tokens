@@ -1,6 +1,5 @@
 import {
 	type AppLocale,
-	type ExploreBucketSetting,
 	SESSION_DETAIL_LEVELS,
 	type SessionContentWidth,
 } from "@shared/types";
@@ -626,29 +625,6 @@ export function SettingsPage() {
 							<SelectItem value="tokens">{t("metric.tokens")}</SelectItem>
 							<SelectItem value="requests">{t("metric.requests")}</SelectItem>
 							<SelectItem value="sessions">{t("common.sessions")}</SelectItem>
-						</SelectContent>
-					</Select>
-				),
-			},
-			{
-				id: "explore-bucket",
-				label: t("explore.interval"),
-				control: (
-					<Select
-						value={settings.exploreBucket ?? "auto"}
-						onValueChange={(value) =>
-							update({ exploreBucket: value as ExploreBucketSetting })
-						}
-					>
-						<SelectTrigger size="sm" className="w-[172px] text-[12px]">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent align="end">
-							<SelectItem value="auto">{t("explore.bucketAuto")}</SelectItem>
-							<SelectItem value="hour">{t("interval.hour")}</SelectItem>
-							<SelectItem value="day">{t("interval.day")}</SelectItem>
-							<SelectItem value="week">{t("interval.week")}</SelectItem>
-							<SelectItem value="month">{t("interval.month")}</SelectItem>
 						</SelectContent>
 					</Select>
 				),

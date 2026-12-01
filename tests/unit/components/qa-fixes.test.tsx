@@ -611,7 +611,7 @@ describe("QA Review Regression & Wiring Suite", () => {
 		).toBeNull();
 	});
 
-	test("SettingsPage search, tab switching, sessionContentWidth, exploreBucket, and Shortcuts tab work end-to-end", async () => {
+	test("SettingsPage search, tab switching, sessionContentWidth, and Shortcuts tab work end-to-end", async () => {
 		const savedPatches: Partial<AppSettings>[] = [];
 		let currentSettings: AppSettings = { ...DEFAULT_SETTINGS };
 
@@ -699,13 +699,16 @@ describe("QA Review Regression & Wiring Suite", () => {
 			true,
 		);
 
-		// Explore & pricing tab -> shows Auto bucket default
+		// Explore & pricing tab -> shows Mode/Metric/Chart and omits removed Interval/Auto setting
 		const exploreTab = Array.from(
 			container.querySelectorAll("nav button"),
 		).find((b) => b.textContent?.includes("Explore & pricing"));
 		click(exploreTab);
 		await sleep(30);
-		expect(container.textContent).toContain("Auto");
+		expect(container.textContent).toContain("Mode");
+		expect(container.textContent).toContain("Metric");
+		expect(container.textContent).not.toContain("Interval");
+		expect(container.textContent).not.toContain("Auto (by range)");
 
 		// Shortcuts tab -> renders shortcut groups
 		const shortcutsTab = Array.from(
@@ -966,19 +969,42 @@ describe("QA Review Regression & Wiring Suite", () => {
 		expect(container.textContent).toContain("mapped-model");
 	});
 
-	test("ExplorePage clears ?bucket=day override and requests bucket=auto on range change", async () => {
+	test("ExplorePage interval selector excludes Auto and auto-adjusts on range change even when legacy settings.exploreBucket is day", async () => {
 		const exploreUrls: string[] = [];
+		const legacySettings: AppSettings = {
+			...DEFAULT_SETTINGS,
+			exploreBucket: "day",
+		};
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const url = typeof input === "string" ? input : input.toString();
 			if (url.includes("/api/explore")) {
 				exploreUrls.push(url);
+				const parsed = new URL(url, "http://localhost");
+				const explicitBucket = parsed.searchParams.get("bucket");
+				const fromParam = parsed.searchParams.get("from");
+				const untilParam = parsed.searchParams.get("until");
+				const spanMs =
+					fromParam && untilParam
+						? Number(untilParam) - Number(fromParam)
+						: null;
+				const autoBucket =
+					explicitBucket === "hour" ||
+					explicitBucket === "day" ||
+					explicitBucket === "week" ||
+					explicitBucket === "month"
+						? explicitBucket
+						: !fromParam && !untilParam
+							? "month"
+							: spanMs !== null && spanMs <= 2 * 24 * 60 * 60 * 1000
+								? "hour"
+								: "day";
 				const payload: ExplorePayload = {
-					from: null,
-					until: null,
+					from: fromParam ? Number(fromParam) : null,
+					until: untilParam ? Number(untilParam) : null,
 					mode: "time",
 					metric: "cost",
 					dimension: "model",
-					bucket: url.includes("bucket=day") ? "day" : "hour",
+					bucket: autoBucket,
 					breakdown: "harness",
 					series: [],
 					rows: [],
@@ -992,7 +1018,7 @@ describe("QA Review Regression & Wiring Suite", () => {
 				});
 			}
 			if (url.includes("/api/settings")) {
-				return new Response(JSON.stringify(DEFAULT_SETTINGS), {
+				return new Response(JSON.stringify(legacySettings), {
 					status: 200,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -1045,9 +1071,53 @@ describe("QA Review Regression & Wiring Suite", () => {
 		await sleep(60);
 
 		expect(exploreUrls.some((u) => u.includes("bucket=day"))).toBe(true);
-		const countBefore = exploreUrls.length;
 
-		// Open TimeRangePicker and select "Today"
+		const intervalTrigger = container.querySelector(
+			"button[aria-label='Interval']",
+		);
+		expect(intervalTrigger).not.toBeNull();
+		expect(intervalTrigger?.textContent).toContain("Day");
+
+		// Open Interval Select and verify ONLY hour, day, week, month are present (no Auto)
+		intervalTrigger?.dispatchEvent(
+			new win.PointerEvent("pointerdown", {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				ctrlKey: false,
+				pointerType: "mouse",
+			}) as unknown as Event,
+		);
+		await sleep(40);
+		if (document.body.querySelectorAll("[role='option']").length === 0) {
+			pressKey(intervalTrigger as EventTarget, "Enter");
+			await sleep(40);
+		}
+		const options = Array.from(
+			document.body.querySelectorAll("[role='option']"),
+		);
+		expect(options.map((el) => el.textContent?.trim())).toEqual([
+			"Hour",
+			"Day",
+			"Week",
+			"Month",
+		]);
+		expect(
+			options.some((opt) => opt.textContent?.toLowerCase().includes("auto")),
+		).toBe(false);
+
+		// Pick "Week" manually -> mirrors ?bucket=week and requests bucket=week for current range
+		const weekOption = options.find((el) => el.textContent?.trim() === "Week");
+		expect(weekOption).toBeDefined();
+		click(weekOption);
+		await sleep(60);
+		expect(latestSearch).toContain("bucket=week");
+		expect(exploreUrls.at(-1)).toContain("bucket=week");
+		expect(intervalTrigger?.textContent).toContain("Week");
+
+		const countBeforeToday = exploreUrls.length;
+
+		// Open TimeRangePicker and select "Today" -> must clear ?bucket=day, ignore legacy settings.exploreBucket="day", and show Hour
 		const pickerTrigger = container.querySelector("[data-range-picker]");
 		expect(pickerTrigger).not.toBeNull();
 		click(pickerTrigger);
@@ -1060,13 +1130,35 @@ describe("QA Review Regression & Wiring Suite", () => {
 		click(presetToday);
 		await sleep(80);
 
-		const urlsAfterRangeChange = exploreUrls.slice(countBefore);
-		expect(urlsAfterRangeChange.length).toBeGreaterThan(0);
-		for (const url of urlsAfterRangeChange) {
-			expect(url).not.toContain("bucket=day");
+		const urlsAfterToday = exploreUrls.slice(countBeforeToday);
+		expect(urlsAfterToday.length).toBeGreaterThan(0);
+		for (const url of urlsAfterToday) {
+			expect(url).not.toContain("bucket=");
 		}
 		expect(latestSearch).toContain("range=today");
 		expect(latestSearch).not.toContain("bucket=");
+		expect(intervalTrigger?.textContent).toContain("Hour");
+
+		const countBeforeAll = exploreUrls.length;
+
+		// Switch range to "All time" -> must also request auto bucket (no bucket=) and update displayed interval to Month
+		click(container.querySelector("[data-range-picker]"));
+		await sleep(40);
+		const presetAll = Array.from(document.body.querySelectorAll("button")).find(
+			(b) => b.textContent?.trim() === "All time",
+		);
+		expect(presetAll).toBeDefined();
+		click(presetAll);
+		await sleep(80);
+
+		const urlsAfterAll = exploreUrls.slice(countBeforeAll);
+		expect(urlsAfterAll.length).toBeGreaterThan(0);
+		for (const url of urlsAfterAll) {
+			expect(url).not.toContain("bucket=");
+		}
+		expect(latestSearch).toContain("range=all");
+		expect(latestSearch).not.toContain("bucket=");
+		expect(intervalTrigger?.textContent).toContain("Month");
 	});
 
 	test("OverviewPage keeps session count single-line and ContributionHeatmap cells have no resting border ring", async () => {

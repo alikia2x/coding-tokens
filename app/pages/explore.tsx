@@ -287,9 +287,7 @@ export function ExplorePage() {
 	const bucketOverride: Bucket | undefined =
 		bucketSelection?.signature === rangeSignature
 			? bucketSelection.unit
-			: settings.exploreBucket && settings.exploreBucket !== "auto"
-				? (settings.exploreBucket as Bucket)
-				: undefined;
+			: undefined;
 	const breakdown = (storeExplore.breakdown ?? settings.exploreBreakdown) as
 		| Dimension
 		| "none";
@@ -622,19 +620,13 @@ export function ExplorePage() {
 							<Select
 								value={displayBucket}
 								onValueChange={(value) => {
+									if (!isExploreBucket(value)) return;
+									setExploreBucketSelection({
+										signature: rangeSignature,
+										unit: value,
+									});
 									const next = new URLSearchParams(searchParams);
-									if (value === "auto") {
-										setExploreBucketSelection(null);
-										next.delete("bucket");
-									} else if (isExploreBucket(value)) {
-										setExploreBucketSelection({
-											signature: rangeSignature,
-											unit: value,
-										});
-										next.set("bucket", value);
-									} else {
-										return;
-									}
+									next.set("bucket", value);
 									ownSyncRef.current = next.toString();
 									setSearchParams(next, { replace: true });
 								}}
@@ -650,9 +642,6 @@ export function ExplorePage() {
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="start">
-									<SelectItem value="auto">
-										{t("explore.bucketAuto")}
-									</SelectItem>
 									<SelectItem value="hour">{t("interval.hour")}</SelectItem>
 									<SelectItem value="day">{t("interval.day")}</SelectItem>
 									<SelectItem value="week">{t("interval.week")}</SelectItem>
