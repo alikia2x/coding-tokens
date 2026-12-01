@@ -65,6 +65,7 @@ export const de: Record<TranslationKey, string> = {
 	"common.totalValue": "Gesamt {{value}}",
 	"common.trend": "Verlauf",
 	"common.tryAgain": "Erneut versuchen",
+	"common.justNow": "gerade eben",
 	"common.updated": "Aktualisiert",
 	"count.activeModels": "{{formatted}} aktive Modelle",
 	"count.activeModels_one": "{{formatted}} aktives Modell",

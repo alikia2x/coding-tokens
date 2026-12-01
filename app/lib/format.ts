@@ -4,6 +4,7 @@ export interface RangeTextFormatter {
 	all: string;
 	fromDate: (date: string) => string;
 	untilDate: (date: string) => string;
+	justNow?: string;
 }
 
 let activeLocale: string | undefined;
@@ -11,6 +12,7 @@ let activeRangeFormatter: RangeTextFormatter = {
 	all: "All time",
 	fromDate: (date) => `From ${date}`,
 	untilDate: (date) => `Until ${date}`,
+	justNow: "just now",
 };
 
 export function setFormatLocale(
@@ -184,7 +186,9 @@ export function formatSmartDate(
 		const relative = new Intl.RelativeTimeFormat(activeLocale, {
 			numeric: "auto",
 		});
-		if (delta < 60_000) return relative.format(0, "second");
+		if (delta < 60_000) {
+			return activeRangeFormatter.justNow ?? relative.format(0, "second");
+		}
 		const minutes = Math.floor(delta / 60_000);
 		if (minutes < 60) return relative.format(-minutes, "minute");
 		const hours = Math.floor(minutes / 60);

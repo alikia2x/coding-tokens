@@ -65,6 +65,7 @@ export const zhTW: Record<TranslationKey, string> = {
 	"common.totalValue": "合計 {{value}}",
 	"common.trend": "趨勢",
 	"common.tryAgain": "重試",
+	"common.justNow": "剛剛",
 	"common.updated": "更新於",
 	"count.activeModels": "{{formatted}} 個活躍模型",
 	"count.activeModels_one": "{{formatted}} 個活躍模型",

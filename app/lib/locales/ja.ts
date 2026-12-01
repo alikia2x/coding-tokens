@@ -65,6 +65,7 @@ export const ja: Record<TranslationKey, string> = {
 	"common.totalValue": "合計 {{value}}",
 	"common.trend": "推移",
 	"common.tryAgain": "再試行",
+	"common.justNow": "たった今",
 	"common.updated": "更新:",
 	"count.activeModels": "{{formatted}} 個のアクティブモデル",
 	"count.activeModels_one": "{{formatted}} 個のアクティブモデル",

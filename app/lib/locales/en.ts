@@ -63,6 +63,7 @@ export const en = {
 	"common.totalValue": "Total {{value}}",
 	"common.trend": "Trend",
 	"common.tryAgain": "Try again",
+	"common.justNow": "just now",
 	"common.updated": "Updated",
 	"count.activeModels": "{{formatted}} models with activity",
 	"count.activeModels_one": "{{formatted}} model with activity",

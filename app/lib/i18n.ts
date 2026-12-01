@@ -102,6 +102,7 @@ function syncFormatLocale(locale: AppLocale): void {
 		all: fixedT("range.all"),
 		fromDate: (date) => fixedT("range.fromDate", { date }),
 		untilDate: (date) => fixedT("range.untilDate", { date }),
+		justNow: fixedT("common.justNow"),
 	});
 }
 

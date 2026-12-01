@@ -65,6 +65,7 @@ export const ko: Record<TranslationKey, string> = {
 	"common.totalValue": "합계 {{value}}",
 	"common.trend": "추세",
 	"common.tryAgain": "다시 시도",
+	"common.justNow": "방금",
 	"common.updated": "업데이트:",
 	"count.activeModels": "활성 모델 {{formatted}}개",
 	"count.activeModels_one": "활성 모델 {{formatted}}개",

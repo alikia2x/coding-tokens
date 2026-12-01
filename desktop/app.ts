@@ -99,6 +99,9 @@ const { server, port } = startServer({
 	},
 });
 
+const MIN_WINDOW_WIDTH = 920;
+const MIN_WINDOW_HEIGHT = 620;
+
 mainWindow = new BrowserWindow({
 	title: "Coding Tokens",
 	url: `http://127.0.0.1:${port}`,
@@ -108,6 +111,29 @@ mainWindow = new BrowserWindow({
 	},
 	titleBarStyle: isMac ? "hiddenInset" : "default",
 	trafficLightOffset: isMac ? { x: 14, y: 5 } : undefined,
+});
+
+let clampingResize = false;
+mainWindow.on("resize", (event) => {
+	if (clampingResize || !mainWindow) return;
+	const data = (
+		event as { data?: { width?: number; height?: number } } | undefined
+	)?.data;
+	const width = data?.width;
+	const height = data?.height;
+	if (typeof width !== "number" || typeof height !== "number") return;
+	if (width >= MIN_WINDOW_WIDTH && height >= MIN_WINDOW_HEIGHT) return;
+	clampingResize = true;
+	try {
+		mainWindow.setSize(
+			Math.max(MIN_WINDOW_WIDTH, width),
+			Math.max(MIN_WINDOW_HEIGHT, height),
+		);
+	} finally {
+		setTimeout(() => {
+			clampingResize = false;
+		}, 16);
+	}
 });
 
 let serverStopped = false;

@@ -65,6 +65,7 @@ export const zhCN: Record<TranslationKey, string> = {
 	"common.totalValue": "合计 {{value}}",
 	"common.trend": "趋势",
 	"common.tryAgain": "重试",
+	"common.justNow": "刚刚",
 	"common.updated": "更新于",
 	"count.activeModels": "{{formatted}} 个活跃模型",
 	"count.activeModels_one": "{{formatted}} 个活跃模型",
