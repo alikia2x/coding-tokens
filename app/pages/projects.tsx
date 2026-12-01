@@ -9,7 +9,7 @@ import { HarnessDotCluster } from "~/components/harness-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
-import { Badge } from "~/components/ui/badge";
+import { formatDisplayPath } from "~/components/tool-renderers";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -150,10 +150,18 @@ export function ProjectsPage() {
 		});
 	}
 
+	function onHeaderSort(key: ProjectSortKey): void {
+		if (sort.key === key) {
+			toggleSortDirection();
+		} else {
+			onSortKeyChange(key);
+		}
+	}
+
 	const isInitialLoading = projects.isLoading && !projects.data;
 
 	return (
-		<PageContainer className="page-enter">
+		<PageContainer className="page-enter max-w-[1160px]">
 			<SectionHeading
 				title={
 					<span className="text-[22px] font-semibold tracking-[-0.025em]">
@@ -161,12 +169,12 @@ export function ProjectsPage() {
 					</span>
 				}
 				description={
-					<Badge variant="subtle" className="mt-1">
+					<span className="mt-0.5 inline-block text-[12.5px] text-muted-foreground">
 						{t("count.activeProjects", {
 							count: rows.length,
 							formatted: formatNumber(rows.length),
 						})}
-					</Badge>
+					</span>
 				}
 			/>
 
@@ -185,14 +193,14 @@ export function ProjectsPage() {
 				]}
 			/>
 
-			<div className="mt-4 flex flex-wrap items-center gap-2">
-				<div className="relative min-w-[220px] flex-1">
+			<div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+				<div className="relative w-full sm:w-80 md:w-96">
 					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("projects.search")}
-						className="pl-8.5 pr-8 text-[12.5px]"
+						className="h-8.5 rounded-xl border-0 bg-surface/85 pl-8.5 pr-8 text-[12.5px] shadow-none"
 						data-search-input
 					/>
 					{query ? (
@@ -212,11 +220,11 @@ export function ProjectsPage() {
 					) : null}
 				</div>
 
-				<div className="flex items-center gap-1">
+				<div className="flex items-center gap-0.5 rounded-lg bg-surface/80 p-0.5">
 					<Select value={sort.key} onValueChange={onSortKeyChange}>
 						<SelectTrigger
 							size="sm"
-							className="h-8.5 min-w-28 text-[12px]"
+							className="h-7 min-w-28 rounded-md border-0 bg-transparent px-2 text-[12px] shadow-none hover:bg-hover"
 							aria-label={t("common.sortBy")}
 						>
 							<SelectValue />
@@ -234,8 +242,9 @@ export function ProjectsPage() {
 						<TooltipTrigger asChild>
 							<Button
 								type="button"
-								variant="subtle"
-								size="icon-sm"
+								variant="ghost"
+								size="icon-xs"
+								className="size-7 text-muted-foreground hover:text-foreground"
 								onClick={toggleSortDirection}
 								aria-label={
 									sort.direction === "asc"
@@ -281,14 +290,45 @@ export function ProjectsPage() {
 			)}
 			{!isInitialLoading && rows.length > 0 && (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(200px,1.5fr)_110px_76px_76px_88px_130px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
-						<span>{t("common.project")}</span>
+					<div className="hidden grid-cols-[minmax(200px,1.25fr)_88px_64px_72px_84px_116px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
+						<ColumnSortButton
+							label={t("common.project")}
+							active={sort.key === "name"}
+							direction={sort.direction}
+							align="left"
+							onClick={() => onHeaderSort("name")}
+						/>
 						<span>{t("common.harnesses")}</span>
-						<span className="text-right">{t("common.sessions")}</span>
-						<span className="text-right">{t("metric.requests")}</span>
-						<span className="text-right">{t("metric.tokens")}</span>
-						<span className="text-right">{t("metric.cost")}</span>
-						<span className="text-right">{t("common.last")}</span>
+						<ColumnSortButton
+							label={t("common.sessions")}
+							active={sort.key === "sessions"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("sessions")}
+						/>
+						<ColumnSortButton
+							label={t("metric.requests")}
+							active={sort.key === "requests"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("requests")}
+						/>
+						<ColumnSortButton
+							label={t("metric.tokens")}
+							active={sort.key === "tokens"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("tokens")}
+						/>
+						<ColumnSortButton
+							label={t("metric.cost")}
+							active={sort.key === "cost"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("cost")}
+						/>
+						<ColumnSortButton
+							label={t("common.last")}
+							active={(sort.key as string) === "recent"}
+							direction={sort.direction}
+							onClick={() => onHeaderSort("recent" as ProjectSortKey)}
+						/>
 						<span className="text-right">{t("common.trend")}</span>
 					</div>
 					<div className="-mx-3 mt-1 space-y-0.5">
@@ -303,7 +343,7 @@ export function ProjectsPage() {
 									to={sessionsPath(range, {
 										project: row.cwd ?? UNKNOWN_PROJECT_KEY,
 									})}
-									className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 lg:grid-cols-[minmax(200px,1.5fr)_110px_76px_76px_88px_130px_72px_96px]"
+									className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 lg:grid-cols-[minmax(200px,1.25fr)_88px_64px_72px_84px_116px_72px_96px]"
 								>
 									<div className="min-w-0">
 										<div className="truncate font-medium text-foreground">
@@ -311,7 +351,7 @@ export function ProjectsPage() {
 										</div>
 										{row.cwd ? (
 											<div className="truncate font-mono text-[10.5px] text-muted-foreground">
-												{row.cwd}
+												{formatDisplayPath(row.cwd)}
 											</div>
 										) : null}
 									</div>
@@ -334,9 +374,9 @@ export function ProjectsPage() {
 										<div className="text-[12.5px] font-medium tabular">
 											{formatCost(row.totals.costUsd)}
 										</div>
-										<div className="ml-auto mt-1 h-1 w-24 overflow-hidden rounded-full bg-muted/90 max-lg:hidden">
+										<div className="ml-auto mt-1 h-[2.5px] w-20 overflow-hidden rounded-full bg-border/50 max-lg:hidden">
 											<div
-												className="h-full rounded-full bg-chart-1/80 transition-[width] duration-300"
+												className="h-full rounded-full bg-chart-1/65 transition-[width] duration-300"
 												style={{ width: `${shareWidth}%` }}
 											/>
 										</div>
@@ -358,5 +398,40 @@ export function ProjectsPage() {
 				</div>
 			)}
 		</PageContainer>
+	);
+}
+
+function ColumnSortButton({
+	label,
+	active,
+	direction,
+	align = "right",
+	onClick,
+}: {
+	label: string;
+	active: boolean;
+	direction: "asc" | "desc";
+	align?: "left" | "right";
+	onClick: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			className={
+				align === "right"
+					? "ml-auto inline-flex items-center gap-1 transition-colors hover:text-foreground"
+					: "inline-flex items-center gap-1 transition-colors hover:text-foreground"
+			}
+		>
+			<span className={active ? "text-foreground" : undefined}>{label}</span>
+			{active ? (
+				direction === "asc" ? (
+					<ArrowUp className="size-3 text-foreground" />
+				) : (
+					<ArrowDown className="size-3 text-foreground" />
+				)
+			) : null}
+		</button>
 	);
 }

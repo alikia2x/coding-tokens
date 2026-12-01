@@ -118,7 +118,17 @@ export function SettingsPage() {
 	const scrollToSection = (id: SettingsSectionId) => {
 		setActiveNav(id);
 		const el = document.getElementById(`settings-${id}`);
-		el?.scrollIntoView({ behavior: "smooth", block: "start" });
+		const viewport = el?.closest<HTMLElement>("[data-slot='scroll-area']");
+		if (!el || !viewport) return;
+		const offset =
+			el.getBoundingClientRect().top -
+			viewport.getBoundingClientRect().top +
+			viewport.scrollTop;
+		if (typeof viewport.scrollTo === "function") {
+			viewport.scrollTo({ top: Math.max(0, offset - 16), behavior: "smooth" });
+		} else {
+			viewport.scrollTop = Math.max(0, offset - 16);
+		}
 	};
 
 	const concurrencyValue =
@@ -676,7 +686,7 @@ function SettingRow({
 	children: ReactNode;
 }) {
 	return (
-		<div className="-mx-2.5 flex flex-wrap items-center justify-between gap-4 rounded-xl px-2.5 py-3 transition-colors hover:bg-hover/55">
+		<div className="-mx-2.5 flex flex-wrap items-center justify-between gap-4 rounded-xl px-2.5 py-2.5 transition-colors duration-150 hover:bg-hover/45">
 			<div className="min-w-0 flex-1">
 				<div className="text-[13px] font-medium text-foreground">{label}</div>
 				{description ? (

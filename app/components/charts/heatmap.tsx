@@ -188,7 +188,7 @@ export function ContributionHeatmap({
 									key={day.date}
 									// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-focusable heatmap day cell
 									tabIndex={0}
-									className="aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-100 hover:z-10 hover:scale-115 hover:ring-1 hover:ring-foreground/60 focus-visible:z-10 focus-visible:scale-115 focus-visible:ring-1 focus-visible:ring-foreground"
+									className="aspect-square w-full rounded-[3px] ring-1 ring-inset ring-foreground/[0.045] transition-[transform,box-shadow] duration-100 hover:z-10 hover:scale-115 hover:ring-foreground/60 focus-visible:z-10 focus-visible:scale-115 focus-visible:ring-foreground"
 									style={{ background: color(day) }}
 									onMouseEnter={() => setHovered(day)}
 									onMouseLeave={() => setHovered(null)}

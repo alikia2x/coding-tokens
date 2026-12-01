@@ -6,7 +6,6 @@ import { Link } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { HarnessDot } from "~/components/harness-badge";
 import { Highlight } from "~/components/highlight";
-import { ModelBrandIcon } from "~/components/model-badge";
 import { SessionRoleBadge } from "~/components/session-role-badge";
 import { formatCompactSubagentTitle } from "~/components/tool-renderers";
 import { Badge } from "~/components/ui/badge";
@@ -33,6 +32,7 @@ const SessionRow = memo(function SessionRow({
 	terms,
 	childrenSessions = EMPTY_CHILDREN,
 	defaultChildrenOpen = false,
+	showProject = true,
 	nested = false,
 }: {
 	session: SessionSummary;
@@ -40,6 +40,7 @@ const SessionRow = memo(function SessionRow({
 	terms: string[];
 	childrenSessions?: SessionSummary[];
 	defaultChildrenOpen?: boolean;
+	showProject?: boolean;
 	nested?: boolean;
 }) {
 	const t = useT();
@@ -70,12 +71,6 @@ const SessionRow = memo(function SessionRow({
 				)}
 			>
 				<HarnessDot harness={session.harness} />
-				{session.isLive ? (
-					<span
-						className="size-1.5 shrink-0 rounded-full bg-success"
-						title={t("session.live")}
-					/>
-				) : null}
 				<div className="min-w-0 flex-1">
 					<Link to={sessionTo} className="flex min-w-0 items-center gap-2">
 						<span
@@ -117,17 +112,16 @@ const SessionRow = memo(function SessionRow({
 						)}
 					</Link>
 					<div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-						<Link
-							to={sessionTo}
-							className="truncate transition-colors hover:text-foreground"
-						>
-							{localizeLabel(t, session.projectName)}
-						</Link>
+						{showProject ? (
+							<Link
+								to={sessionTo}
+								className="truncate transition-colors hover:text-foreground"
+							>
+								{localizeLabel(t, session.projectName)}
+							</Link>
+						) : null}
 						{modelSummary ? (
-							<span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-								<ModelBrandIcon model={session.models[0]} className="size-3" />
-								<span className="truncate">{modelSummary}</span>
-							</span>
+							<span className="min-w-0 truncate">{modelSummary}</span>
 						) : null}
 						<span>{formatSmartDate(session.lastActivityAt)}</span>
 						{hasChildren ? (
@@ -181,7 +175,13 @@ const SessionRow = memo(function SessionRow({
 			{isChildrenExpanded ? (
 				<div className="ml-6 mt-0.5 space-y-0.5 border-l border-border/50 pl-3">
 					{childrenSessions.map((child) => (
-						<SessionRow key={child.key} session={child} terms={terms} nested />
+						<SessionRow
+							key={child.key}
+							session={child}
+							terms={terms}
+							showProject={false}
+							nested
+						/>
 					))}
 				</div>
 			) : null}
@@ -197,7 +197,11 @@ function buildTopLevelRows(
 	topRows: SessionSummary[];
 	nestedChildrenFor: (session: SessionSummary) => SessionSummary[];
 } {
-	if (!childrenByParentKey || childrenByParentKey.size === 0) {
+	if (
+		!includeInternal ||
+		!childrenByParentKey ||
+		childrenByParentKey.size === 0
+	) {
 		return {
 			topRows: rows,
 			nestedChildrenFor: () => EMPTY_CHILDREN,
@@ -206,19 +210,15 @@ function buildTopLevelRows(
 
 	const rowKeySet = new Set(rows.map((row) => row.key));
 	const hiddenChildKeys = new Set<string>();
-	if (includeInternal) {
-		for (const row of rows) {
-			if (!row.parentSessionId) continue;
-			const parentKey = `${row.harness}:${row.parentSessionId}`;
-			if (rowKeySet.has(parentKey)) {
-				hiddenChildKeys.add(row.key);
-			}
+	for (const row of rows) {
+		if (!row.parentSessionId) continue;
+		const parentKey = `${row.harness}:${row.parentSessionId}`;
+		if (rowKeySet.has(parentKey)) {
+			hiddenChildKeys.add(row.key);
 		}
 	}
 
-	const topRows = includeInternal
-		? rows.filter((row) => !hiddenChildKeys.has(row.key))
-		: rows;
+	const topRows = rows.filter((row) => !hiddenChildKeys.has(row.key));
 
 	return {
 		topRows,
@@ -274,7 +274,8 @@ function ExpandedGroupRows({
 					snippet={snippets[session.key]}
 					terms={terms}
 					childrenSessions={nestedChildrenFor(session)}
-					defaultChildrenOpen={includeInternal}
+					defaultChildrenOpen={false}
+					showProject={false}
 				/>
 			))}
 			{hasMore ? <div ref={sentinelRef} className="h-px" /> : null}
@@ -387,7 +388,7 @@ export function SessionList({
 							snippet={snippets[session.key]}
 							terms={terms}
 							childrenSessions={flatNestedChildrenFor(session)}
-							defaultChildrenOpen={includeInternal}
+							defaultChildrenOpen={false}
 						/>
 					))}
 				</div>

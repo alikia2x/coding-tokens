@@ -1,6 +1,6 @@
 import type { UsageBucket } from "@shared/types";
 import { Check, ChevronDown } from "lucide-react";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import {
 	Bar,
 	BarChart,
@@ -35,8 +35,12 @@ import { useT } from "~/lib/i18n";
 
 export type UsageMetric = "tokens" | "cost";
 
-const CHART_MARGIN = { top: 8, right: 12, left: 0, bottom: 0 };
-const TOOLTIP_CURSOR = { fill: "var(--hover)", fillOpacity: 0.65, radius: 4 };
+const CHART_MARGIN = { top: 8, right: 12, left: 0, bottom: 2 };
+const TOOLTIP_CURSOR = {
+	fill: "var(--active-surface)",
+	fillOpacity: 0.45,
+	radius: 4,
+};
 
 const tokenSeries = [
 	{ key: "inputTokens", label: "metric.input", color: tokenColors.input },
@@ -142,16 +146,18 @@ function CostTooltip({
 	const data = payload?.[0]?.payload;
 	if (!active || !data) return null;
 	return (
-		<div className="min-w-40 rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-md">
+		<div className="min-w-44 rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-md">
 			<div className="flex items-baseline justify-between gap-6">
 				<span className="text-[11.5px] font-semibold">{data.tooltipLabel}</span>
 				<span className="text-[12px] font-semibold tabular">
 					{formatCost(data.costUsd)}
 				</span>
 			</div>
-			<div className="mt-1.5 flex items-center justify-between gap-4 text-[11px]">
+			<div className="mt-2 flex items-center justify-between gap-4 rounded-lg bg-surface/80 px-2 py-1 text-[11px]">
 				<span className="text-muted-foreground">{t("metric.requests")}</span>
-				<span className="tabular">{formatNumber(data.requests)}</span>
+				<span className="font-medium tabular">
+					{formatNumber(data.requests)}
+				</span>
 			</div>
 		</div>
 	);
@@ -176,6 +182,7 @@ export function UsageChart({
 }) {
 	const t = useT();
 	const { code } = useDateLocale();
+	const gradientPrefix = useId().replace(/:/g, "");
 	const data = useMemo(
 		() => buckets.map((bucket) => pointOf(bucket, unit, code)),
 		[buckets, unit, code],
@@ -264,6 +271,47 @@ export function UsageChart({
 				<div className="mt-4 min-h-[270px] flex-1">
 					<ResponsiveContainer width="100%" height="100%">
 						<BarChart data={data} margin={CHART_MARGIN}>
+							<defs>
+								{tokenSeries.map((series) => (
+									<linearGradient
+										key={series.key}
+										id={`${gradientPrefix}-${series.key}`}
+										x1="0"
+										y1="0"
+										x2="0"
+										y2="1"
+									>
+										<stop
+											offset="0%"
+											stopColor={series.color}
+											stopOpacity={0.96}
+										/>
+										<stop
+											offset="100%"
+											stopColor={series.color}
+											stopOpacity={0.72}
+										/>
+									</linearGradient>
+								))}
+								<linearGradient
+									id={`${gradientPrefix}-costUsd`}
+									x1="0"
+									y1="0"
+									x2="0"
+									y2="1"
+								>
+									<stop
+										offset="0%"
+										stopColor="var(--chart-1)"
+										stopOpacity={0.96}
+									/>
+									<stop
+										offset="100%"
+										stopColor="var(--chart-1)"
+										stopOpacity={0.68}
+									/>
+								</linearGradient>
+							</defs>
 							<CartesianGrid
 								vertical={false}
 								stroke="var(--chart-grid)"
@@ -276,12 +324,14 @@ export function UsageChart({
 								tickLine={false}
 								minTickGap={40}
 								interval="preserveStartEnd"
-								tickMargin={8}
+								tickMargin={10}
+								tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 							/>
 							<YAxis
 								axisLine={false}
 								tickLine={false}
-								width={metric === "cost" ? 54 : 46}
+								width={metric === "cost" ? 56 : 48}
+								tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 								tickFormatter={(value: number) =>
 									metric === "cost"
 										? formatCostAxis(value)
@@ -301,7 +351,7 @@ export function UsageChart({
 										key={series.key}
 										dataKey={series.key}
 										stackId="tokens"
-										fill={series.color}
+										fill={`url(#${gradientPrefix}-${series.key})`}
 										radius={index === tokenSeries.length - 1 ? [4, 4, 0, 0] : 0}
 										isAnimationActive={false}
 										maxBarSize={28}
@@ -310,7 +360,7 @@ export function UsageChart({
 							) : (
 								<Bar
 									dataKey="costUsd"
-									fill="var(--chart-1)"
+									fill={`url(#${gradientPrefix}-costUsd)`}
 									radius={[4, 4, 0, 0]}
 									isAnimationActive={false}
 									maxBarSize={28}

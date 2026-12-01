@@ -14,7 +14,6 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { HarnessDot } from "~/components/harness-badge";
-import { ModelBrandIcon } from "~/components/model-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
@@ -102,7 +101,7 @@ export function HarnessesPage() {
 	}
 
 	return (
-		<PageContainer className="page-enter">
+		<PageContainer className="page-enter max-w-[1160px]">
 			<SectionHeading
 				title={
 					<span className="text-[22px] font-semibold tracking-[-0.025em]">
@@ -132,13 +131,13 @@ export function HarnessesPage() {
 				]}
 			/>
 			<div className="mt-4">
-				<div className="relative">
+				<div className="relative w-full sm:w-80 md:w-96">
 					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("harnesses.search")}
-						className="pl-8.5 pr-8 text-[12.5px]"
+						className="h-8.5 rounded-xl border-0 bg-surface/85 pl-8.5 pr-8 text-[12.5px] shadow-none"
 						data-search-input
 					/>
 					{query ? (
@@ -173,7 +172,7 @@ export function HarnessesPage() {
 				/>
 			) : (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_56px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
+					<div className="hidden grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_52px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
 						<span>{t("common.harness")}</span>
 						<span>{t("metric.costShare")}</span>
 						<span className="text-right">{t("common.sessions")}</span>
@@ -409,11 +408,8 @@ function HarnessRow({
 										})}
 										className="grid grid-cols-[minmax(0,1fr)_80px_84px] items-center gap-3 rounded-md px-2 py-1.5 text-[11.5px] transition-colors hover:bg-hover/75"
 									>
-										<span className="flex min-w-0 items-center gap-2">
-											<ModelBrandIcon model={model.model} />
-											<span className="truncate font-medium text-foreground">
-												{model.model}
-											</span>
+										<span className="min-w-0 truncate font-medium text-foreground">
+											{model.model}
 										</span>
 										<span className="text-right text-muted-foreground tabular">
 											{formatTokens(model.tokens)}

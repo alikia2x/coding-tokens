@@ -579,9 +579,11 @@ describe("UI Component Regressions Suite", () => {
 		);
 		await sleep(30);
 
-		const polyline = container.querySelector("polyline");
-		expect(polyline).not.toBeNull();
-		expect(polyline?.getAttribute("points")).toBe("0,18 48,2 96,14");
+		const linePath = container.querySelector('path[fill="none"]');
+		expect(linePath).not.toBeNull();
+		expect(linePath?.getAttribute("d")).toBe(
+			"M 0,18 C 24,18 24,2 48,2 C 72,2 72,14 96,14",
+		);
 	});
 
 	test("ToolChain renders structured diff/subagent link and lazy-mounts Raw I/O", async () => {

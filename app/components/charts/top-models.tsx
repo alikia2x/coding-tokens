@@ -1,6 +1,5 @@
 import type { BreakdownRow } from "@shared/types";
 import { Link } from "react-router";
-import { ModelBrandIcon } from "~/components/model-badge";
 import { formatCost, formatTokens, totalTokens } from "~/lib/format";
 import { useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
@@ -72,17 +71,14 @@ export function TopModels({
 							className="block rounded-lg px-2 py-1.5 transition-colors hover:bg-hover/70"
 						>
 							<div className="flex items-center justify-between gap-2">
-								<span className="flex min-w-0 items-center gap-2">
-									<ModelBrandIcon model={row.label} />
-									<span className="truncate text-[12px] font-medium text-foreground/90">
-										{localizeLabel(t, row.label)}
-									</span>
+								<span className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+									{localizeLabel(t, row.label)}
 								</span>
 								<span className="shrink-0 text-[12px] font-medium tabular">
 									{primaryValue}
 								</span>
 							</div>
-							<div className="mt-1.5 flex items-center gap-2.5 pl-5.5">
+							<div className="mt-1.5 flex items-center gap-2.5">
 								<div className="h-1 flex-1 overflow-hidden rounded-full bg-muted/85">
 									<div
 										className="h-full rounded-full bg-chart-1 transition-[width] duration-300"

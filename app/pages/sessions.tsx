@@ -132,9 +132,9 @@ export function SessionsPage() {
 	return (
 		<TooltipProvider delayDuration={250}>
 			<PageContainer className="max-w-[1320px] py-6">
-				<div className="flex flex-wrap items-center gap-2">
-					<div className="relative min-w-52 flex-1">
-						<Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<div className="relative w-full sm:w-[360px] lg:w-[420px]">
+						<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 						<Input
 							value={draftQuery}
 							onChange={(event) => {
@@ -154,11 +154,11 @@ export function SessionsPage() {
 								}
 							}}
 							placeholder={t("sessions.search")}
-							className="h-9 rounded-xl border-0 bg-surface/85 pl-9 pr-14 text-[13px] shadow-none"
+							className="h-8.5 rounded-xl border-0 bg-surface/85 pl-8.5 pr-14 text-[12.5px] shadow-none"
 							data-search-input
 						/>
 						{draftQuery || committedQuery ? (
-							<div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
+							<div className="absolute right-1.5 top-1 flex items-center gap-0.5">
 								{draftQuery.trim() !== committedQuery ? (
 									<Button
 										type="button"
@@ -185,7 +185,7 @@ export function SessionsPage() {
 						) : null}
 					</div>
 
-					<div className="flex shrink-0 items-center gap-1">
+					<div className="flex shrink-0 flex-wrap items-center gap-2">
 						<Popover>
 							<Tooltip>
 								<TooltipTrigger asChild>
@@ -194,13 +194,16 @@ export function SessionsPage() {
 											variant={
 												activePopoverFiltersCount > 0 ? "subtle" : "ghost"
 											}
-											size="icon-sm"
+											size="sm"
 											aria-label={t("common.filters")}
-											className="relative text-muted-foreground hover:text-foreground"
+											className="h-8 gap-1.5 rounded-lg px-2.5 text-[12px] text-muted-foreground hover:text-foreground"
 										>
-											<SlidersHorizontal className="size-4" />
+											<SlidersHorizontal className="size-3.5" />
+											<span>{t("common.filters")}</span>
 											{activePopoverFiltersCount > 0 ? (
-												<span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-info" />
+												<span className="rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info tabular">
+													{activePopoverFiltersCount}
+												</span>
 											) : null}
 										</Button>
 									</PopoverTrigger>

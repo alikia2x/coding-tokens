@@ -10,7 +10,6 @@ import { KpiCard } from "~/components/kpi-card";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { TokenTotal } from "~/components/token-total";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
@@ -142,8 +141,8 @@ export function OverviewPage() {
 					<h1 className="text-[22px] font-semibold tracking-[-0.025em]">
 						{t("nav.overview")}
 					</h1>
-					<div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-						<Badge variant="subtle">{rangeLabel}</Badge>
+					<div className="mt-1.5 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
+						<span>{rangeLabel}</span>
 						<span>
 							{t("count.requests", {
 								count: data.totals.requests,
@@ -164,8 +163,9 @@ export function OverviewPage() {
 				</span>
 			</div>
 
-			<div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 border-b border-border-subtle pb-6 lg:grid-cols-5">
+			<div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 border-b border-border-subtle pb-6 lg:grid-cols-[1.1fr_1.2fr_1fr_1fr_1fr]">
 				<KpiCard
+					emphasis="primary"
 					label={t("metric.cost")}
 					value={formatCost(data.totals.costUsd)}
 					detail={t("count.harnesses", {
@@ -182,6 +182,7 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
+					emphasis="primary"
 					label={t("metric.tokens")}
 					value={<TokenTotal totals={data.totals} />}
 					detail={t("metric.cacheReadShare", {
@@ -197,6 +198,7 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
+					emphasis="secondary"
 					label={t("metric.requests")}
 					value={formatNumber(data.totals.requests)}
 					detail={t("metric.costPerRequestValue", {
@@ -216,6 +218,7 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
+					emphasis="secondary"
 					label={t("common.sessions")}
 					value={formatNumber(data.totals.sessions)}
 					detail={t("count.requestsPerSession", requestsPerSession)}
@@ -229,6 +232,7 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
+					emphasis="secondary"
 					label={t("metric.messages")}
 					value={formatNumber(data.totals.messages)}
 					detail={t("count.messagesPerSession", messagesPerSession)}

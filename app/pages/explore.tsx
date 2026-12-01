@@ -1,4 +1,5 @@
 import { getHarnessLabel, HARNESS_NAMES } from "@shared/types";
+import { cn } from "cn";
 import {
 	ArrowUpRight,
 	BarChart3,
@@ -34,7 +35,6 @@ import {
 } from "recharts";
 import { EmptyState } from "~/components/empty-state";
 import { FacetFilter, type FacetOption } from "~/components/facet-filter";
-import { ModelBrandIcon } from "~/components/model-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
@@ -454,9 +454,6 @@ export function ExplorePage() {
 
 	const seriesKeys = useMemo(() => series.map((item) => item.key), [series]);
 
-	const activeDimension = mode === "time" ? breakdown : dimension;
-	const isModelDimension = activeDimension === "model";
-
 	const tableRows =
 		mode === "dimension"
 			? (explore.data?.rows ?? []).map((row, index) => ({
@@ -762,7 +759,6 @@ export function ExplorePage() {
 									}
 									className="inline-flex items-center gap-1 rounded-full bg-active-surface px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
 								>
-									<ModelBrandIcon model={item} className="size-3" />
 									<span>{item}</span>
 									<X className="size-3 text-muted-foreground" />
 								</button>
@@ -1155,11 +1151,6 @@ export function ExplorePage() {
 								className="size-2 rounded-full"
 								style={{ background: item.color ?? categoricalColors[0] }}
 							/>
-							{isModelDimension &&
-							item.key !== "__other" &&
-							item.key !== "value" ? (
-								<ModelBrandIcon model={item.key} className="size-3" />
-							) : null}
 							{item.label}
 						</span>
 					))}
@@ -1168,7 +1159,14 @@ export function ExplorePage() {
 
 			{tableRows.length > 0 ? (
 				<div className="mt-7 border-t border-border-subtle pt-5">
-					<div className="hidden grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground md:grid">
+					<div
+						className={cn(
+							"hidden items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground md:grid",
+							activeMetric === "sessions"
+								? "grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px]"
+								: "grid-cols-[minmax(180px,1.5fr)_130px_116px_96px_104px]",
+						)}
+					>
 						<span>
 							{mode === "time"
 								? t("explore.series")
@@ -1201,7 +1199,12 @@ export function ExplorePage() {
 										dimension,
 										searchParams,
 									)}
-									className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 md:grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px]"
+									className={cn(
+										"grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65",
+										activeMetric === "sessions"
+											? "md:grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px]"
+											: "md:grid-cols-[minmax(180px,1.5fr)_130px_116px_96px_104px]",
+									)}
 								>
 									<span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
 										{row.color ? (
@@ -1209,9 +1212,6 @@ export function ExplorePage() {
 												className="size-2 shrink-0 rounded-full"
 												style={{ background: row.color }}
 											/>
-										) : null}
-										{isModelDimension && row.key !== "__other" ? (
-											<ModelBrandIcon model={row.key} />
 										) : null}
 										<span className="truncate">{row.label}</span>
 									</span>
