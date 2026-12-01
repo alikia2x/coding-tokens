@@ -104,10 +104,13 @@ export function sanitizeCustomRule(
 	const aliasTarget =
 		typeof obj.aliasTarget === "string" ? obj.aliasTarget.trim() : "";
 	if (!aliasTarget) return null;
+	const mergeUsage =
+		typeof obj.mergeUsage === "boolean" ? obj.mergeUsage : true;
 	return {
 		model,
 		mode,
 		aliasTarget,
+		mergeUsage,
 		overrideRecorded,
 		...(note ? { note } : {}),
 		updatedAt,
@@ -160,6 +163,7 @@ export function resolveCustomRule(
 	rawModel: string | null | undefined,
 	rules: Record<string, CustomModelPriceRule>,
 	canonicalName?: string | null,
+	pricingModel?: string | null,
 ): CustomModelPriceRule | null {
 	const candidates = new Set<string>();
 	const addCandidate = (value: string | null | undefined) => {
@@ -170,8 +174,9 @@ export function resolveCustomRule(
 		const normalizedDisplay = normalizeModelName(trimmed);
 		if (normalizedDisplay) candidates.add(normalizedDisplay);
 	};
-	addCandidate(model);
 	addCandidate(rawModel);
+	addCandidate(pricingModel);
+	addCandidate(model);
 	addCandidate(canonicalName);
 	for (const candidate of candidates) {
 		const hit = rules[normalizeRuleKey(candidate)];
@@ -211,10 +216,11 @@ export function resolveEffectivePricing(options: {
 	rules: Record<string, CustomModelPriceRule>;
 }): EffectivePricingResolution {
 	const { model, rawModel, pricingModel, harness, catalog, rules } = options;
+	const hasExplicitRaw = Boolean(rawModel?.trim() || pricingModel?.trim());
 	const catalogMatch = catalog
 		? ((pricingModel ? resolveModel(pricingModel, harness, catalog) : null) ??
 			(rawModel ? resolveModel(rawModel, harness, catalog) : null) ??
-			resolveModel(model, harness, catalog))
+			(!hasExplicitRaw ? resolveModel(model, harness, catalog) : null))
 		: null;
 	const defaultCatalogId = catalogMatch
 		? `${catalogMatch.provider}/${catalogMatch.id}`
@@ -224,9 +230,10 @@ export function resolveEffectivePricing(options: {
 
 	const customRule = resolveCustomRule(
 		model,
-		rawModel ?? pricingModel,
+		rawModel,
 		rules,
 		defaultCatalogName,
+		pricingModel,
 	);
 	if (customRule) {
 		if (customRule.mode === "rates" && customRule.rates) {
@@ -245,6 +252,7 @@ export function resolveEffectivePricing(options: {
 				catalog,
 				customRule.aliasTarget,
 			);
+			const mergeUsage = customRule.mergeUsage !== false;
 			return {
 				source: "custom_alias",
 				matchedCatalogId: aliasMatch
@@ -254,7 +262,9 @@ export function resolveEffectivePricing(options: {
 				effectiveRates: aliasMatch?.rates ?? null,
 				catalogRates: defaultCatalogRates,
 				customRule,
-				canonicalName: defaultCatalogName,
+				canonicalName: mergeUsage
+					? (aliasMatch?.name ?? customRule.aliasTarget)
+					: defaultCatalogName,
 			};
 		}
 	}
@@ -272,8 +282,9 @@ export function resolveEffectivePricing(options: {
 	}
 
 	const fallback =
+		(pricingModel ? lookupFallbackRates(pricingModel) : null) ??
 		(rawModel ? lookupFallbackRates(rawModel) : null) ??
-		lookupFallbackRates(model);
+		(!hasExplicitRaw ? lookupFallbackRates(model) : null);
 	if (fallback) {
 		return {
 			source: "fallback",
@@ -412,16 +423,45 @@ export function buildModelPricingMeta(
 	let primaryHarness: HarnessName = records[0]?.harness ?? "codex";
 	let sampleRawModel: string | null = null;
 	let samplePricingModel: string | null = null;
+	let hasNativeRecord = false;
+
+	const targetRuleKey = normalizeRuleKey(model);
+	const mergedAliasCache = new Map<string, boolean>();
+	const isMergedAliasRecord = (record: UsageRecord): boolean => {
+		const cacheKey = `${record.rawModel ?? ""}\u0000${record.pricingModel ?? ""}`;
+		const cached = mergedAliasCache.get(cacheKey);
+		if (cached !== undefined) return cached;
+		const rule = resolveCustomRule(
+			"",
+			record.rawModel,
+			options.rules,
+			null,
+			record.pricingModel,
+		);
+		const result = Boolean(
+			rule &&
+				rule.mode === "alias" &&
+				rule.mergeUsage !== false &&
+				normalizeRuleKey(rule.model) !== targetRuleKey,
+		);
+		mergedAliasCache.set(cacheKey, result);
+		return result;
+	};
 
 	for (const record of records) {
 		if (record.rawModel && rawModelIds.size < 8) {
 			rawModelIds.add(record.rawModel);
 		}
-		if (!sampleRawModel && record.rawModel) sampleRawModel = record.rawModel;
-		if (!samplePricingModel && record.pricingModel) {
-			samplePricingModel = record.pricingModel;
+		if (!isMergedAliasRecord(record)) {
+			if (!hasNativeRecord) {
+				hasNativeRecord = true;
+				primaryHarness = record.harness;
+			}
+			if (!sampleRawModel && record.rawModel) sampleRawModel = record.rawModel;
+			if (!samplePricingModel && record.pricingModel) {
+				samplePricingModel = record.pricingModel;
+			}
 		}
-		primaryHarness = record.harness;
 		if (record.costUsd === null) {
 			unpricedRequests += 1;
 		} else if (record.costEstimated) {
@@ -431,14 +471,23 @@ export function buildModelPricingMeta(
 		}
 	}
 
-	const resolution = resolveEffectivePricing({
-		model,
-		rawModel: sampleRawModel,
-		pricingModel: samplePricingModel,
-		harness: primaryHarness,
-		catalog: options.catalog,
-		rules: options.rules,
-	});
+	const resolution = hasNativeRecord
+		? resolveEffectivePricing({
+				model,
+				rawModel: sampleRawModel,
+				pricingModel: samplePricingModel,
+				harness: primaryHarness,
+				catalog: options.catalog,
+				rules: options.rules,
+			})
+		: resolveEffectivePricing({
+				model,
+				rawModel: model,
+				pricingModel: model,
+				harness: primaryHarness,
+				catalog: options.catalog,
+				rules: options.rules,
+			});
 
 	let source = resolution.source;
 	if (source === "unpriced" && recordedRequests > 0 && unpricedRequests === 0) {

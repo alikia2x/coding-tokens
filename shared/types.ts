@@ -297,6 +297,7 @@ export interface CustomModelPriceRule {
 	mode: "rates" | "alias";
 	rates?: TokenRates;
 	aliasTarget?: string;
+	mergeUsage?: boolean;
 	overrideRecorded: boolean;
 	note?: string;
 	updatedAt: number;
@@ -776,7 +777,9 @@ export type ExploreMetric = "tokens" | "cost" | "requests" | "sessions";
 export type ExploreDimension = "harness" | "project" | "model";
 export type ExploreBreakdown = ExploreDimension | "none";
 export type ExploreBucket = "hour" | "day" | "week" | "month";
+export type ExploreBucketSetting = ExploreBucket | "auto";
 export type ExploreMode = "time" | "dimension";
+export type SessionContentWidth = "narrow" | "standard" | "wide" | "full";
 
 export interface ExplorePoint {
 	label: string;
@@ -846,7 +849,7 @@ export interface AppSettings {
 	exploreMode: ExploreMode;
 	exploreMetric: ExploreMetric;
 	exploreDimension: ExploreDimension;
-	exploreBucket: ExploreBucket;
+	exploreBucket: ExploreBucketSetting;
 	exploreBreakdown: ExploreBreakdown;
 	exploreChart: "bar" | "line" | "area";
 	autoRefreshMinutes: number;
@@ -866,6 +869,7 @@ export interface AppSettings {
 	defaultSessionSidebarOpen?: boolean;
 	inspectorDefaultMode?: "side" | "inline";
 	workBlockMaxHeight?: "compact" | "standard" | "tall";
+	sessionContentWidth?: SessionContentWidth;
 	defaultShowTools?: boolean;
 	defaultShowReasoning?: boolean;
 	defaultShowIntermediate?: boolean;
@@ -883,7 +887,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	exploreMode: "time",
 	exploreMetric: "cost",
 	exploreDimension: "model",
-	exploreBucket: "day",
+	exploreBucket: "auto",
 	exploreBreakdown: "harness",
 	exploreChart: "line",
 	autoRefreshMinutes: 0,
@@ -901,6 +905,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	defaultSessionSidebarOpen: true,
 	inspectorDefaultMode: "side",
 	workBlockMaxHeight: "standard",
+	sessionContentWidth: "standard",
 	defaultShowTools: true,
 	defaultShowReasoning: true,
 	defaultShowIntermediate: true,

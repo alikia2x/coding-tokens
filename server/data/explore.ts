@@ -14,6 +14,7 @@ import type { ReportingDataSource } from "./reports";
 import { store } from "./store";
 import {
 	bucketize,
+	chooseBucketUnit,
 	emptyTotals,
 	filterRecords,
 	projectName,
@@ -27,7 +28,7 @@ export interface ExploreOptions {
 	mode: ExploreMode;
 	metric: ExploreMetric;
 	dimension: ExploreDimension;
-	bucket: ExploreBucket;
+	bucket?: ExploreBucket;
 	breakdown: ExploreDimension | "none";
 	limit?: number;
 }
@@ -114,6 +115,13 @@ function build(
 	records: UsageRecord[],
 ): ExplorePayload {
 	const breakdown = options.breakdown;
+	const bucket =
+		options.bucket ??
+		chooseBucketUnit(
+			options.filters.from ?? null,
+			options.filters.until ?? null,
+			records,
+		);
 	const totals = summarizeRecords(records);
 	if (options.mode === "dimension") {
 		const groups = new Map<string, UsageRecord[]>();
@@ -137,7 +145,7 @@ function build(
 			mode: options.mode,
 			metric: options.metric,
 			dimension: options.dimension,
-			bucket: options.bucket,
+			bucket,
 			breakdown: breakdown,
 			series: [],
 			rows,
@@ -151,7 +159,7 @@ function build(
 		records,
 		options.filters.from ?? null,
 		options.filters.until ?? null,
-		options.bucket,
+		bucket,
 	);
 	const groupMap = new Map<string, UsageRecord[]>();
 	if (breakdown === "none") {
@@ -187,14 +195,14 @@ function build(
 			},
 		];
 	}
-	const series = seriesFor(groups, buckets, options.metric, options.bucket);
+	const series = seriesFor(groups, buckets, options.metric, bucket);
 	return {
 		from: options.filters.from ?? null,
 		until: options.filters.until ?? null,
 		mode: options.mode,
 		metric: options.metric,
 		dimension: options.dimension,
-		bucket: options.bucket,
+		bucket,
 		breakdown: breakdown,
 		series,
 		rows: series.map((item) => ({
@@ -203,7 +211,7 @@ function build(
 			totals: item.totals,
 		})),
 		totals,
-		xLabels: buckets.map((bucket) => bucket.label),
-		starts: buckets.map((bucket) => bucket.start),
+		xLabels: buckets.map((b) => b.label),
+		starts: buckets.map((b) => b.start),
 	};
 }

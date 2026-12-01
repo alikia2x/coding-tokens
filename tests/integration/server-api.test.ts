@@ -795,6 +795,58 @@ describe("Server REST API Integration Suite", () => {
 			expect(Array.isArray(catalogBody.items)).toBe(true);
 		});
 
+		test("Settings API accepts sessionContentWidth and exploreBucket: auto, and Explore API auto-selects bucket by range", async () => {
+			// Default settings contract check via fresh DataStore defaults or PUT round-trip
+			const validPut = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: {
+					sessionContentWidth: "wide",
+					exploreBucket: "auto",
+				},
+			});
+			expect(validPut.status).toBe(200);
+			const updated = await validPut.json();
+			expect(updated.sessionContentWidth).toBe("wide");
+			expect(updated.exploreBucket).toBe("auto");
+
+			const invalidWidth = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { sessionContentWidth: "ultra-wide" },
+			});
+			expect(invalidWidth.status).toBe(400);
+
+			const baseTs = Date.UTC(2026, 2, 15, 0, 0, 0);
+			// <= 48h range -> hour (both omitted bucket and bucket=auto)
+			const hourEnd = baseTs + 12 * 3600 * 1000;
+			const omittedHourRes = await dispatchApi(
+				`/api/explore?mode=time&metric=cost&from=${baseTs}&until=${hourEnd}`,
+			);
+			expect(omittedHourRes.status).toBe(200);
+			expect((await omittedHourRes.json()).bucket).toBe("hour");
+
+			const autoHourRes = await dispatchApi(
+				`/api/explore?mode=time&metric=cost&bucket=auto&from=${baseTs}&until=${hourEnd}`,
+			);
+			expect(autoHourRes.status).toBe(200);
+			expect((await autoHourRes.json()).bucket).toBe("hour");
+
+			// 14d range (< 89d) -> day
+			const dayEnd = baseTs + 14 * 86_400_000;
+			const autoDayRes = await dispatchApi(
+				`/api/explore?mode=time&metric=cost&bucket=auto&from=${baseTs}&until=${dayEnd}`,
+			);
+			expect(autoDayRes.status).toBe(200);
+			expect((await autoDayRes.json()).bucket).toBe("day");
+
+			// 180d range (>= 89d) -> month
+			const monthEnd = baseTs + 180 * 86_400_000;
+			const omittedMonthRes = await dispatchApi(
+				`/api/explore?mode=time&metric=cost&from=${baseTs}&until=${monthEnd}`,
+			);
+			expect(omittedMonthRes.status).toBe(200);
+			expect((await omittedMonthRes.json()).bucket).toBe("month");
+		});
+
 		test("Cache-first cold hydrate and isolated index-worker sync cleanly", async () => {
 			const workerDbPath = path.join(suiteTmp, "worker-hydrate.db");
 			copyFileSync(dbPath, workerDbPath);

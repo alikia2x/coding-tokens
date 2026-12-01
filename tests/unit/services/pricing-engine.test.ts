@@ -9,6 +9,7 @@ import {
 	buildModelPricingMeta,
 	PricingCatalogManager,
 	resolveEffectivePricing,
+	sanitizeCustomRule,
 	searchCatalogEntries,
 	summarizeActiveModelsPricing,
 } from "../../../src/pricing/engine";
@@ -160,6 +161,7 @@ describe("Pricing Engine: Custom Rules, Alias Mapping, Lossless Un-override & Fe
 				model: "Gemini 4 Neon",
 				mode: "alias",
 				aliasTarget: "google/gemini-2.5-pro",
+				mergeUsage: false,
 				overrideRecorded: false,
 				updatedAt: Date.now(),
 			},
@@ -448,5 +450,152 @@ describe("Pricing Engine: Custom Rules, Alias Mapping, Lossless Un-override & Fe
 		});
 		const results = searchCatalogEntries(multiCatalog, "Gemini Neon", 10);
 		expect(results.map((item) => item.key)).toContain("google/gemini-4-neon");
+	});
+
+	test("alias mergeUsage defaults to true, merges into target model idempotently, restores on toggle off, and preserves target pricing metadata", () => {
+		const defaultAliasRule = sanitizeCustomRule("gemini 4 neon", {
+			model: "Gemini 4 Neon",
+			mode: "alias",
+			aliasTarget: "google/gemini-2.5-pro",
+			overrideRecorded: false,
+		});
+		expect(defaultAliasRule?.mergeUsage).toBe(true);
+
+		const separateAliasRule = sanitizeCustomRule("gemini 4 neon", {
+			model: "Gemini 4 Neon",
+			mode: "alias",
+			aliasTarget: "google/gemini-2.5-pro",
+			mergeUsage: false,
+			overrideRecorded: false,
+		});
+		expect(separateAliasRule?.mergeUsage).toBe(false);
+
+		const aliasRecord = makeRecord({
+			harness: "antigravity",
+			model: "gemini-4-neon",
+			costUsd: null,
+		});
+		const nativeTargetRecord = makeRecord({
+			harness: "opencode",
+			model: "google/gemini-2.5-pro",
+			costUsd: null,
+		});
+
+		const rulesWithTargetCustom: Record<string, CustomModelPriceRule> = {
+			"gemini 4 neon": {
+				model: "Gemini 4 Neon",
+				mode: "alias",
+				aliasTarget: "google/gemini-2.5-pro",
+				overrideRecorded: false,
+				updatedAt: Date.now(),
+			},
+			"gemini 2.5 pro": {
+				model: "Gemini 2.5 Pro",
+				mode: "rates",
+				rates: {
+					input: 2,
+					output: 12,
+					cacheRead: null,
+					cacheWrite: null,
+					reasoning: null,
+				},
+				overrideRecorded: false,
+				updatedAt: Date.now(),
+			},
+		};
+
+		// First pass merges aliasRecord into "Gemini 2.5 Pro" while preserving rawModel
+		applyPricingToRecords([aliasRecord, nativeTargetRecord], {
+			catalog: sampleCatalog,
+			rules: rulesWithTargetCustom,
+		});
+		expect(aliasRecord.model).toBe("Gemini 2.5 Pro");
+		expect(aliasRecord.rawModel).toBe("gemini-4-neon");
+		// Uses catalog alias rates (1M * 1.25 + 500k * 10 = 6.25), not target's custom rates
+		expect(aliasRecord.costUsd).toBeCloseTo(6.25, 6);
+		// Native record uses target's own custom rates (1M * 2 + 500k * 12 = 8.0)
+		expect(nativeTargetRecord.model).toBe("Gemini 2.5 Pro");
+		expect(nativeTargetRecord.costUsd).toBeCloseTo(8.0, 6);
+
+		// Re-applying pricing is idempotent even when both source alias and target model have rules
+		const { changed: repriceChanged } = applyPricingToRecords(
+			[aliasRecord, nativeTargetRecord],
+			{
+				catalog: sampleCatalog,
+				rules: rulesWithTargetCustom,
+			},
+		);
+		expect(repriceChanged).toHaveLength(0);
+		expect(aliasRecord.costUsd).toBeCloseTo(6.25, 6);
+		expect(nativeTargetRecord.costUsd).toBeCloseTo(8.0, 6);
+
+		// buildModelPricingMeta for target model uses native record's pricing, not child alias
+		const mixedMeta = buildModelPricingMeta(
+			"Gemini 2.5 Pro",
+			[aliasRecord, nativeTargetRecord],
+			{
+				catalog: sampleCatalog,
+				rules: rulesWithTargetCustom,
+			},
+		);
+		expect(mixedMeta.source).toBe("custom");
+		expect(mixedMeta.customRule?.model).toBe("Gemini 2.5 Pro");
+		expect(mixedMeta.effectiveRates?.input).toBe(2);
+		expect(mixedMeta.rawModelIds).toEqual([
+			"gemini-4-neon",
+			"google/gemini-2.5-pro",
+		]);
+		expect(mixedMeta.estimatedRequests).toBe(2);
+
+		// When ONLY merged-alias records exist (0 native records), target resolves directly against catalog/rules
+		const aliasOnlyRules: Record<string, CustomModelPriceRule> = {
+			"gemini 4 neon": {
+				model: "Gemini 4 Neon",
+				mode: "alias",
+				aliasTarget: "google/gemini-2.5-pro",
+				mergeUsage: true,
+				overrideRecorded: false,
+				updatedAt: Date.now(),
+			},
+		};
+		const aliasOnlyMeta = buildModelPricingMeta(
+			"Gemini 2.5 Pro",
+			[aliasRecord],
+			{
+				catalog: sampleCatalog,
+				rules: aliasOnlyRules,
+			},
+		);
+		expect(aliasOnlyMeta.source).toBe("models_dev");
+		expect(aliasOnlyMeta.matchedCatalogId).toBe("google/gemini-2.5-pro");
+		expect(aliasOnlyMeta.customRule).toBeNull();
+		expect(aliasOnlyMeta.effectiveRates?.input).toBe(1.25);
+		expect(aliasOnlyMeta.rawModelIds).toEqual(["gemini-4-neon"]);
+		expect(aliasOnlyMeta.estimatedRequests).toBe(1);
+
+		const summary = summarizeActiveModelsPricing([aliasRecord], {
+			catalog: sampleCatalog,
+			rules: aliasOnlyRules,
+		});
+		expect(summary.activeModels).toBe(1);
+		expect(summary.catalogModels).toBe(1);
+		expect(summary.customModels).toBe(0);
+
+		// Toggling mergeUsage: false restores original display model name cleanly
+		applyPricingToRecords([aliasRecord], {
+			catalog: sampleCatalog,
+			rules: {
+				"gemini 4 neon": {
+					model: "Gemini 4 Neon",
+					mode: "alias",
+					aliasTarget: "google/gemini-2.5-pro",
+					mergeUsage: false,
+					overrideRecorded: false,
+					updatedAt: Date.now(),
+				},
+			},
+		});
+		expect(aliasRecord.model).toBe("Gemini 4 Neon");
+		expect(aliasRecord.costUsd).toBeCloseTo(6.25, 6);
 	});
 });

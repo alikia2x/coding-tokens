@@ -14,8 +14,11 @@ import type {
 	AppSettings,
 	BatchExportOrganization,
 	CustomModelPriceRule,
+	ExploreBucket,
+	ExploreBucketSetting,
 	FilePreviewPayload,
 	HarnessName,
+	SessionContentWidth,
 	SessionDetailLevel,
 	SessionsPayload,
 	StatusPayload,
@@ -162,13 +165,14 @@ const localeSet = new Set<AppLocale>([
 const exploreModeSet = new Set(["time", "dimension"]);
 const exploreMetricSet = new Set(["tokens", "cost", "requests", "sessions"]);
 const exploreDimensionSet = new Set(["harness", "project", "model"]);
-const exploreBucketSet = new Set(["hour", "day", "week", "month"]);
+const exploreBucketSet = new Set(["hour", "day", "week", "month", "auto"]);
 const exploreBreakdownSet = new Set(["harness", "project", "model", "none"]);
 const exploreChartSet = new Set(["bar", "line", "area"]);
 const overviewModelsMetricSet = new Set(["cost", "tokens"]);
 const overviewShareDimensionSet = new Set(["project", "harness"]);
 const inspectorModeSet = new Set(["side", "inline"]);
 const workBlockHeightSet = new Set(["compact", "standard", "tall"]);
+const sessionContentWidthSet = new Set(["narrow", "standard", "wide", "full"]);
 const organizationSet = new Set<BatchExportOrganization>([
 	"flat",
 	"harness",
@@ -233,7 +237,11 @@ function validateSettingsPatch(
 				patch.exploreDimension = assertEnum(value, exploreDimensionSet, key);
 				break;
 			case "exploreBucket":
-				patch.exploreBucket = assertEnum(value, exploreBucketSet, key);
+				patch.exploreBucket = assertEnum<ExploreBucketSetting>(
+					value,
+					exploreBucketSet,
+					key,
+				);
 				break;
 			case "exploreBreakdown":
 				patch.exploreBreakdown = assertEnum(value, exploreBreakdownSet, key);
@@ -341,6 +349,13 @@ function validateSettingsPatch(
 				break;
 			case "workBlockMaxHeight":
 				patch.workBlockMaxHeight = assertEnum(value, workBlockHeightSet, key);
+				break;
+			case "sessionContentWidth":
+				patch.sessionContentWidth = assertEnum<SessionContentWidth>(
+					value,
+					sessionContentWidthSet,
+					key,
+				);
 				break;
 			case "defaultShowTools":
 				patch.defaultShowTools = assertBoolean(value, key);
@@ -964,13 +979,12 @@ export async function handleApi(
 					? url.searchParams.get("dimension")
 					: "model"
 			) as "harness" | "project" | "model";
+			const bucketParam = url.searchParams.get("bucket");
 			const bucket = (
-				["hour", "day", "week", "month"].includes(
-					url.searchParams.get("bucket") ?? "",
-				)
-					? url.searchParams.get("bucket")
-					: "day"
-			) as "hour" | "day" | "week" | "month";
+				["hour", "day", "week", "month"].includes(bucketParam ?? "")
+					? bucketParam
+					: undefined
+			) as ExploreBucket | undefined;
 			const breakdownValue = url.searchParams.get("breakdown") ?? "none";
 			const breakdown = (
 				["none", "harness", "project", "model"].includes(breakdownValue)
