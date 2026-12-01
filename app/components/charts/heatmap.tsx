@@ -107,7 +107,7 @@ export function ContributionHeatmap({
 				<div className="flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular">
 					{hovered ? (
 						<>
-							<span className="rounded-full bg-surface px-2.5 py-0.5 font-medium text-foreground">
+							<span className="font-medium text-foreground">
 								{formatDateFor(hovered.start, code)}
 							</span>
 							<span>
@@ -128,7 +128,7 @@ export function ContributionHeatmap({
 						</>
 					) : (
 						<>
-							<span className="rounded-full bg-surface px-2.5 py-0.5 font-medium text-foreground">
+							<span className="font-medium text-foreground">
 								{t("heatmap.streak", { count: streak })}
 							</span>
 							<span>

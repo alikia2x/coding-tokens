@@ -1,5 +1,4 @@
 import type { UsageTotals } from "@shared/types";
-import { ChevronDown } from "lucide-react";
 import {
 	Popover,
 	PopoverContent,
@@ -37,10 +36,9 @@ export function TokenTotal({ totals }: { totals: TokenTotals }) {
 			<PopoverTrigger asChild>
 				<button
 					type="button"
-					className="group inline-flex items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					className="inline-flex items-center rounded-sm decoration-dotted decoration-border-subtle underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{formatTokens(total)}
-					<ChevronDown className="size-3 text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-180" />
 				</button>
 			</PopoverTrigger>
 			<PopoverContent align="start" className="w-64 p-3">

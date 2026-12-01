@@ -76,7 +76,6 @@ import { useResolvedRange } from "~/lib/hooks";
 import { type TranslationKey, useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
 import { useExplore, useModels, useProjects, useStatus } from "~/lib/queries";
-import { useRangeLabel } from "~/lib/range";
 import { useSettings } from "~/lib/settings";
 import { buildAdditiveStackedAreaPaths } from "~/lib/stacked-area";
 import { type ExploreSlice, useAppStore } from "~/lib/store";
@@ -157,7 +156,6 @@ export function ExplorePage() {
 	const { settings, update: updateSettings } = useSettings();
 	const t = useT();
 	const { code } = useDateLocale();
-	const rangeLabel = useRangeLabel();
 
 	const storeExplore = useAppStore((state) => state.explore);
 	const setExploreField = useAppStore((state) => state.setExploreField);
@@ -485,15 +483,12 @@ export function ExplorePage() {
 	return (
 		<PageContainer className="page-enter">
 			<SectionHeading
-				title={
-					<span className="text-[22px] font-semibold tracking-[-0.025em]">
-						{t("nav.explore")}
-					</span>
-				}
+				as="h1"
+				title={t("nav.explore")}
 				description={t("explore.description")}
 			/>
 
-			<div className="mt-5 space-y-2.5 border-b border-border-subtle pb-4">
+			<div className="mt-5 space-y-2.5">
 				<div className="flex flex-wrap items-center gap-2">
 					<ToggleGroup
 						type="single"
@@ -507,30 +502,20 @@ export function ExplorePage() {
 						className="h-8"
 						aria-label={t("explore.mode")}
 					>
-						<UiTooltip>
-							<TooltipTrigger asChild>
-								<ToggleGroupItem
-									value="time"
-									className="h-7 gap-1.5 px-2.5 text-[12px]"
-								>
-									<Clock className="size-3.5" />
-									<span>{t("explore.overTime")}</span>
-								</ToggleGroupItem>
-							</TooltipTrigger>
-							<TooltipContent>{t("explore.overTime")}</TooltipContent>
-						</UiTooltip>
-						<UiTooltip>
-							<TooltipTrigger asChild>
-								<ToggleGroupItem
-									value="dimension"
-									className="h-7 gap-1.5 px-2.5 text-[12px]"
-								>
-									<LayoutGrid className="size-3.5" />
-									<span>{t("explore.byDimension")}</span>
-								</ToggleGroupItem>
-							</TooltipTrigger>
-							<TooltipContent>{t("explore.byDimension")}</TooltipContent>
-						</UiTooltip>
+						<ToggleGroupItem
+							value="time"
+							className="h-7 gap-1.5 px-2.5 text-[12px]"
+						>
+							<Clock className="size-3.5" />
+							<span>{t("explore.overTime")}</span>
+						</ToggleGroupItem>
+						<ToggleGroupItem
+							value="dimension"
+							className="h-7 gap-1.5 px-2.5 text-[12px]"
+						>
+							<LayoutGrid className="size-3.5" />
+							<span>{t("explore.byDimension")}</span>
+						</ToggleGroupItem>
 					</ToggleGroup>
 
 					<Select
@@ -800,30 +785,20 @@ export function ExplorePage() {
 
 			<div className="mt-6">
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<SectionHeading
-						title={t(metricLabel(activeMetric))}
-						description={`${rangeLabel}, ${mode === "time" ? t(`chart.by.${bucket}`) : t(`chart.by.${dimension}`)}`}
-					/>
-					<div className="flex items-center gap-2">
-						<span className="text-[12px] font-medium text-muted-foreground tabular">
-							{t("common.totalValue", {
-								value: formatMetric(totalMetric, activeMetric),
-							})}
-						</span>
-						<UiTooltip>
-							<TooltipTrigger asChild>
-								<Button variant="ghost" size="icon-xs" asChild>
-									<Link
-										to={sessionsPath(searchParams)}
-										aria-label={t("explore.openInSessions")}
-									>
-										<ArrowUpRight className="size-3.5" />
-									</Link>
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("explore.openInSessions")}</TooltipContent>
-						</UiTooltip>
-					</div>
+					<SectionHeading title={t(metricLabel(activeMetric))} />
+					<UiTooltip>
+						<TooltipTrigger asChild>
+							<Button variant="ghost" size="icon-xs" asChild>
+								<Link
+									to={sessionsPath(searchParams)}
+									aria-label={t("explore.openInSessions")}
+								>
+									<ArrowUpRight className="size-3.5" />
+								</Link>
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("explore.openInSessions")}</TooltipContent>
+					</UiTooltip>
 				</div>
 
 				{explore.isLoading && !explore.data ? (
@@ -1216,7 +1191,7 @@ export function ExplorePage() {
 										<span className="truncate">{row.label}</span>
 									</span>
 
-									<span className="text-right font-medium tabular">
+									<span className="text-right text-[12.5px] font-medium tabular">
 										{activeMetric === "tokens" ? (
 											<TokenTotal totals={row.totals} />
 										) : (

@@ -108,7 +108,7 @@ export function DetailLevelControl({
 			<PopoverContent align="end" className="w-72 p-4">
 				<div className="flex items-baseline justify-between">
 					<span className="text-[12px] font-medium">{t("session.detail")}</span>
-					<span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground">
+					<span className="text-[12px] font-medium text-muted-foreground">
 						{t((preview?.label ?? "detail.chat.label") as TranslationKey)}
 					</span>
 				</div>

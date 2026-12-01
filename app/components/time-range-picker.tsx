@@ -399,7 +399,7 @@ export function TimeRangePicker() {
 			>
 				<div className="grid md:grid-cols-[152px_auto]">
 					<aside className="bg-surface/75 p-2.5">
-						<div className="px-2 pb-1.5 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75">
+						<div className="px-2 pb-1.5 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
 							{t("range.title")}
 						</div>
 						<div className="grid grid-cols-2 gap-0.5 md:grid-cols-1">

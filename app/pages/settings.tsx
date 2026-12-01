@@ -152,12 +152,9 @@ export function SettingsPage() {
 					</p>
 					{saving || justSaved ? (
 						<span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground transition-opacity">
-							<span
-								className={cn(
-									"size-1.5 rounded-full",
-									saving ? "animate-pulse bg-warning" : "bg-success",
-								)}
-							/>
+							{saving ? (
+								<span className="size-1.5 animate-pulse rounded-full bg-warning" />
+							) : null}
 							{saving ? t("settings.saving") : t("settings.savedLocally")}
 						</span>
 					) : null}
@@ -603,18 +600,20 @@ export function SettingsPage() {
 							<div className="flex items-center gap-3">
 								{pricingStatus ? (
 									<span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground tabular">
-										<span
-											className={cn(
-												"size-1.5 rounded-full",
-												pricingStatus.lastError
-													? "bg-destructive"
-													: pricingStatus.state === "offline"
-														? "bg-muted-foreground/60"
-														: pricingStatus.fetchedAt
-															? "bg-success"
+										{pricingStatus.lastError ||
+										pricingStatus.state === "offline" ||
+										!pricingStatus.fetchedAt ? (
+											<span
+												className={cn(
+													"size-1.5 rounded-full",
+													pricingStatus.lastError
+														? "bg-destructive"
+														: pricingStatus.state === "offline"
+															? "bg-muted-foreground/60"
 															: "bg-warning",
-											)}
-										/>
+												)}
+											/>
+										) : null}
 										{pricingStatus.lastError ? (
 											<span className="text-destructive">
 												{t("pricing.pillSyncFailed")}
@@ -668,7 +667,7 @@ function SettingsGroup({
 }) {
 	return (
 		<section id={`settings-${id}`} className="scroll-mt-6">
-			<h2 className="border-b border-border-subtle pb-2 text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+			<h2 className="border-b border-border-subtle pb-2 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
 				{title}
 			</h2>
 			<div className="mt-2 space-y-0.5">{children}</div>

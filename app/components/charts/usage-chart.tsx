@@ -233,7 +233,7 @@ export function UsageChart({
 							</DropdownMenuContent>
 						</DropdownMenu>
 					) : (
-						<span className="rounded-full bg-surface px-2.5 py-0.5 text-[11px] text-muted-foreground">
+						<span className="text-[11.5px] text-muted-foreground">
 							{t(`chart.by.${unit}`)}
 						</span>
 					)}

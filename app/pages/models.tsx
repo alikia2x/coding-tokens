@@ -201,15 +201,12 @@ export function ModelsPage() {
 	const isInitialLoading = models.isLoading && !models.data;
 
 	return (
-		<PageContainer className="page-enter max-w-[1180px]">
+		<PageContainer className="page-enter max-w-[1160px]">
 			<SectionHeading
-				title={
-					<span className="text-[22px] font-semibold tracking-[-0.025em]">
-						{t("common.models")}
-					</span>
-				}
+				as="h1"
+				title={t("common.models")}
 				description={
-					<span className="mt-0.5 inline-flex flex-wrap items-center gap-2.5 text-[12.5px] text-muted-foreground">
+					<span className="inline-flex flex-wrap items-center gap-2.5">
 						<span>
 							{t("count.activeModels", {
 								count: rows.length,
@@ -362,7 +359,7 @@ export function ModelsPage() {
 			)}
 			{!isInitialLoading && rows.length > 0 && (
 				<div className="mt-5">
-					<div className="hidden grid-cols-[minmax(200px,1.25fr)_88px_68px_80px_68px_116px_72px_68px_92px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
+					<div className="hidden grid-cols-[minmax(200px,1.25fr)_88px_68px_80px_68px_116px_72px_68px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
 						<ColumnSortButton
 							label={t("common.model")}
 							active={sort.key === "model"}
@@ -426,7 +423,7 @@ export function ModelsPage() {
 							return (
 								<div
 									key={row.model}
-									className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 xl:grid-cols-[minmax(200px,1.25fr)_88px_68px_80px_68px_116px_72px_68px_92px]"
+									className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 xl:grid-cols-[minmax(200px,1.25fr)_88px_68px_80px_68px_116px_72px_68px_96px]"
 								>
 									<div className="flex min-w-0 items-center gap-2.5">
 										<ModelBrandIcon model={row.model} className="size-4" />

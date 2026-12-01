@@ -5,13 +5,16 @@ export function SectionHeading({
 	title,
 	description,
 	actions,
+	as = "h2",
 	className,
 }: {
 	title: ReactNode;
 	description?: ReactNode;
 	actions?: ReactNode;
+	as?: "h1" | "h2";
 	className?: string;
 }) {
+	const HeadingTag = as;
 	return (
 		<div
 			className={cn(
@@ -20,13 +23,25 @@ export function SectionHeading({
 			)}
 		>
 			<div className="min-w-0">
-				<h2 className="text-[14px] font-semibold tracking-[-0.015em] text-foreground">
+				<HeadingTag
+					className={cn(
+						"text-foreground",
+						as === "h1"
+							? "text-[22px] font-semibold tracking-[-0.025em]"
+							: "text-[14px] font-semibold tracking-[-0.015em]",
+					)}
+				>
 					{title}
-				</h2>
+				</HeadingTag>
 				{description ? (
-					<p className="mt-0.5 text-[12px] text-muted-foreground">
+					<div
+						className={cn(
+							"text-muted-foreground",
+							as === "h1" ? "mt-1 text-[12.5px]" : "mt-0.5 text-[12px]",
+						)}
+					>
 						{description}
-					</p>
+					</div>
 				) : null}
 			</div>
 			{actions ? (

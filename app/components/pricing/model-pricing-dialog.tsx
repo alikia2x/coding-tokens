@@ -375,7 +375,6 @@ export function ModelPricingDialog({
 
 				<ToggleGroup
 					type="single"
-					variant="outline"
 					size="sm"
 					value={mode}
 					onValueChange={(value) => {

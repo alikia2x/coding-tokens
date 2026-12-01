@@ -20,14 +20,14 @@ export function SummaryStrip({
 		>
 			{items.map((item) => (
 				<div key={item.label} className="min-w-0">
-					<div className="text-[11px] font-medium text-muted-foreground">
+					<div className="text-[11.5px] font-medium text-muted-foreground">
 						{item.label}
 					</div>
-					<div className="mt-1 text-[20px] font-semibold leading-tight tracking-[-0.025em] text-foreground tabular">
+					<div className="mt-1 text-[22px] font-semibold leading-tight tracking-[-0.025em] text-foreground tabular">
 						{item.value}
 					</div>
 					{item.detail ? (
-						<div className="mt-0.5 text-[11px] text-muted-foreground">
+						<div className="mt-0.5 text-[11.5px] text-muted-foreground">
 							{item.detail}
 						</div>
 					) : null}

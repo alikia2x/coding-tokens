@@ -9,14 +9,12 @@ export function KpiCard({
 	value,
 	detail,
 	previous,
-	emphasis = "primary",
 	className,
 }: {
 	label: string;
 	value: ReactNode;
 	detail?: ReactNode;
 	previous?: { current: number; previous: number | null };
-	emphasis?: "primary" | "secondary";
 	className?: string;
 }) {
 	const delta = previous
@@ -25,23 +23,19 @@ export function KpiCard({
 	const t = useT();
 	return (
 		<div
-			className={cn(
-				"flex min-w-0 flex-col justify-between py-1",
-				emphasis === "secondary" && "lg:pl-2",
-				className,
-			)}
+			className={cn("flex min-w-0 flex-col justify-between py-1", className)}
 		>
-			<div className="flex items-center justify-between gap-2">
+			<div className="flex items-center gap-2">
 				<div className="text-[11.5px] font-medium text-muted-foreground">
 					{label}
 				</div>
 				{delta ? (
 					<span
 						className={cn(
-							"inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium tabular",
+							"inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular",
 							delta.direction === "up"
-								? "bg-success-surface text-success"
-								: "bg-surface text-muted-foreground",
+								? "text-success"
+								: "text-muted-foreground",
 						)}
 						title={t("metric.comparedPrevious")}
 					>
@@ -54,14 +48,7 @@ export function KpiCard({
 					</span>
 				) : null}
 			</div>
-			<div
-				className={cn(
-					"mt-2 leading-none tabular",
-					emphasis === "primary"
-						? "text-[28px] font-semibold tracking-[-0.03em] text-foreground"
-						: "text-[21px] font-medium tracking-[-0.02em] text-foreground/90",
-				)}
-			>
+			<div className="mt-2 text-[24px] font-semibold leading-none tracking-[-0.025em] text-foreground tabular">
 				{value}
 			</div>
 			{detail ? (

@@ -217,18 +217,21 @@ export function PricingCatalogDialog({
 					<div className="flex items-center justify-between gap-3 rounded-md border bg-muted/20 px-3 py-2.5">
 						<div className="min-w-0">
 							<div className="flex flex-wrap items-center gap-2 text-[12px]">
-								<span
-									className={cn(
-										"size-1.5 shrink-0 rounded-full",
-										status?.lastError || status?.state === "missing"
-											? "bg-destructive"
-											: status?.state === "offline"
-												? "bg-muted-foreground/60"
-												: status?.state === "stale"
-													? "bg-warning"
-													: "bg-success",
-									)}
-								/>
+								{status?.lastError ||
+								status?.state === "missing" ||
+								status?.state === "offline" ||
+								status?.state === "stale" ? (
+									<span
+										className={cn(
+											"size-1.5 shrink-0 rounded-full",
+											status?.lastError || status?.state === "missing"
+												? "bg-destructive"
+												: status?.state === "offline"
+													? "bg-muted-foreground/60"
+													: "bg-warning",
+										)}
+									/>
+								) : null}
 								<span className="font-medium text-foreground">
 									{status?.lastError
 										? t("pricing.pillSyncFailed")
@@ -312,13 +315,13 @@ export function PricingCatalogDialog({
 								<Button
 									type="button"
 									size="sm"
-									variant="outline"
+									variant="subtle"
 									onClick={openAddRule}
 								>
 									<Plus className="size-3.5" />
 									{t("pricing.rules.add")}
 								</Button>
-								<div className="flex items-center gap-1.5">
+								<div className="flex items-center gap-1">
 									<input
 										ref={fileInputRef}
 										type="file"
@@ -328,22 +331,22 @@ export function PricingCatalogDialog({
 									/>
 									<Button
 										type="button"
-										size="xs"
+										size="sm"
 										variant="ghost"
 										disabled={importRules.isPending}
 										onClick={() => fileInputRef.current?.click()}
 									>
-										<Upload className="size-3" />
+										<Upload className="size-3.5" />
 										{t("pricing.rules.importJson")}
 									</Button>
 									<Button
 										type="button"
-										size="xs"
+										size="sm"
 										variant="ghost"
 										disabled={customRuleList.length === 0}
 										onClick={handleExportRules}
 									>
-										<Download className="size-3" />
+										<Download className="size-3.5" />
 										{t("pricing.rules.exportJson")}
 									</Button>
 								</div>

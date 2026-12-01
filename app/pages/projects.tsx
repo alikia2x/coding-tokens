@@ -163,19 +163,12 @@ export function ProjectsPage() {
 	return (
 		<PageContainer className="page-enter max-w-[1160px]">
 			<SectionHeading
-				title={
-					<span className="text-[22px] font-semibold tracking-[-0.025em]">
-						{t("common.projects")}
-					</span>
-				}
-				description={
-					<span className="mt-0.5 inline-block text-[12.5px] text-muted-foreground">
-						{t("count.activeProjects", {
-							count: rows.length,
-							formatted: formatNumber(rows.length),
-						})}
-					</span>
-				}
+				as="h1"
+				title={t("common.projects")}
+				description={t("count.activeProjects", {
+					count: rows.length,
+					formatted: formatNumber(rows.length),
+				})}
 			/>
 
 			<SummaryStrip

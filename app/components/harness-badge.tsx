@@ -49,7 +49,7 @@ export function HarnessDotCluster({
 			<TooltipTrigger asChild>
 				<span
 					className={cn(
-						"inline-flex items-center gap-1 rounded-full bg-surface/90 px-2 py-1 text-[10px] font-medium text-muted-foreground",
+						"inline-flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground",
 						className,
 					)}
 				>

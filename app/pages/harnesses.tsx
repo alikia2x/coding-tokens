@@ -103,11 +103,8 @@ export function HarnessesPage() {
 	return (
 		<PageContainer className="page-enter max-w-[1160px]">
 			<SectionHeading
-				title={
-					<span className="text-[22px] font-semibold tracking-[-0.025em]">
-						{t("common.harnesses")}
-					</span>
-				}
+				as="h1"
+				title={t("common.harnesses")}
 				description={t("harnesses.description")}
 			/>
 			<SummaryStrip
@@ -237,7 +234,7 @@ function HarnessRow({
 					<span className="flex min-w-0 flex-col">
 						<span className="flex items-center gap-2">
 							<HarnessDot harness={row.harness} className="size-2.5" />
-							<span className="truncate text-[13px] font-semibold text-foreground">
+							<span className="truncate text-[12.5px] font-medium text-foreground">
 								{row.label}
 							</span>
 							{row.warnings.length ? (
@@ -287,7 +284,7 @@ function HarnessRow({
 					<span className="hidden text-right text-[12px] tabular lg:block">
 						{formatTokens(totalTokens(row.totals))}
 					</span>
-					<span className="shrink-0 whitespace-nowrap text-right text-[12.5px] font-semibold tabular">
+					<span className="shrink-0 whitespace-nowrap text-right text-[12.5px] font-medium tabular">
 						{formatCost(row.totals.costUsd)}
 					</span>
 					<ChevronRight
@@ -317,27 +314,7 @@ function HarnessRow({
 				<div>
 					<div className="grid gap-6 px-4 pb-4 pt-1 lg:grid-cols-[1.05fr_1fr]">
 						<div>
-							<div className="flex items-center justify-between text-[11.5px]">
-								<span className="font-medium text-muted-foreground">
-									{t("metric.costShare")}
-								</span>
-								<span className="font-semibold tabular">
-									{formatPercent(row.costShare)}
-								</span>
-							</div>
-							<div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-								<div
-									className="h-full rounded-full bg-chart-1 transition-[width] duration-300"
-									style={{
-										width:
-											row.costShare > 0
-												? `${Math.max(2, row.costShare * 100)}%`
-												: "0%",
-									}}
-								/>
-							</div>
-
-							<div className="mt-4 text-[11px] font-medium text-muted-foreground">
+							<div className="text-[11.5px] font-medium text-muted-foreground">
 								{t("harnesses.dataSources")}
 							</div>
 							<div className="mt-1.5 space-y-1">

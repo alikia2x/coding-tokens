@@ -29,7 +29,6 @@ import { useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
 import { useHeatmap, useOverview } from "~/lib/queries";
-import { useRangeLabel } from "~/lib/range";
 import { useSettings } from "~/lib/settings";
 import { useAppStore } from "~/lib/store";
 import {
@@ -91,7 +90,6 @@ export function OverviewPage() {
 	const overview = useOverview(range, bucketOverride);
 	const heatmap = useHeatmap();
 	const t = useT();
-	const rangeLabel = useRangeLabel();
 	const rangeQuery = rangeQueryString(range);
 
 	const data = overview.data;
@@ -136,36 +134,17 @@ export function OverviewPage() {
 
 	return (
 		<PageContainer className="page-enter">
-			<div className="flex flex-wrap items-end justify-between gap-3">
-				<div>
-					<h1 className="text-[22px] font-semibold tracking-[-0.025em]">
-						{t("nav.overview")}
-					</h1>
-					<div className="mt-1.5 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
-						<span>{rangeLabel}</span>
-						<span>
-							{t("count.requests", {
-								count: data.totals.requests,
-								formatted: formatNumber(data.totals.requests),
-							})}
-						</span>
-						<span>
-							{t("count.sessions", {
-								count: data.totals.sessions,
-								formatted: formatNumber(data.totals.sessions),
-							})}
-						</span>
-					</div>
-				</div>
-				<span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground tabular">
-					<span className="size-1.5 rounded-full bg-success/80" />
+			<div className="flex flex-wrap items-baseline justify-between gap-3">
+				<h1 className="text-[22px] font-semibold tracking-[-0.025em]">
+					{t("nav.overview")}
+				</h1>
+				<span className="text-[11.5px] text-muted-foreground tabular">
 					{t("common.updated")} {formatRelativeTime(data.indexedAt)}
 				</span>
 			</div>
 
 			<div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 border-b border-border-subtle pb-6 lg:grid-cols-[1.1fr_1.2fr_1fr_1fr_1fr]">
 				<KpiCard
-					emphasis="primary"
 					label={t("metric.cost")}
 					value={formatCost(data.totals.costUsd)}
 					detail={t("count.harnesses", {
@@ -182,7 +161,6 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
-					emphasis="primary"
 					label={t("metric.tokens")}
 					value={<TokenTotal totals={data.totals} />}
 					detail={t("metric.cacheReadShare", {
@@ -198,7 +176,6 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
-					emphasis="secondary"
 					label={t("metric.requests")}
 					value={formatNumber(data.totals.requests)}
 					detail={t("metric.costPerRequestValue", {
@@ -218,7 +195,6 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
-					emphasis="secondary"
 					label={t("common.sessions")}
 					value={formatNumber(data.totals.sessions)}
 					detail={t("count.requestsPerSession", requestsPerSession)}
@@ -232,7 +208,6 @@ export function OverviewPage() {
 					}
 				/>
 				<KpiCard
-					emphasis="secondary"
 					label={t("metric.messages")}
 					value={formatNumber(data.totals.messages)}
 					detail={t("count.messagesPerSession", messagesPerSession)}
@@ -343,10 +318,10 @@ export function OverviewPage() {
 											{localizeLabel(t, project.name)}
 										</span>
 										<div className="flex shrink-0 items-center gap-3 text-[12px] tabular">
-											<span className="w-14 shrink-0 text-right text-[11px] text-muted-foreground">
+											<span className="w-16 shrink-0 text-right text-[12px] text-muted-foreground">
 												{formatTokens(tokensCount)}
 											</span>
-											<span className="min-w-[78px] shrink-0 whitespace-nowrap text-right font-medium">
+											<span className="min-w-[78px] shrink-0 whitespace-nowrap text-right text-[12px] font-medium">
 												{formatCost(project.totals.costUsd)}
 											</span>
 										</div>
@@ -361,13 +336,13 @@ export function OverviewPage() {
 												}}
 											/>
 										</div>
-										<span className="shrink-0 text-[10.5px] text-muted-foreground tabular">
+										<span className="w-14 shrink-0 text-right text-[12px] text-muted-foreground tabular">
 											{t("count.sessions", {
 												count: project.totals.sessions,
 												formatted: formatNumber(project.totals.sessions),
 											})}
 										</span>
-										<span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
+										<span className="w-16 shrink-0 text-right text-[11px] text-muted-foreground">
 											{formatRelativeTime(project.lastActivityAt)}
 										</span>
 									</div>
@@ -409,12 +384,6 @@ export function OverviewPage() {
 								className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors hover:bg-hover/70"
 							>
 								<HarnessDot harness={session.harness} />
-								{session.isLive ? (
-									<span
-										className="size-1.5 shrink-0 animate-pulse rounded-full bg-success"
-										title={t("session.live")}
-									/>
-								) : null}
 								<div className="min-w-0 flex-1">
 									<div className="truncate text-[12.5px] font-medium text-foreground">
 										{localizeLabel(t, session.title)}
