@@ -542,7 +542,9 @@ describe("Antigravity T3 ACP, subagents, and token parsing", () => {
 			expect(acpRecords[0]?.messageId).toBe("req-acp-1");
 			expect(acpRecords[0]?.cwd).toBe("/tmp/t3-project");
 			expect(acpRecords[0]?.cacheWriteTokens).toBe(0);
+			expect(acpRecords[0]?.outputTokens).toBe(60);
 			expect(acpRecords[0]?.reasoningTokens).toBe(40);
+			expect(acpRecords[0]?.turnId).toBe("1");
 			expect(acpRecords[0]?.timestamp).toBe(1_780_000_000_000);
 			expect(acpRecords[0]?.isSubagent).toBeUndefined();
 

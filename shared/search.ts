@@ -25,6 +25,7 @@ export interface ParsedSearch {
 }
 
 export interface SearchableSession {
+	key?: string;
 	title: string;
 	projectName: string;
 	cwd: string | null;
@@ -442,6 +443,7 @@ function haystackFor(session: SearchableSession): string {
 			session.projectName,
 			session.cwd ?? "",
 			session.harness,
+			session.key ?? "",
 			session.sessionId,
 			...session.models,
 			session.body ?? "",
@@ -461,7 +463,7 @@ function filterValues(
 		case "model":
 			return session.models;
 		case "id":
-			return [session.sessionId];
+			return session.key ? [session.sessionId, session.key] : [session.sessionId];
 		case "title":
 			return [session.title];
 		case "is":
@@ -528,6 +530,7 @@ export function scoreSessionQuery(
 	const body = session.body ? normalizeSearchText(session.body) : "";
 	const raw = normalizeSearchText(query.raw);
 	const sessionId = session.sessionId.toLowerCase();
+	const sessionKey = session.key?.toLowerCase() ?? "";
 
 	let score = 0;
 
@@ -541,10 +544,19 @@ export function scoreSessionQuery(
 			score += 35;
 		}
 
-		if (sessionId === raw) {
-			score += 150;
-		} else if (raw.length >= 6 && sessionId.startsWith(raw)) {
-			score += 80;
+		const idTarget = raw.startsWith("id:") ? raw.slice(3).trim() : raw;
+		if (idTarget) {
+			if (sessionId === idTarget || (sessionKey && sessionKey === idTarget)) {
+				score += 220;
+			} else if (
+				idTarget.length >= 6 &&
+				(sessionId.startsWith(idTarget) ||
+					(sessionKey && sessionKey.startsWith(idTarget)))
+			) {
+				score += 120;
+			} else if (idTarget.length >= 6 && sessionId.includes(idTarget)) {
+				score += 75;
+			}
 		}
 
 		if (
@@ -704,6 +716,25 @@ export function matchesTextQuery(
 		return evaluateTextAst(query.ast, haystack, facets);
 	}
 	return true;
+}
+
+export function isSessionIdMatch(
+	session: { sessionId: string; key?: string },
+	raw: string,
+): boolean {
+	const normalized = normalizeSearchText(raw);
+	if (!normalized) return false;
+	const target = normalized.startsWith("id:")
+		? normalized.slice(3).trim()
+		: normalized;
+	if (!target) return false;
+	const id = session.sessionId.toLowerCase();
+	const key = session.key?.toLowerCase() ?? "";
+	if (id === target || (key && key === target)) return true;
+	if (target.length >= 6 && (id.includes(target) || (key && key.includes(target)))) {
+		return true;
+	}
+	return false;
 }
 
 export function highlightTerms(query: ParsedSearch): string[] {

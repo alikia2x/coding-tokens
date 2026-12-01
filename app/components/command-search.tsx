@@ -1,4 +1,4 @@
-import { parseSearchQuery } from "@shared/search";
+import { isSessionIdMatch, parseSearchQuery } from "@shared/search";
 import type { HarnessName } from "@shared/types";
 import { HARNESS_LABELS } from "@shared/types";
 import { useEffect, useMemo, useState } from "react";
@@ -137,57 +137,74 @@ export function CommandSearch() {
 							</CommandEmpty>
 							{data?.sessions.length ? (
 								<CommandGroup heading={t("common.sessions")}>
-									{data.sessions.map((session) => (
-										<CommandItem
-											key={session.key}
-											value={session.key}
-											onSelect={() => {
-												const find = parsed.terms[0]
-													? `?find=${encodeURIComponent(parsed.terms[0])}`
-													: "";
-												navigate(
-													`/sessions/${session.harness}/${encodeURIComponent(session.sessionId)}${find}`,
-												);
-												close();
-											}}
-											className="items-start gap-2.5 py-2"
-										>
-											<HarnessDot
-												harness={session.harness}
-												className="mt-1.5"
-											/>
-											<div className="min-w-0 flex-1">
-												<div className="truncate text-[13px] font-medium">
-													<Highlight
-														text={localizeLabel(t, session.title)}
-														terms={parsed.terms}
-													/>
-												</div>
-												<div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-													<span className="truncate">
-														{localizeLabel(t, session.projectName)}
-													</span>
-													<span className="tabular text-[11px] text-muted-foreground">
-														{formatCost(session.costUsd)}
-													</span>
-													<span>
-														{formatRelativeTime(session.lastActivityAt)}
-													</span>
-												</div>
-												{session.snippet ? (
-													<div className="mt-1 truncate text-[11px] text-muted-foreground/90">
+									{data.sessions.map((session) => {
+										const matchedById =
+											isSessionIdMatch(session, debounced) ||
+											parsed.filters.id.length > 0;
+										return (
+											<CommandItem
+												key={session.key}
+												value={session.key}
+												onSelect={() => {
+													const find =
+														!matchedById && parsed.terms[0]
+															? `?find=${encodeURIComponent(parsed.terms[0])}`
+															: "";
+													navigate(
+														`/sessions/${session.harness}/${encodeURIComponent(session.sessionId)}${find}`,
+													);
+													close();
+												}}
+												className="items-start gap-2.5 py-2"
+											>
+												<HarnessDot
+													harness={session.harness}
+													className="mt-1.5"
+												/>
+												<div className="min-w-0 flex-1">
+													<div className="truncate text-[13px] font-medium">
 														<Highlight
-															text={session.snippet}
+															text={localizeLabel(t, session.title)}
 															terms={parsed.terms}
 														/>
 													</div>
-												) : null}
-											</div>
-											<span className="mt-0.5 text-[10px] text-muted-foreground">
-												{HARNESS_LABELS[session.harness]}
-											</span>
-										</CommandItem>
-									))}
+													<div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+														<span className="truncate">
+															{localizeLabel(t, session.projectName)}
+														</span>
+														<span className="tabular text-[11px] text-muted-foreground">
+															{formatCost(session.costUsd)}
+														</span>
+														<span>
+															{formatRelativeTime(session.lastActivityAt)}
+														</span>
+													</div>
+													{matchedById ? (
+														<div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
+															<Highlight
+																text={session.sessionId}
+																terms={[
+																	...parsed.terms,
+																	...parsed.filters.id,
+																]}
+															/>
+														</div>
+													) : null}
+													{session.snippet ? (
+														<div className="mt-1 truncate text-[11px] text-muted-foreground/90">
+															<Highlight
+																text={session.snippet}
+																terms={parsed.terms}
+															/>
+														</div>
+													) : null}
+												</div>
+												<span className="mt-0.5 text-[10px] text-muted-foreground">
+													{HARNESS_LABELS[session.harness]}
+												</span>
+											</CommandItem>
+										);
+									})}
 								</CommandGroup>
 							) : null}
 							{data?.projects.length ? (

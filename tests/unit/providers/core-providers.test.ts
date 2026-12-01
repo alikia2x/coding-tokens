@@ -1866,7 +1866,7 @@ describe("Core Provider: Antigravity (Feature 10)", () => {
 					expect(result.records[0]?.model).toBe("gemini-2.5-pro");
 					expect(result.records[0]?.messageId).toBe("req-ag-1");
 					expect(result.records[0]?.inputTokens).toBe(2500);
-					expect(result.records[0]?.outputTokens).toBe(500);
+					expect(result.records[0]?.outputTokens).toBe(450);
 					expect(result.records[0]?.cacheReadTokens).toBe(1800);
 					expect(result.records[0]?.reasoningTokens).toBe(50);
 					expect(result.messages.get("ag-sess-1")).toBe(1);
@@ -1920,7 +1920,7 @@ describe("Core Provider: Antigravity (Feature 10)", () => {
 					const result = await provider.readUsage(mockPaths, items[0]);
 					expect(result.records.length).toBe(1);
 					expect(result.records[0]?.inputTokens).toBe(1500);
-					expect(result.records[0]?.outputTokens).toBe(325);
+					expect(result.records[0]?.outputTokens).toBe(300);
 					expect(result.records[0]?.reasoningTokens).toBe(25);
 				},
 			);

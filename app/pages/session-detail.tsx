@@ -5,7 +5,7 @@ import type {
 } from "@shared/types";
 import { ChevronLeft, FolderOpen, Search } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import { DetailLevelControl } from "~/components/detail-level-control";
 import { EmptyState } from "~/components/empty-state";
 import { HarnessBadge } from "~/components/harness-badge";
@@ -31,7 +31,7 @@ import { formatDateTime } from "~/lib/format";
 import { useProgressiveLimit, useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
-import { useSessionDetail } from "~/lib/queries";
+import { useResolveSession, useSessionDetail } from "~/lib/queries";
 import { useSettings } from "~/lib/settings";
 import { useAppStore } from "~/lib/store";
 import { sessionsPath } from "~/lib/time-range";
@@ -95,6 +95,88 @@ function ExportResultDialog({
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+export function SessionIdRedirect() {
+	const { sessionId = "" } = useParams();
+	const [searchParams] = useSearchParams();
+	const range = useResolvedRange();
+	const t = useT();
+	const resolved = useResolveSession(sessionId, Boolean(sessionId));
+
+	if (resolved.isLoading) {
+		return (
+			<PageContainer className="py-6">
+				<Skeleton className="h-6 w-64" />
+				<Skeleton className="mt-3 h-4 w-40" />
+			</PageContainer>
+		);
+	}
+
+	if (resolved.data?.exact) {
+		const target = resolved.data.exact;
+		const qs = searchParams.toString();
+		return (
+			<Navigate
+				to={`/sessions/${target.harness}/${encodeURIComponent(target.sessionId)}${qs ? `?${qs}` : ""}`}
+				replace
+			/>
+		);
+	}
+
+	const matches = resolved.data?.matches ?? [];
+	if (matches.length > 0) {
+		return (
+			<PageContainer className="py-6">
+				<Link
+					to={sessionsPath(range)}
+					className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
+				>
+					<ChevronLeft className="size-3.5" />
+					{t("common.sessions")}
+				</Link>
+				<h1 className="mt-4 text-[16px] font-medium">
+					{sessionId}
+				</h1>
+				<div className="mt-4 divide-y rounded-lg border">
+					{matches.map((match) => (
+						<Link
+							key={match.key}
+							to={`/sessions/${match.harness}/${encodeURIComponent(match.sessionId)}`}
+							className="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
+						>
+							<div className="min-w-0 flex-1">
+								<div className="truncate text-[13px] font-medium">
+									{localizeLabel(t, match.title)}
+								</div>
+								<div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+									<span className="truncate">{match.sessionId}</span>
+								</div>
+							</div>
+							<HarnessBadge harness={match.harness} />
+						</Link>
+					))}
+				</div>
+			</PageContainer>
+		);
+	}
+
+	return (
+		<PageContainer className="py-6">
+			<Link
+				to={sessionsPath(range)}
+				className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
+			>
+				<ChevronLeft className="size-3.5" />
+				{t("common.sessions")}
+			</Link>
+			<EmptyState
+				title={t("empty.results")}
+				description={sessionId}
+				className="mt-6"
+			/>
+		</PageContainer>
 	);
 }
 

@@ -194,15 +194,49 @@ export function readAntigravityBlobMeta(
 	return { cwd, startedAt, isSubagent, subagentType, subagentRole };
 }
 
-export function readAntigravityStepTimestamp(
-	metadataBlob: Uint8Array | null,
+export interface AntigravityStepTiming {
+	createdAt: number | null;
+	firstTokenAt: number | null;
+	startedAt: number | null;
+	completedAt: number | null;
+}
+
+function readProtoTimestampField(
+	fields: ReturnType<typeof decodeProto>,
+	fieldNumber: number,
 ): number | null {
-	if (!metadataBlob) return null;
-	const stepMeta = decodeProto(metadataBlob);
-	const tsFields = protoSub(stepMeta.find((f) => f.field === 1));
+	const tsFields = protoSub(
+		fields.find((f) => f.field === fieldNumber && f.wire === 2),
+	);
 	const sec = tsFields.find((f) => f.field === 1 && f.wire === 0)?.val;
 	const nano = tsFields.find((f) => f.field === 2 && f.wire === 0)?.val ?? 0;
 	return sec ? sec * 1000 + Math.floor(nano / 1e6) : null;
+}
+
+export function readAntigravityStepTiming(
+	metadataBlob: Uint8Array | null,
+): AntigravityStepTiming {
+	if (!metadataBlob) {
+		return {
+			createdAt: null,
+			firstTokenAt: null,
+			startedAt: null,
+			completedAt: null,
+		};
+	}
+	const stepMeta = decodeProto(metadataBlob);
+	return {
+		createdAt: readProtoTimestampField(stepMeta, 1),
+		firstTokenAt: readProtoTimestampField(stepMeta, 6),
+		startedAt: readProtoTimestampField(stepMeta, 7),
+		completedAt: readProtoTimestampField(stepMeta, 8),
+	};
+}
+
+export function readAntigravityStepTimestamp(
+	metadataBlob: Uint8Array | null,
+): number | null {
+	return readAntigravityStepTiming(metadataBlob).createdAt;
 }
 
 export interface T3AntigravityMeta {

@@ -217,6 +217,7 @@ function sessionSearchable(
 	body?: string,
 ): SearchableSession {
 	return {
+		key: session.key,
 		title: session.title,
 		projectName: session.projectName,
 		cwd: session.cwd,
@@ -229,6 +230,82 @@ function sessionSearchable(
 		body,
 		lastActivityAt: session.lastActivityAt,
 	};
+}
+
+export interface SessionIdResolveResult {
+	query: string;
+	exact: SessionSummary | null;
+	matches: SessionSummary[];
+}
+
+export function resolveSessionById(
+	raw: string,
+	source: SearchDataSource = defaultSearchSource,
+): SessionIdResolveResult {
+	const trimmed = raw.trim();
+	const stripped = trimmed.toLowerCase().startsWith("id:")
+		? trimmed.slice(3).trim()
+		: trimmed;
+	const needle = stripped.toLowerCase();
+	if (!needle) return { query: raw, exact: null, matches: [] };
+
+	const sessions = source.sessionSummaries({ from: null, until: null });
+	const byRecent = (left: SessionSummary, right: SessionSummary) =>
+		(right.lastActivityAt ?? right.startedAt ?? 0) -
+		(left.lastActivityAt ?? left.startedAt ?? 0);
+
+	const exactMatches = sessions
+		.filter(
+			(s) =>
+				s.key.toLowerCase() === needle || s.sessionId.toLowerCase() === needle,
+		)
+		.sort(byRecent);
+	if (exactMatches.length === 1) {
+		return {
+			query: raw,
+			exact: exactMatches[0] ?? null,
+			matches: exactMatches,
+		};
+	}
+	if (exactMatches.length > 1) {
+		return { query: raw, exact: null, matches: exactMatches.slice(0, 10) };
+	}
+
+	const prefixMatches = sessions
+		.filter(
+			(s) =>
+				s.sessionId.toLowerCase().startsWith(needle) ||
+				s.key.toLowerCase().startsWith(needle),
+		)
+		.sort(byRecent);
+	if (prefixMatches.length > 0) {
+		return {
+			query: raw,
+			exact:
+				prefixMatches.length === 1 && needle.length >= 6
+					? (prefixMatches[0] ?? null)
+					: null,
+			matches: prefixMatches.slice(0, 10),
+		};
+	}
+
+	if (needle.length >= 6) {
+		const substringMatches = sessions
+			.filter(
+				(s) =>
+					s.sessionId.toLowerCase().includes(needle) ||
+					s.key.toLowerCase().includes(needle),
+			)
+			.sort(byRecent);
+		return {
+			query: raw,
+			exact:
+				substringMatches.length === 1 ? (substringMatches[0] ?? null) : null,
+			matches: substringMatches.slice(0, 10),
+		};
+	}
+
+	return { query: raw, exact: null, matches: [] };
 }
 
 export function extractSnippet(

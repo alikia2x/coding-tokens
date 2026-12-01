@@ -770,7 +770,7 @@ describe("Services: DefaultStorageService (Feature 7)", () => {
 			const version = upgraded
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(6);
+			expect(version).toBe(7);
 			const loaded = readHarnessRecords(upgraded, "codex");
 			expect(loaded).toHaveLength(2);
 			expect(loaded[0]?.rawModel).toBe("gpt-4o");

@@ -12,15 +12,47 @@ import {
 } from "../../util";
 import type { SessionDiscoveryItem } from "../types";
 import {
+	type AntigravityStepTiming,
 	existingAntigravityRoots,
 	loadSummaries,
 	loadT3AntigravityMeta,
 	readAntigravityBlobMeta,
 	readAntigravitySidecarCwd,
-	readAntigravityStepTimestamp,
+	readAntigravityStepTiming,
 	type T3AntigravityMeta,
 } from "./discovery";
 import { decodeProto, protoSub, protoText } from "./proto";
+
+function userTurnForStepIndex(
+	userStepIndices: readonly number[],
+	stepIndex: number,
+): string {
+	let lo = 0;
+	let hi = userStepIndices.length - 1;
+	let count = 0;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		const idx = userStepIndices[mid];
+		if (idx !== undefined && idx <= stepIndex) {
+			count = mid + 1;
+			lo = mid + 1;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return String(count);
+}
+
+function normalizeAntigravityOutputTokens(
+	rawOutputTokens: number,
+	reasoningTokens: number,
+): number {
+	// Antigravity proto field 3 already equals total output (field 9 thoughts + field 10 visible).
+	// Guard against any legacy record where field 3 might exclude field 9.
+	return rawOutputTokens >= reasoningTokens
+		? rawOutputTokens
+		: rawOutputTokens + reasoningTokens;
+}
 
 function readAntigravityDbRecords(options: {
 	filePath: string;
@@ -53,20 +85,26 @@ function readAntigravityDbRecords(options: {
 			const sessionIsSubagent =
 				blobMeta.isSubagent || t3Meta.subagents.has(sessionId);
 
-			const stepTimestamps = new Map<number, number>();
+			const stepTimings = new Map<number, AntigravityStepTiming>();
+			const userStepIndices: number[] = [];
 			let earliestStepTs: number | null = null;
 			if (tables.has("steps")) {
 				try {
 					const stepRows = db
-						.query<{ idx: number; metadata: Uint8Array | null }, []>(
-							"SELECT idx, metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx",
-						)
+						.query<
+							{ idx: number; step_type: number; metadata: Uint8Array | null },
+							[]
+						>("SELECT idx, step_type, metadata FROM steps ORDER BY idx")
 						.all();
 					for (const step of stepRows) {
-						const ts = readAntigravityStepTimestamp(step.metadata);
-						if (ts !== null) {
-							stepTimestamps.set(step.idx, ts);
-							if (earliestStepTs === null || ts < earliestStepTs) {
+						if (step.step_type === 14) {
+							userStepIndices.push(step.idx);
+						}
+						if (step.metadata) {
+							const timing = readAntigravityStepTiming(step.metadata);
+							stepTimings.set(step.idx, timing);
+							const ts = timing.createdAt;
+							if (ts !== null && (earliestStepTs === null || ts < earliestStepTs)) {
 								earliestStepTs = ts;
 							}
 						}
@@ -79,19 +117,8 @@ function readAntigravityDbRecords(options: {
 			}
 			sessionTimestamp ??= earliestStepTs;
 
-			if (!sessionIsSubagent && tables.has("steps")) {
-				try {
-					const userSteps = db
-						.query<{ count: number }, []>(
-							"SELECT COUNT(*) AS count FROM steps WHERE step_type = 14",
-						)
-						.get();
-					if (userSteps?.count) messages.set(sessionId, userSteps.count);
-				} catch (error) {
-					warnings.push(
-						`Antigravity: failed counting user steps in ${filePath} (${String(error)})`,
-					);
-				}
+			if (!sessionIsSubagent && userStepIndices.length > 0) {
+				messages.set(sessionId, userStepIndices.length);
 			}
 
 			let hasGenMetadata = false;
@@ -148,13 +175,21 @@ function readAntigravityDbRecords(options: {
 							kvRequestId ??
 							`${sessionId}:${row.idx}`;
 
+						const responseTiming =
+							lastStepIndex !== undefined
+								? (stepTimings.get(lastStepIndex + 1) ??
+									stepTimings.get(lastStepIndex))
+								: undefined;
 						const timestamp =
-							(lastStepIndex !== undefined
-								? (stepTimestamps.get(lastStepIndex + 1) ??
-									stepTimestamps.get(lastStepIndex))
-								: undefined) ??
+							responseTiming?.completedAt ??
+							responseTiming?.startedAt ??
+							responseTiming?.createdAt ??
 							sessionTimestamp ??
 							null;
+						const turnId =
+							lastStepIndex !== undefined && userStepIndices.length > 0
+								? userTurnForStepIndex(userStepIndices, lastStepIndex)
+								: "0";
 						const isSubagent = sessionIsSubagent || hasSubagentKv;
 
 						records.push(
@@ -163,10 +198,7 @@ function readAntigravityDbRecords(options: {
 									harness: "antigravity",
 									sessionId: boundCascadeId,
 									messageId: requestId,
-									turnId:
-										lastStepIndex !== undefined
-											? String(lastStepIndex)
-											: String(row.idx),
+									turnId,
 									cwd,
 									model: modelName(rawModel),
 									timestamp,
@@ -174,8 +206,10 @@ function readAntigravityDbRecords(options: {
 								},
 								{
 									input: inputTokens,
-									// Proto field 3 is candidate output excluding thoughts (field 9).
-									output: rawOutputTokens + reasoningTokens,
+									output: normalizeAntigravityOutputTokens(
+										rawOutputTokens,
+										reasoningTokens,
+									),
 									cacheRead: cacheReadTokens,
 									reasoning: reasoningTokens,
 								},
@@ -222,14 +256,23 @@ function readAntigravityDbRecords(options: {
 							protoText(f9.find((f) => f.field === 11 && f.wire === 2)) ??
 							`${sessionId}:step-${step.idx}`;
 
-						const stepTs = stepTimestamps.get(step.idx) ?? sessionTimestamp;
+						const stepTiming = stepTimings.get(step.idx);
+						const stepTs =
+							stepTiming?.completedAt ??
+							stepTiming?.startedAt ??
+							stepTiming?.createdAt ??
+							sessionTimestamp;
+						const turnId =
+							userStepIndices.length > 0
+								? userTurnForStepIndex(userStepIndices, step.idx)
+								: "0";
 						records.push(
 							usageRecord(
 								{
 									harness: "antigravity",
 									sessionId,
 									messageId: requestId,
-									turnId: String(step.idx),
+									turnId,
 									cwd,
 									model: "Unknown model",
 									timestamp: stepTs,
@@ -237,7 +280,10 @@ function readAntigravityDbRecords(options: {
 								},
 								{
 									input: inputTokens,
-									output: rawOutputTokens + reasoningTokens,
+									output: normalizeAntigravityOutputTokens(
+										rawOutputTokens,
+										reasoningTokens,
+									),
 									cacheRead: cacheReadTokens,
 									reasoning: reasoningTokens,
 								},

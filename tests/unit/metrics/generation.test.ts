@@ -74,7 +74,7 @@ describe("Generation metrics", () => {
 		).toBe(5500);
 	});
 
-	test("computeToolCallDurations handles explicit timestamps, fallbacks, and limits", () => {
+	test("computeToolCallDurations handles explicit timestamps and limits without stealing model time", () => {
 		const session: TranscriptSession = {
 			harness: "codex",
 			sessionId: "s-tools",
@@ -196,7 +196,7 @@ describe("Generation metrics", () => {
 			return item ? durations.get(item) : undefined;
 		};
 		expect(getDuration("c1")).toBe(2500);
-		expect(getDuration("c2")).toBe(1200);
+		expect(getDuration("c2")).toBeUndefined();
 		expect(getDuration("c3")).toBeUndefined();
 		expect(getDuration("c4")).toBeUndefined();
 	});

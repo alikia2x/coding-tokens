@@ -31,7 +31,7 @@ function timestampFromData(
 	fallback: number,
 ): number {
 	const time = objectOrEmpty(value.time);
-	return timestampMs(time.created) ?? fallback;
+	return timestampMs(time.completed) ?? timestampMs(time.created) ?? fallback;
 }
 
 function parseModelObject(value: unknown): Record<string, unknown> | null {

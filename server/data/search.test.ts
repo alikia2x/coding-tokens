@@ -11,7 +11,12 @@ import {
 } from "../../shared/search";
 import type { SearchPayload, SessionsSearchPayload } from "../../shared/types";
 import { handleApi } from "../api";
-import { extractSnippet, searchPayload, sessionSearchMatches } from "./search";
+import {
+	extractSnippet,
+	resolveSessionById,
+	searchPayload,
+	sessionSearchMatches,
+} from "./search";
 import { store } from "./store";
 
 const SESSION_A = "00000000-0000-4000-8000-000000000101";
@@ -405,6 +410,62 @@ describe("search ranking design", () => {
 
 		expect(idScore).toBeGreaterThan(otherScore);
 		expect(idScore).toBeGreaterThan(150);
+	});
+
+	test("resolves sessions directly by full ID, harness:id key, id: prefix, or unique prefix", () => {
+		const mockSource = {
+			allRecords: () => [],
+			sessionSummaries: () => [
+				{
+					key: "antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c",
+					harness: "antigravity" as const,
+					sessionId: "bcaee48d-7594-4d77-a49c-c9a5117f333c",
+					title: "Directory Planning",
+					cwd: "/tmp/vocalsynth",
+					projectName: "vocalsynth",
+					models: ["gemini-4-hydrogen"],
+					startedAt: 1000,
+					lastActivityAt: 2000,
+					durationMs: 1000,
+					totals: {
+						sessions: 1,
+						messages: 10,
+						requests: 20,
+						inputTokens: 100,
+						outputTokens: 50,
+						cacheReadTokens: 0,
+						cacheWriteTokens: 0,
+						reasoningTokens: 10,
+						costUsd: 0.1,
+						estimatedRequests: 0,
+						unpricedRequests: 0,
+					},
+					isSubagent: false,
+					isReview: false,
+					hasTranscript: true,
+				},
+			],
+			searchTextKeysFts: () => null,
+			sessionTextsByKeys: () => new Map<string, string>(),
+			searchTextsBySubstring: () => new Map<string, string>(),
+		};
+
+		expect(
+			resolveSessionById("bcaee48d-7594-4d77-a49c-c9a5117f333c", mockSource)
+				.exact?.key,
+		).toBe("antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c");
+		expect(
+			resolveSessionById(
+				"antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c",
+				mockSource,
+			).exact?.key,
+		).toBe("antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c");
+		expect(
+			resolveSessionById("id:bcaee48d-7594", mockSource).exact?.key,
+		).toBe("antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c");
+		expect(resolveSessionById("bcaee48d", mockSource).exact?.key).toBe(
+			"antigravity:bcaee48d-7594-4d77-a49c-c9a5117f333c",
+		);
 	});
 });
 

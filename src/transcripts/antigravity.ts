@@ -11,6 +11,7 @@ import {
 	readAntigravityBlobMeta,
 	readAntigravitySidecarCwd,
 	readAntigravityStepTimestamp,
+	readAntigravityStepTiming,
 } from "../providers/antigravity/discovery";
 import { decodeProto, protoSub, protoText } from "../providers/shared/proto";
 import { walkFiles } from "../util";
@@ -65,6 +66,56 @@ function extractAntigravityToolOutcome(
 		return { output: output ?? canceledOut, status: "cancelled" };
 	}
 	return { output, status: "completed" };
+}
+
+function extractAntigravityUserText(
+	payload: ReturnType<typeof decodeProto>,
+): string {
+	const f19 = protoSub(payload.find((f) => f.field === 19));
+	const legacyText = protoText(f19.find((f) => f.field === 2));
+	if (legacyText?.trim()) return legacyText;
+
+	const parts: string[] = [];
+	for (const item of f19.filter((f) => f.field === 3 && f.wire === 2)) {
+		const sub = protoSub(item);
+		const textSegment = protoText(sub.find((f) => f.field === 1 && f.wire === 2));
+		if (textSegment) {
+			parts.push(textSegment);
+			continue;
+		}
+		const mention = protoSub(sub.find((f) => f.field === 2 && f.wire === 2));
+		const slashWrapper = protoSub(
+			mention.find((f) => f.field === 27 && f.wire === 2),
+		);
+		const slashInner = protoSub(
+			slashWrapper.find((f) => f.field === 1 && f.wire === 2),
+		);
+		const slashName = protoText(
+			slashInner.find((f) => f.field === 1 && f.wire === 2),
+		);
+		if (slashName) {
+			parts.push(`/${slashName}`);
+		}
+	}
+
+	const reviewComments: string[] = [];
+	for (const review of f19.filter((f) => f.field === 11 && f.wire === 2)) {
+		const sub = protoSub(review);
+		const commentWrapper = protoSub(
+			sub.find((f) => f.field === 2 && f.wire === 2),
+		);
+		const commentText = protoText(
+			commentWrapper.find((f) => f.field === 1 && f.wire === 2),
+		)?.trim();
+		if (commentText) {
+			reviewComments.push(commentText);
+		}
+	}
+
+	const combined = [parts.join("").trim(), ...reviewComments]
+		.filter(Boolean)
+		.join("\n\n");
+	return combined;
 }
 
 function stepHasAntigravityToolCall(
@@ -169,17 +220,16 @@ export function readAntigravityTranscripts(
 					for (let i = 0; i < steps.length; i++) {
 						const step = steps[i];
 						if (!step?.step_payload) continue;
-						const timestamp =
-							readAntigravityStepTimestamp(step.metadata) ?? startedAt;
+						const timing = readAntigravityStepTiming(step.metadata);
+						const timestamp = timing.createdAt ?? startedAt;
 
 						if (step.step_type === 14) {
 							currentTurn += 1;
 							const turnId = String(currentTurn);
 							const payload = decodeProto(step.step_payload);
-							const f19 = protoSub(payload.find((f) => f.field === 19));
 							const text = cleanUserMessage(
 								"antigravity",
-								protoText(f19.find((f) => f.field === 2)) ?? "",
+								extractAntigravityUserText(payload),
 							);
 							if (text) {
 								addItem(session, {
@@ -208,6 +258,9 @@ export function readAntigravityTranscripts(
 							const f5 = protoSub(payload.find((f) => f.field === 5));
 							const f9 = protoSub(f5.find((f) => f.field === 9));
 							const requestId = protoText(f9.find((f) => f.field === 11));
+							const thinkingTs = timing.firstTokenAt ?? timestamp;
+							const assistantTs =
+								timing.completedAt ?? timing.startedAt ?? timestamp;
 
 							if (thinking) {
 								addItem(session, {
@@ -217,7 +270,7 @@ export function readAntigravityTranscripts(
 									kind: "other",
 									phase: "intermediate",
 									text: `Thinking:\n${thinking}`,
-									timestamp,
+									timestamp: thinkingTs,
 								});
 							}
 
@@ -230,7 +283,7 @@ export function readAntigravityTranscripts(
 									kind: "message",
 									phase: hasToolCalls ? "intermediate" : "unknown",
 									text,
-									timestamp,
+									timestamp: assistantTs,
 								});
 							}
 							continue;
@@ -258,6 +311,14 @@ export function readAntigravityTranscripts(
 							step.status,
 							payload,
 						);
+						const toolStartTs = timing.startedAt ?? timestamp;
+						const toolEndTs =
+							timing.completedAt !== null &&
+							toolStartTs !== null &&
+							timing.completedAt >= toolStartTs &&
+							timing.completedAt - toolStartTs <= 30 * 60 * 1000
+								? timing.completedAt
+								: toolStartTs;
 
 						addItem(session, {
 							id: callId ?? `${sessionId}:tool-${step.idx}`,
@@ -270,21 +331,10 @@ export function readAntigravityTranscripts(
 							toolCallId: callId ?? undefined,
 							category: categoryForTool(toolName),
 							status,
-							timestamp,
+							timestamp: toolStartTs,
 						});
 
 						if (output !== null && output !== undefined) {
-							const nextStep = steps[i + 1];
-							const nextTs = nextStep
-								? readAntigravityStepTimestamp(nextStep.metadata)
-								: null;
-							const resultTimestamp =
-								nextTs !== null &&
-								timestamp !== null &&
-								nextTs >= timestamp &&
-								nextTs - timestamp <= 30 * 60 * 1000
-									? nextTs
-									: timestamp;
 							addItem(session, {
 								id: `${callId ?? `${sessionId}:tool-${step.idx}`}-result`,
 								turnId,
@@ -296,7 +346,7 @@ export function readAntigravityTranscripts(
 								text: output,
 								toolCallId: callId ?? undefined,
 								status,
-								timestamp: resultTimestamp,
+								timestamp: toolEndTs,
 							});
 						}
 					}

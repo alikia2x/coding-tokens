@@ -55,27 +55,6 @@ function latestUserTurnAtOrBefore(
 	return best >= 0 ? (sortedUsers[best]?.turnId ?? null) : null;
 }
 
-function firstItemAfterOrder(
-	sortedTurnItems: readonly TranscriptItem[],
-	order: number,
-): TranscriptItem | undefined {
-	let lo = 0;
-	let hi = sortedTurnItems.length - 1;
-	let best = -1;
-	while (lo <= hi) {
-		const mid = (lo + hi) >>> 1;
-		const item = sortedTurnItems[mid];
-		if (!item) break;
-		if (item.order > order) {
-			best = mid;
-			hi = mid - 1;
-		} else {
-			lo = mid + 1;
-		}
-	}
-	return best >= 0 ? sortedTurnItems[best] : undefined;
-}
-
 export function turnForRecord(
 	record: UsageRecord,
 	users: TranscriptItem[],
@@ -126,14 +105,6 @@ export function computeToolCallDurations(
 	const sortedItems = [...items].sort(
 		(left, right) => left.order - right.order,
 	);
-	const timedItemsByTurn = new Map<string, TranscriptItem[]>();
-	for (const item of sortedItems) {
-		if (item.timestamp !== null && Number.isFinite(item.timestamp)) {
-			const list = timedItemsByTurn.get(item.turnId) ?? [];
-			list.push(item);
-			timedItemsByTurn.set(item.turnId, list);
-		}
-	}
 
 	for (const pair of pairToolItems(sortedItems)) {
 		if (pair.call.kind !== "tool_call") continue;
@@ -148,34 +119,11 @@ export function computeToolCallDurations(
 			}
 		}
 
-		if (end !== null && end > start) {
-			if (end - start <= MAX_TOOL_DURATION_MS) {
-				durations.set(pair.call, end - start);
-			}
-			continue;
-		}
-
-		// Fallback when tool_result shares the exact start timestamp or lacks one:
-		// measure until the immediately following assistant/tool item in the same turn.
-		const canFallback =
-			end === start ||
-			(end === null &&
-				pair.results.every((result) => result.timestamp === null));
-		if (!canFallback) continue;
-
-		const lastOrder = pair.results.at(-1)?.order ?? pair.call.order;
-		const turnTimedItems = timedItemsByTurn.get(pair.call.turnId);
-		const nextItem = turnTimedItems
-			? firstItemAfterOrder(turnTimedItems, lastOrder)
-			: undefined;
-		if (
-			nextItem &&
-			(nextItem.role === "assistant" || nextItem.role === "tool") &&
-			nextItem.timestamp !== null &&
-			nextItem.timestamp > start &&
-			nextItem.timestamp - start <= MAX_TOOL_DURATION_MS
-		) {
-			durations.set(pair.call, nextItem.timestamp - start);
+		// Only attribute tool duration when explicit start and end timestamps exist.
+		// Measuring until the next assistant/tool item conflates LLM generation time
+		// with tool execution time and severely inflates output throughput.
+		if (end !== null && end > start && end - start <= MAX_TOOL_DURATION_MS) {
+			durations.set(pair.call, end - start);
 		}
 	}
 

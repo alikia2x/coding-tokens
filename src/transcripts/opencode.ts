@@ -213,8 +213,9 @@ function readOpenCodeV2(
 		} catch {
 			continue;
 		}
-		const timestamp =
-			timestampMs(objectOrEmpty(data.time).created) ?? row.time_created;
+		const dataTime = objectOrEmpty(data.time);
+		const timestamp = timestampMs(dataTime.created) ?? row.time_created;
+		const assistantTimestamp = timestampMs(dataTime.completed) ?? timestamp;
 		let turn = currentTurnBySession.get(row.session_id) ?? 0;
 		if (row.type === "user" && (textOrNull(data.text) || data.content)) {
 			turn += 1;
@@ -264,7 +265,7 @@ function readOpenCodeV2(
 				data.content,
 				"assistant",
 				turnId,
-				timestamp,
+				assistantTimestamp,
 				finishPhase(finish),
 				extraParts,
 			);
@@ -384,8 +385,9 @@ function readOpenCodeLegacy(
 				})
 				.filter(Boolean)
 				.join("\n");
-			const timestamp =
-				timestampMs(objectOrEmpty(data.time).created) ?? message.time_created;
+			const dataTime = objectOrEmpty(data.time);
+			const timestamp = timestampMs(dataTime.created) ?? message.time_created;
+			const assistantTimestamp = timestampMs(dataTime.completed) ?? timestamp;
 			const userText =
 				role === "user" ? cleanUserMessage("opencode", text) : text;
 			if (role === "user" && userText) turn += 1;
@@ -411,7 +413,7 @@ function readOpenCodeLegacy(
 						kind: "message",
 						phase: finish === "stop" ? "final" : "unknown",
 						text,
-						timestamp,
+						timestamp: assistantTimestamp,
 					});
 				for (const part of parts) {
 					if (typeOf(part) === "tool")

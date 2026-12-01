@@ -334,6 +334,28 @@ const MIGRATIONS: Migration[] = [
 			}
 		},
 	},
+	{
+		version: 7,
+		name: "reindex_antigravity_and_opencode",
+		up: (db) => {
+			db.exec(
+				"DELETE FROM source_state WHERE harness IN ('antigravity', 'opencode');",
+			);
+			const tables = new Set(
+				db
+					.query<{ name: string }, []>(
+						"SELECT name FROM sqlite_master WHERE type = 'table'",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (tables.has("session_file_stamps")) {
+				db.exec(
+					"DELETE FROM session_file_stamps WHERE harness IN ('antigravity', 'opencode');",
+				);
+			}
+		},
+	},
 ];
 
 export function runMigrations(db: Database): void {

@@ -43,7 +43,7 @@ export function openStoreDatabase(dbPath: string): StoreDatabase {
 	const userVersion =
 		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
 			?.user_version ?? 0;
-	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 5) {
+	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 7) {
 		db.exec("PRAGMA journal_mode = WAL;");
 		runMigrations(db);
 		ensureUsageRecordColumns(db);

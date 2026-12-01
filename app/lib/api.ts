@@ -21,6 +21,7 @@ import type {
 	SessionDetailPayload,
 	SessionsPayload,
 	SessionsSearchPayload,
+	SessionSummary,
 	StatusPayload,
 } from "@shared/types";
 import type { ResolvedRange } from "./time-range";
@@ -112,6 +113,12 @@ function rangeQuery(range: { from: number | null; until: number | null }) {
 }
 
 export const api = {
+	resolveSession: (id: string) =>
+		getJson<{
+			query: string;
+			exact: SessionSummary | null;
+			matches: SessionSummary[];
+		}>(`/api/sessions/resolve${queryString({ id })}`),
 	status: () => getJson<StatusPayload>("/api/status"),
 	settings: () => getJson<AppSettings>("/api/settings"),
 	updateSettings: async (partial: Partial<AppSettings>): Promise<AppSettings> =>

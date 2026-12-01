@@ -11,7 +11,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useNavigationType, useSearchParams } from "react-router";
+import { Link, useNavigationType, useSearchParams } from "react-router";
 import type { FacetOption } from "~/components/facet-filter";
 import { PageContainer } from "~/components/page-container";
 import { BatchExportDialog } from "~/components/sessions/batch-export-dialog";
@@ -31,7 +31,12 @@ import { totalTokens } from "~/lib/format";
 import { useResolvedRange } from "~/lib/hooks";
 import { type TranslationKey, useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
-import { useSessions, useSessionsSearch, useStatus } from "~/lib/queries";
+import {
+	useResolveSession,
+	useSessions,
+	useSessionsSearch,
+	useStatus,
+} from "~/lib/queries";
 import { useRangeLabel } from "~/lib/range";
 import { useSettings } from "~/lib/settings";
 import { type SessionSortKey, useAppStore } from "~/lib/store";
@@ -257,6 +262,7 @@ export function SessionsPage() {
 			if (bodyMatchKeys) return bodyMatchKeys.has(session.key);
 			return matchesSessionQuery(
 				{
+					key: session.key,
 					title: session.title,
 					projectName: session.projectName,
 					cwd: session.cwd,
@@ -286,6 +292,11 @@ export function SessionsPage() {
 		const rows = all.filter((session) => matchesFilters(session));
 		return sortSessions(rows, sort);
 	}, [all, matchesFilters, sort]);
+	const directIdLookup = useResolveSession(
+		committedQuery,
+		Boolean(committedQuery) && filtered.length === 0,
+	);
+	const directIdMatches = directIdLookup.data?.matches ?? [];
 
 	const harnessBaseSessions = useMemo(
 		() => all.filter((session) => matchesFilters(session, "harness")),
@@ -604,6 +615,35 @@ export function SessionsPage() {
 							{t("common.export")}
 						</Button>
 					</div>
+
+					{filtered.length === 0 && directIdMatches.length > 0 ? (
+						<div className="mb-3 rounded-lg border bg-card p-3">
+							<div className="mb-2 text-[11px] text-muted-foreground">
+								{t("common.sessions")}
+							</div>
+							<div className="divide-y">
+								{directIdMatches.map((match) => (
+									<Link
+										key={match.key}
+										to={`/sessions/${match.harness}/${encodeURIComponent(match.sessionId)}`}
+										className="flex items-center justify-between gap-3 py-2 text-[12px] transition-colors hover:text-foreground"
+									>
+										<div className="min-w-0 flex-1">
+											<div className="truncate font-medium">
+												{localizeLabel(t, match.title)}
+											</div>
+											<div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+												{match.sessionId}
+											</div>
+										</div>
+										<span className="shrink-0 text-[11px] text-muted-foreground">
+											{HARNESS_LABELS[match.harness]}
+										</span>
+									</Link>
+								))}
+							</div>
+						</div>
+					) : null}
 
 					<SessionList
 						loading={(sessions.isLoading && !sessions.data) || isBodySearching}

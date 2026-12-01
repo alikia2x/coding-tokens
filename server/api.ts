@@ -22,7 +22,11 @@ import {
 	overviewPayload,
 	projectReportPayload,
 } from "./data/reports";
-import { searchPayload, sessionSearchMatches } from "./data/search";
+import {
+	resolveSessionById,
+	searchPayload,
+	sessionSearchMatches,
+} from "./data/search";
 import { sessionDetailPayload } from "./data/session-detail";
 import {
 	buildSessionsBatchZip,
@@ -866,6 +870,16 @@ export async function handleApi(request: Request, url: URL): Promise<Response> {
 				{ includeTimestamps, includeTokenStats },
 			);
 			return json(result);
+		}
+
+		if (
+			resource === "sessions" &&
+			segments.length === 3 &&
+			segments[2] === "resolve" &&
+			method === "GET"
+		) {
+			const id = url.searchParams.get("id") ?? "";
+			return json(resolveSessionById(id));
 		}
 
 		if (

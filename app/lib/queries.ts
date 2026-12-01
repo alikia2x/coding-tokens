@@ -125,6 +125,16 @@ export function useSessionDetail(
 	});
 }
 
+export function useResolveSession(id: string, enabled: boolean) {
+	const trimmed = id.trim();
+	return useQuery({
+		queryKey: ["resolve-session", trimmed] as const,
+		queryFn: () => api.resolveSession(trimmed),
+		enabled: enabled && Boolean(trimmed),
+		staleTime: 30_000,
+	});
+}
+
 export function useSearch(query: string, enabled: boolean) {
 	return useQuery({
 		queryKey: queryKeys.search(query),

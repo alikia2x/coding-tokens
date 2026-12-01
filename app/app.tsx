@@ -18,7 +18,7 @@ import { ModelsPage } from "~/pages/models";
 import { NotFoundPage } from "~/pages/not-found";
 import { OverviewPage } from "~/pages/overview";
 import { ProjectsPage } from "~/pages/projects";
-import { SessionDetailPage } from "~/pages/session-detail";
+import { SessionDetailPage, SessionIdRedirect } from "~/pages/session-detail";
 import { SessionsPage } from "~/pages/sessions";
 import { SettingsPage } from "~/pages/settings";
 
@@ -178,6 +178,10 @@ export function App() {
 						<Route path="/" element={<OverviewPage />} />
 						<Route path="/explore" element={<ExplorePage />} />
 						<Route path="/sessions" element={<SessionsPage />} />
+						<Route
+							path="/sessions/:sessionId"
+							element={<SessionIdRedirect />}
+						/>
 						<Route
 							path="/sessions/:harness/:sessionId"
 							element={<SessionDetailPage />}
