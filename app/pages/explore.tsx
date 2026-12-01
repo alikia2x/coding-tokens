@@ -1,8 +1,16 @@
 import { getHarnessLabel, HARNESS_NAMES } from "@shared/types";
-import { X } from "lucide-react";
+import {
+	ArrowUpRight,
+	BarChart3,
+	Clock,
+	Layers,
+	LayoutGrid,
+	RotateCcw,
+	TrendingUp,
+	X,
+} from "lucide-react";
 import {
 	type ReactElement,
-	type ReactNode,
 	useCallback,
 	useId,
 	useLayoutEffect,
@@ -26,6 +34,7 @@ import {
 } from "recharts";
 import { EmptyState } from "~/components/empty-state";
 import { FacetFilter, type FacetOption } from "~/components/facet-filter";
+import { ModelBrandIcon } from "~/components/model-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
@@ -39,14 +48,12 @@ import {
 	SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "~/components/ui/table";
+	TooltipContent,
+	TooltipTrigger,
+	Tooltip as UiTooltip,
+} from "~/components/ui/tooltip";
 import {
 	categoricalColors,
 	colorForSeries,
@@ -447,6 +454,9 @@ export function ExplorePage() {
 
 	const seriesKeys = useMemo(() => series.map((item) => item.key), [series]);
 
+	const activeDimension = mode === "time" ? breakdown : dimension;
+	const isModelDimension = activeDimension === "model";
+
 	const tableRows =
 		mode === "dimension"
 			? (explore.data?.rows ?? []).map((row, index) => ({
@@ -472,22 +482,219 @@ export function ExplorePage() {
 		? metricValue(explore.data.totals, activeMetric)
 		: 0;
 
-	return (
-		<PageContainer>
-			<div className="flex flex-wrap items-end justify-between gap-3">
-				<div>
-					<h1 className="text-[24px] font-semibold tracking-[-0.03em]">
-						{t("nav.explore")}
-					</h1>
-					<p className="mt-0.5 text-[12px] text-muted-foreground">
-						{t("explore.description")}
-					</p>
-				</div>
-			</div>
+	const hasActiveFilters =
+		harnesses.length > 0 || projectValues.length > 0 || modelValues.length > 0;
 
-			<div className="mt-4 rounded-lg border bg-card">
-				<div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-					<span className="mr-1 text-[11px] text-muted-foreground">
+	return (
+		<PageContainer className="page-enter">
+			<SectionHeading
+				title={
+					<span className="text-[22px] font-semibold tracking-[-0.025em]">
+						{t("nav.explore")}
+					</span>
+				}
+				description={t("explore.description")}
+			/>
+
+			<div className="mt-5 space-y-2.5 border-b border-border-subtle pb-4">
+				<div className="flex flex-wrap items-center gap-2">
+					<ToggleGroup
+						type="single"
+						value={mode}
+						onValueChange={(value) => {
+							if (value === "time" || value === "dimension") {
+								setValue("mode", value);
+							}
+						}}
+						size="sm"
+						className="h-8"
+						aria-label={t("explore.mode")}
+					>
+						<UiTooltip>
+							<TooltipTrigger asChild>
+								<ToggleGroupItem
+									value="time"
+									className="h-7 gap-1.5 px-2.5 text-[12px]"
+								>
+									<Clock className="size-3.5" />
+									<span>{t("explore.overTime")}</span>
+								</ToggleGroupItem>
+							</TooltipTrigger>
+							<TooltipContent>{t("explore.overTime")}</TooltipContent>
+						</UiTooltip>
+						<UiTooltip>
+							<TooltipTrigger asChild>
+								<ToggleGroupItem
+									value="dimension"
+									className="h-7 gap-1.5 px-2.5 text-[12px]"
+								>
+									<LayoutGrid className="size-3.5" />
+									<span>{t("explore.byDimension")}</span>
+								</ToggleGroupItem>
+							</TooltipTrigger>
+							<TooltipContent>{t("explore.byDimension")}</TooltipContent>
+						</UiTooltip>
+					</ToggleGroup>
+
+					<Select
+						value={activeMetric}
+						onValueChange={(value) => setValue("metric", value)}
+					>
+						<SelectTrigger
+							size="sm"
+							className="h-8 gap-1.5 text-[12px]"
+							aria-label={t("explore.metric")}
+						>
+							<span className="text-[11px] text-muted-foreground">
+								{t("explore.metric")}
+							</span>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent align="start">
+							<SelectItem value="cost">{t("metric.cost")}</SelectItem>
+							<SelectItem value="tokens">{t("metric.tokens")}</SelectItem>
+							<SelectItem value="requests">{t("metric.requests")}</SelectItem>
+							<SelectItem value="sessions">{t("common.sessions")}</SelectItem>
+						</SelectContent>
+					</Select>
+
+					{mode === "time" ? (
+						<>
+							<Select
+								value={breakdown}
+								onValueChange={(value) => setValue("breakdown", value)}
+							>
+								<SelectTrigger
+									size="sm"
+									className="h-8 gap-1.5 text-[12px]"
+									aria-label={t("explore.breakdown")}
+								>
+									<span className="text-[11px] text-muted-foreground">
+										{t("explore.breakdown")}
+									</span>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent align="start">
+									<SelectItem value="none">{t("common.none")}</SelectItem>
+									<SelectItem value="harness">{t("common.harness")}</SelectItem>
+									<SelectItem value="project">{t("common.project")}</SelectItem>
+									<SelectItem value="model">{t("common.model")}</SelectItem>
+								</SelectContent>
+							</Select>
+							<Select
+								value={bucket}
+								onValueChange={(value) => setValue("bucket", value)}
+							>
+								<SelectTrigger
+									size="sm"
+									className="h-8 gap-1.5 text-[12px]"
+									aria-label={t("explore.interval")}
+								>
+									<span className="text-[11px] text-muted-foreground">
+										{t("explore.interval")}
+									</span>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent align="start">
+									<SelectItem value="hour">{t("interval.hour")}</SelectItem>
+									<SelectItem value="day">{t("interval.day")}</SelectItem>
+									<SelectItem value="week">{t("interval.week")}</SelectItem>
+									<SelectItem value="month">{t("interval.month")}</SelectItem>
+								</SelectContent>
+							</Select>
+						</>
+					) : (
+						<Select
+							value={dimension}
+							onValueChange={(value) => setValue("dimension", value)}
+						>
+							<SelectTrigger
+								size="sm"
+								className="h-8 gap-1.5 text-[12px]"
+								aria-label={t("explore.dimension")}
+							>
+								<span className="text-[11px] text-muted-foreground">
+									{t("explore.dimension")}
+								</span>
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent align="start">
+								<SelectItem value="harness">{t("common.harness")}</SelectItem>
+								<SelectItem value="project">{t("common.project")}</SelectItem>
+								<SelectItem value="model">{t("common.model")}</SelectItem>
+							</SelectContent>
+						</Select>
+					)}
+
+					<div className="ml-auto flex items-center gap-1.5">
+						<ToggleGroup
+							type="single"
+							value={chart}
+							onValueChange={(value) => {
+								if (value === "bar" || value === "line" || value === "area") {
+									setValue("chart", value);
+								}
+							}}
+							size="sm"
+							className="h-8"
+							aria-label={t("explore.chartType")}
+						>
+							<UiTooltip>
+								<TooltipTrigger asChild>
+									<ToggleGroupItem
+										value="bar"
+										aria-label={t("chart.bar")}
+										className="h-7 w-7 px-0"
+									>
+										<BarChart3 className="size-3.5" />
+									</ToggleGroupItem>
+								</TooltipTrigger>
+								<TooltipContent>{t("chart.bar")}</TooltipContent>
+							</UiTooltip>
+							<UiTooltip>
+								<TooltipTrigger asChild>
+									<ToggleGroupItem
+										value="line"
+										aria-label={t("chart.line")}
+										className="h-7 w-7 px-0"
+									>
+										<TrendingUp className="size-3.5" />
+									</ToggleGroupItem>
+								</TooltipTrigger>
+								<TooltipContent>{t("chart.line")}</TooltipContent>
+							</UiTooltip>
+							<UiTooltip>
+								<TooltipTrigger asChild>
+									<ToggleGroupItem
+										value="area"
+										aria-label={t("chart.area")}
+										className="h-7 w-7 px-0"
+									>
+										<Layers className="size-3.5" />
+									</ToggleGroupItem>
+								</TooltipTrigger>
+								<TooltipContent>{t("chart.area")}</TooltipContent>
+							</UiTooltip>
+						</ToggleGroup>
+
+						<UiTooltip>
+							<TooltipTrigger asChild>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onClick={reset}
+									aria-label={t("common.reset")}
+								>
+									<RotateCcw className="size-3.5" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("common.reset")}</TooltipContent>
+						</UiTooltip>
+					</div>
+				</div>
+
+				<div className="flex flex-wrap items-center gap-1.5">
+					<span className="mr-1 text-[11px] font-medium text-muted-foreground">
 						{t("common.filters")}
 					</span>
 					<FacetFilter
@@ -508,170 +715,60 @@ export function ExplorePage() {
 						values={modelValues}
 						onChange={(values) => setList("model", values)}
 					/>
-					<Button variant="ghost" size="sm" className="ml-auto" onClick={reset}>
-						{t("common.reset")}
-					</Button>
-				</div>
 
-				{harnesses.length > 0 ||
-				projectValues.length > 0 ||
-				modelValues.length > 0 ? (
-					<div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
-						{harnesses.map((item) => (
-							<button
-								key={`h-${item}`}
-								type="button"
-								onClick={() =>
-									setList(
-										"harness",
-										harnesses.filter((v) => v !== item),
-									)
-								}
-								className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface/60 px-2 py-0.5 text-[11px] text-foreground hover:bg-hover"
-							>
-								<span>{getHarnessLabel(item)}</span>
-								<X className="size-3 text-muted-foreground" />
-							</button>
-						))}
-						{projectValues.map((item) => (
-							<button
-								key={`p-${item}`}
-								type="button"
-								onClick={() =>
-									setList(
-										"project",
-										projectValues.filter((v) => v !== item),
-									)
-								}
-								className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface/60 px-2 py-0.5 font-mono text-[10.5px] text-foreground hover:bg-hover"
-							>
-								<span>{item.split("/").at(-1) || item}</span>
-								<X className="size-3 text-muted-foreground" />
-							</button>
-						))}
-						{modelValues.map((item) => (
-							<button
-								key={`m-${item}`}
-								type="button"
-								onClick={() =>
-									setList(
-										"model",
-										modelValues.filter((v) => v !== item),
-									)
-								}
-								className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface/60 px-2 py-0.5 text-[11px] text-foreground hover:bg-hover"
-							>
-								<span>{item}</span>
-								<X className="size-3 text-muted-foreground" />
-							</button>
-						))}
-					</div>
-				) : null}
-
-				<div className="grid grid-cols-2 gap-3 px-3 py-3 md:grid-cols-3 xl:grid-cols-5">
-					<Field label={t("explore.mode")}>
-						<Select
-							value={mode}
-							onValueChange={(value) => setValue("mode", value)}
-						>
-							<SelectTrigger size="sm" className="w-full text-[12px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent align="end">
-								<SelectItem value="time">{t("explore.overTime")}</SelectItem>
-								<SelectItem value="dimension">
-									{t("explore.byDimension")}
-								</SelectItem>
-							</SelectContent>
-						</Select>
-					</Field>
-					<Field label={t("explore.metric")}>
-						<Select
-							value={activeMetric}
-							onValueChange={(value) => setValue("metric", value)}
-						>
-							<SelectTrigger size="sm" className="w-full text-[12px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent align="end">
-								<SelectItem value="cost">{t("metric.cost")}</SelectItem>
-								<SelectItem value="tokens">{t("metric.tokens")}</SelectItem>
-								<SelectItem value="requests">{t("metric.requests")}</SelectItem>
-								<SelectItem value="sessions">{t("common.sessions")}</SelectItem>
-							</SelectContent>
-						</Select>
-					</Field>
-					{mode === "time" ? (
-						<>
-							<Field label={t("explore.breakdown")}>
-								<Select
-									value={breakdown}
-									onValueChange={(value) => setValue("breakdown", value)}
+					{hasActiveFilters ? (
+						<div className="flex flex-wrap items-center gap-1.5 pl-1">
+							{harnesses.map((item) => (
+								<button
+									key={`h-${item}`}
+									type="button"
+									onClick={() =>
+										setList(
+											"harness",
+											harnesses.filter((v) => v !== item),
+										)
+									}
+									className="inline-flex items-center gap-1 rounded-full bg-active-surface px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
 								>
-									<SelectTrigger size="sm" className="w-full text-[12px]">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent align="end">
-										<SelectItem value="none">{t("common.none")}</SelectItem>
-										<SelectItem value="harness">
-											{t("common.harness")}
-										</SelectItem>
-										<SelectItem value="project">
-											{t("common.project")}
-										</SelectItem>
-										<SelectItem value="model">{t("common.model")}</SelectItem>
-									</SelectContent>
-								</Select>
-							</Field>
-							<Field label={t("explore.interval")}>
-								<Select
-									value={bucket}
-									onValueChange={(value) => setValue("bucket", value)}
+									<span>{getHarnessLabel(item)}</span>
+									<X className="size-3 text-muted-foreground" />
+								</button>
+							))}
+							{projectValues.map((item) => (
+								<button
+									key={`p-${item}`}
+									type="button"
+									onClick={() =>
+										setList(
+											"project",
+											projectValues.filter((v) => v !== item),
+										)
+									}
+									className="inline-flex items-center gap-1 rounded-full bg-active-surface px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-foreground transition-colors hover:bg-hover"
 								>
-									<SelectTrigger size="sm" className="w-full text-[12px]">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent align="end">
-										<SelectItem value="hour">{t("interval.hour")}</SelectItem>
-										<SelectItem value="day">{t("interval.day")}</SelectItem>
-										<SelectItem value="week">{t("interval.week")}</SelectItem>
-										<SelectItem value="month">{t("interval.month")}</SelectItem>
-									</SelectContent>
-								</Select>
-							</Field>
-						</>
-					) : (
-						<Field label={t("explore.dimension")}>
-							<Select
-								value={dimension}
-								onValueChange={(value) => setValue("dimension", value)}
-							>
-								<SelectTrigger size="sm" className="w-full text-[12px]">
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent align="end">
-									<SelectItem value="harness">{t("common.harness")}</SelectItem>
-									<SelectItem value="project">{t("common.project")}</SelectItem>
-									<SelectItem value="model">{t("common.model")}</SelectItem>
-								</SelectContent>
-							</Select>
-						</Field>
-					)}
-					<Field label={t("explore.chart")}>
-						<Select
-							value={chart}
-							onValueChange={(value) => setValue("chart", value)}
-						>
-							<SelectTrigger size="sm" className="w-full text-[12px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent align="end">
-								<SelectItem value="bar">{t("chart.bar")}</SelectItem>
-								<SelectItem value="line">{t("chart.line")}</SelectItem>
-								<SelectItem value="area">{t("chart.area")}</SelectItem>
-							</SelectContent>
-						</Select>
-					</Field>
+									<span>{item.split("/").at(-1) || item}</span>
+									<X className="size-3 text-muted-foreground" />
+								</button>
+							))}
+							{modelValues.map((item) => (
+								<button
+									key={`m-${item}`}
+									type="button"
+									onClick={() =>
+										setList(
+											"model",
+											modelValues.filter((v) => v !== item),
+										)
+									}
+									className="inline-flex items-center gap-1 rounded-full bg-active-surface px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
+								>
+									<ModelBrandIcon model={item} className="size-3" />
+									<span>{item}</span>
+									<X className="size-3 text-muted-foreground" />
+								</button>
+							))}
+						</div>
+					) : null}
 				</div>
 			</div>
 
@@ -705,37 +802,53 @@ export function ExplorePage() {
 				]}
 			/>
 
-			<div className="mt-3 rounded-lg border bg-card p-4">
-				<div className="flex flex-wrap items-baseline justify-between gap-2">
+			<div className="mt-6">
+				<div className="flex flex-wrap items-center justify-between gap-2">
 					<SectionHeading
 						title={t(metricLabel(activeMetric))}
 						description={`${rangeLabel}, ${mode === "time" ? t(`chart.by.${bucket}`) : t(`chart.by.${dimension}`)}`}
 					/>
-					<span className="text-[11px] text-muted-foreground tabular">
-						{t("common.totalValue", {
-							value: formatMetric(totalMetric, activeMetric),
-						})}
-					</span>
+					<div className="flex items-center gap-2">
+						<span className="text-[12px] font-medium text-muted-foreground tabular">
+							{t("common.totalValue", {
+								value: formatMetric(totalMetric, activeMetric),
+							})}
+						</span>
+						<UiTooltip>
+							<TooltipTrigger asChild>
+								<Button variant="ghost" size="icon-xs" asChild>
+									<Link
+										to={sessionsPath(searchParams)}
+										aria-label={t("explore.openInSessions")}
+									>
+										<ArrowUpRight className="size-3.5" />
+									</Link>
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("explore.openInSessions")}</TooltipContent>
+						</UiTooltip>
+					</div>
 				</div>
+
 				{explore.isLoading && !explore.data ? (
-					<Skeleton className="mt-4 h-[320px] rounded-md" />
+					<Skeleton className="mt-4 h-[330px] rounded-xl" />
 				) : explore.isError ? (
-					<div className="mt-4 rounded-lg border border-destructive/30 bg-destructive-surface p-4 text-sm text-destructive">
+					<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 						{t("error.usageLoad")} {explore.error.message}
 					</div>
 				) : data.length === 0 ? (
 					<EmptyState
-						className="mt-4 border-0"
+						className="mt-4 border-0 bg-transparent"
 						title={t("empty.filters")}
 						description={t("empty.widenFilter")}
 					/>
 				) : (
-					<div className="mt-3 h-[340px]">
+					<div className="mt-4 h-[340px]">
 						<ResponsiveContainer width="100%" height="100%">
 							{chart === "line" ? (
 								<LineChart
 									data={data}
-									margin={{ top: 12, right: 24, left: 0, bottom: 0 }}
+									margin={{ top: 12, right: 20, left: 0, bottom: 0 }}
 								>
 									<CartesianGrid
 										vertical={false}
@@ -783,7 +896,7 @@ export function ExplorePage() {
 											dataKey={item.key}
 											name={item.label}
 											stroke={item.color ?? categoricalColors[0]}
-											strokeWidth={1.75}
+											strokeWidth={1.85}
 											dot={false}
 											activeDot={{
 												r: 3.5,
@@ -797,7 +910,7 @@ export function ExplorePage() {
 							) : chart === "area" ? (
 								<AreaChart
 									data={data}
-									margin={{ top: 12, right: 24, left: 0, bottom: 0 }}
+									margin={{ top: 12, right: 20, left: 0, bottom: 0 }}
 								>
 									<defs>
 										{series.map((item, index) => {
@@ -923,7 +1036,7 @@ export function ExplorePage() {
 								<BarChart
 									layout="vertical"
 									data={data}
-									margin={{ top: 8, right: 24, left: 8, bottom: 0 }}
+									margin={{ top: 8, right: 20, left: 8, bottom: 0 }}
 								>
 									<CartesianGrid
 										horizontal={false}
@@ -964,13 +1077,13 @@ export function ExplorePage() {
 											/>
 										}
 										isAnimationActive={false}
-										cursor={{ fill: "var(--hover)", fillOpacity: 0.7 }}
+										cursor={{ fill: "var(--hover)", fillOpacity: 0.65 }}
 									/>
 									<Bar
 										dataKey="value"
 										name={t(metricLabel(activeMetric))}
 										fill={categoricalColors[0]}
-										radius={[0, 2, 2, 0]}
+										radius={[0, 4, 4, 0]}
 										maxBarSize={18}
 										isAnimationActive={false}
 									/>
@@ -978,7 +1091,7 @@ export function ExplorePage() {
 							) : (
 								<BarChart
 									data={data}
-									margin={{ top: 8, right: 24, left: 0, bottom: 0 }}
+									margin={{ top: 8, right: 20, left: 0, bottom: 0 }}
 								>
 									<CartesianGrid
 										vertical={false}
@@ -1013,17 +1126,17 @@ export function ExplorePage() {
 											/>
 										}
 										isAnimationActive={false}
-										cursor={{ fill: "var(--hover)", fillOpacity: 0.7 }}
+										cursor={{ fill: "var(--hover)", fillOpacity: 0.65 }}
 									/>
-									{series.map((item) => (
+									{series.map((item, index) => (
 										<Bar
 											key={item.key}
 											stackId="series"
 											dataKey={item.key}
 											name={item.label}
 											fill={item.color ?? categoricalColors[0]}
-											radius={0}
-											maxBarSize={34}
+											radius={index === series.length - 1 ? [4, 4, 0, 0] : 0}
+											maxBarSize={32}
 											isAnimationActive={false}
 										/>
 									))}
@@ -1032,122 +1145,122 @@ export function ExplorePage() {
 						</ResponsiveContainer>
 					</div>
 				)}
-				<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+				<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
 					{series.map((item) => (
 						<span
 							key={item.key}
 							className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
 						>
 							<span
-								className="size-2 rounded-[2px]"
+								className="size-2 rounded-full"
 								style={{ background: item.color ?? categoricalColors[0] }}
 							/>
+							{isModelDimension &&
+							item.key !== "__other" &&
+							item.key !== "value" ? (
+								<ModelBrandIcon model={item.key} className="size-3" />
+							) : null}
 							{item.label}
 						</span>
 					))}
 				</div>
 			</div>
 
-			<div className="mt-3 rounded-lg border bg-card px-2 py-1">
-				<Table>
-					<TableHeader>
-						<TableRow className="hover:bg-transparent">
-							<TableHead className="h-9 px-0 text-[11px]">
-								{mode === "time"
-									? t("explore.series")
-									: t(dimensionLabel(dimension))}
-							</TableHead>
-							<TableHead className="h-9 text-right text-[11px]">
-								{t(metricLabel(activeMetric))}
-							</TableHead>
-							<TableHead className="h-9 text-right text-[11px]">
-								{t("metric.share")}
-							</TableHead>
-							{activeMetric !== "requests" ? (
-								<TableHead className="h-9 text-right text-[11px]">
-									{t("metric.requests")}
-								</TableHead>
-							) : null}
-							{activeMetric !== "tokens" ? (
-								<TableHead className="h-9 text-right text-[11px]">
-									{t("metric.tokens")}
-								</TableHead>
-							) : null}
-							{activeMetric !== "cost" ? (
-								<TableHead className="h-9 pr-2 text-right text-[11px]">
-									{t("metric.cost")}
-								</TableHead>
-							) : null}
-						</TableRow>
-					</TableHeader>
-					<TableBody>
+			{tableRows.length > 0 ? (
+				<div className="mt-7 border-t border-border-subtle pt-5">
+					<div className="hidden grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground md:grid">
+						<span>
+							{mode === "time"
+								? t("explore.series")
+								: t(dimensionLabel(dimension))}
+						</span>
+						<span className="text-right">{t(metricLabel(activeMetric))}</span>
+						<span className="text-right">{t("metric.share")}</span>
+						{activeMetric !== "requests" ? (
+							<span className="text-right">{t("metric.requests")}</span>
+						) : null}
+						{activeMetric !== "tokens" ? (
+							<span className="text-right">{t("metric.tokens")}</span>
+						) : null}
+						{activeMetric !== "cost" ? (
+							<span className="text-right">{t("metric.cost")}</span>
+						) : null}
+					</div>
+					<div className="-mx-3 mt-1 space-y-0.5">
 						{tableRows.map((row) => {
 							const value = metricValue(row.totals, activeMetric);
+							const share = totalMetric > 0 ? value / totalMetric : 0;
+							const shareWidth = share > 0 ? Math.max(3, share * 100) : 0;
 							return (
-								<TableRow key={row.key} className="text-[12px]">
-									<TableCell className="px-2 py-2">
-										<Link
-											to={rowLink(
-												row.key,
-												mode,
-												breakdown,
-												dimension,
-												searchParams,
-											)}
-											className="inline-flex max-w-80 items-center gap-2 truncate font-medium hover:underline"
-										>
-											{row.color ? (
-												<span
-													className="size-2 shrink-0 rounded-[2px]"
-													style={{ background: row.color }}
-												/>
-											) : null}
-											<span className="truncate">{row.label}</span>
-										</Link>
-									</TableCell>
-									<TableCell className="py-2 text-right tabular">
+								<Link
+									key={row.key}
+									to={rowLink(
+										row.key,
+										mode,
+										breakdown,
+										dimension,
+										searchParams,
+									)}
+									className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 md:grid-cols-[minmax(180px,1.5fr)_130px_116px_84px_88px_100px]"
+								>
+									<span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
+										{row.color ? (
+											<span
+												className="size-2 shrink-0 rounded-full"
+												style={{ background: row.color }}
+											/>
+										) : null}
+										{isModelDimension && row.key !== "__other" ? (
+											<ModelBrandIcon model={row.key} />
+										) : null}
+										<span className="truncate">{row.label}</span>
+									</span>
+
+									<span className="text-right font-medium tabular">
 										{activeMetric === "tokens" ? (
 											<TokenTotal totals={row.totals} />
 										) : (
 											formatMetric(value, activeMetric)
 										)}
-									</TableCell>
-									<TableCell className="py-2 text-right text-muted-foreground tabular">
-										{formatPercent(totalMetric > 0 ? value / totalMetric : 0)}
-									</TableCell>
+									</span>
+
+									<div className="hidden items-center justify-end gap-2 md:flex">
+										<div className="h-1 w-12 overflow-hidden rounded-full bg-muted/90">
+											<div
+												className="h-full rounded-full transition-[width] duration-300"
+												style={{
+													width: `${shareWidth}%`,
+													background: row.color ?? "var(--chart-1)",
+												}}
+											/>
+										</div>
+										<span className="w-11 text-right text-[11.5px] text-muted-foreground tabular">
+											{formatPercent(share)}
+										</span>
+									</div>
+
 									{activeMetric !== "requests" ? (
-										<TableCell className="py-2 text-right tabular">
+										<span className="hidden text-right text-[12px] tabular md:block">
 											{formatNumber(row.totals.requests)}
-										</TableCell>
+										</span>
 									) : null}
 									{activeMetric !== "tokens" ? (
-										<TableCell className="py-2 text-right tabular">
+										<span className="hidden text-right text-[12px] tabular md:block">
 											{formatTokens(totalTokens(row.totals))}
-										</TableCell>
+										</span>
 									) : null}
 									{activeMetric !== "cost" ? (
-										<TableCell className="py-2 pr-2 text-right tabular">
+										<span className="hidden text-right text-[12px] tabular md:block">
 											{formatCost(row.totals.costUsd)}
-										</TableCell>
+										</span>
 									) : null}
-								</TableRow>
+								</Link>
 							);
 						})}
-					</TableBody>
-				</Table>
-			</div>
+					</div>
+				</div>
+			) : null}
 		</PageContainer>
-	);
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<div className="grid gap-1">
-			<span className="text-[10px] font-medium text-muted-foreground">
-				{label}
-			</span>
-			{children}
-		</div>
 	);
 }
 
@@ -1325,9 +1438,9 @@ export function ExploreTooltip({
 		0,
 	);
 	return (
-		<div className="min-w-44 rounded-md border bg-popover/95 px-3 py-2 text-popover-foreground shadow-md backdrop-blur-sm">
-			<div className="text-[11px] font-medium">{heading}</div>
-			<div className="mt-1.5 space-y-1">
+		<div className="min-w-44 rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-md">
+			<div className="text-[11.5px] font-semibold">{heading}</div>
+			<div className="mt-2 space-y-1">
 				{ordered.map((item) => {
 					const key = String(item.dataKey ?? item.name ?? "");
 					const swatch =
@@ -1345,7 +1458,7 @@ export function ExploreTooltip({
 							<span className="flex items-center gap-1.5 text-muted-foreground">
 								<span
 									data-tooltip-swatch={key}
-									className="size-2 shrink-0 rounded-[2px]"
+									className="size-2 shrink-0 rounded-full"
 									style={{ background: swatch }}
 								/>
 								{item.name}
@@ -1357,7 +1470,7 @@ export function ExploreTooltip({
 					);
 				})}
 				{stacked && ordered.length > 1 ? (
-					<div className="mt-1 flex items-center justify-between gap-4 border-t pt-1.5 text-[11px]">
+					<div className="mt-2 flex items-center justify-between gap-4 rounded-lg bg-surface/80 px-2 py-1 text-[11px]">
 						<span className="text-muted-foreground">{totalLabel}</span>
 						<span className="font-semibold text-foreground tabular">
 							{formatMetric(bucketTotal, metric)}

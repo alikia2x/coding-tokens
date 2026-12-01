@@ -136,6 +136,7 @@ const { DetailLevelControl } = await import(
 	"~/components/detail-level-control"
 );
 const { Sparkline } = await import("~/components/charts/sparkline");
+const { TooltipProvider } = await import("~/components/ui/tooltip");
 const { RangeProvider } = await import("~/lib/range");
 const { SettingsProvider } = await import("~/lib/settings");
 
@@ -432,7 +433,11 @@ describe("UI Component Regressions Suite", () => {
 						React.createElement(
 							RangeProvider,
 							null,
-							React.createElement(CommandSearch),
+							React.createElement(
+								TooltipProvider,
+								null,
+								React.createElement(CommandSearch),
+							),
 						),
 					),
 				),
@@ -576,7 +581,7 @@ describe("UI Component Regressions Suite", () => {
 
 		const polyline = container.querySelector("polyline");
 		expect(polyline).not.toBeNull();
-		expect(polyline?.getAttribute("points")).toBe("0,17 48,1 96,13");
+		expect(polyline?.getAttribute("points")).toBe("0,18 48,2 96,14");
 	});
 
 	test("ToolChain renders structured diff/subagent link and lazy-mounts Raw I/O", async () => {
@@ -1116,22 +1121,39 @@ describe("UI Component Regressions Suite", () => {
 		expect(container.textContent).toContain("INTERIM_REPLY_TEXT");
 		expect(container.textContent).toContain("FINAL_REPLY_TEXT");
 
-		// Toggle Interim replies off -> client-side instant filter, zero extra fetches
-		const interimPill = Array.from(container.querySelectorAll("button")).find(
-			(b) => b.textContent?.includes("Interim replies"),
+		// Open Display Preferences popover and toggle Interim replies off -> client-side instant filter, zero extra fetches
+		const displayBtn = container.querySelector("button[aria-label='Display']");
+		expect(displayBtn).not.toBeNull();
+		click(displayBtn);
+		await sleep(40);
+
+		const interimSwitch = document.body.querySelector(
+			"[role='switch'][aria-label='Interim replies']",
 		);
-		expect(interimPill).toBeDefined();
-		click(interimPill);
+		expect(interimSwitch).not.toBeNull();
+		click(interimSwitch);
 		await sleep(30);
 		expect(container.textContent).not.toContain("INTERIM_REPLY_TEXT");
 		expect(container.textContent).toContain("FINAL_REPLY_TEXT");
 		expect(detailRequests.length).toBe(1);
 
-		// Open Subagents popover in header
-		const subagentsBtn = Array.from(container.querySelectorAll("button")).find(
-			(b) => b.textContent?.includes("Subagents"),
+		// Close Display popover, then open Usage Summary popover in header
+		click(displayBtn);
+		await sleep(30);
+		const usageBtn = container.querySelector(
+			"button[aria-label='Usage summary']",
 		);
-		expect(subagentsBtn).toBeDefined();
+		expect(usageBtn).not.toBeNull();
+		click(usageBtn);
+		await sleep(40);
+		expect(document.body.textContent).toContain("Subagent usage breakdown");
+		expect(document.body.textContent).toContain("$0.60");
+
+		// Open Subagents popover in header
+		const subagentsBtn = container.querySelector(
+			"button[aria-label='Subagents']",
+		);
+		expect(subagentsBtn).not.toBeNull();
 		click(subagentsBtn);
 		await sleep(40);
 		expect(document.body.textContent).toContain("Child Explorer");

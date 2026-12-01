@@ -2,6 +2,7 @@ import type { BreakdownRow, ProjectSummary } from "@shared/types";
 import { Link } from "react-router";
 import { HarnessDot, harnessColor } from "~/components/harness-badge";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { categoricalColors } from "~/lib/chart-colors";
 import {
 	formatCost,
@@ -101,26 +102,52 @@ export function HarnessShare({
 
 	return (
 		<div>
-			<div className="flex items-baseline justify-between">
-				{onToggleDimension ? (
-					<button
-						type="button"
-						onClick={onToggleDimension}
-						className="text-[13px] font-semibold hover:underline"
-					>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="min-w-0">
+					<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
 						{title}
-					</button>
-				) : (
-					<h2 className="text-[13px] font-semibold">{title}</h2>
-				)}
-				<span className="text-[11px] text-muted-foreground tabular">
-					{formatValue(total)}
-				</span>
+					</h2>
+					<span className="text-[11px] text-muted-foreground tabular">
+						{formatValue(total)}
+					</span>
+				</div>
+				{onToggleDimension ? (
+					<ToggleGroup
+						type="single"
+						value={dimension}
+						onValueChange={(next) => {
+							if (
+								(next === "project" || next === "harness") &&
+								next !== dimension
+							) {
+								onToggleDimension();
+							}
+						}}
+						size="sm"
+						className="h-7"
+						aria-label={t("overview.spendMix")}
+					>
+						<ToggleGroupItem
+							value="project"
+							className="h-6 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+						>
+							{t("common.project")}
+						</ToggleGroupItem>
+						<ToggleGroupItem
+							value="harness"
+							className="h-6 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+						>
+							{t("common.harness")}
+						</ToggleGroupItem>
+					</ToggleGroup>
+				) : null}
 			</div>
-			<div className="mt-3 flex h-2 overflow-hidden rounded-[2px] bg-muted">
+
+			<div className="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted/80">
 				{visible.map((row, index) => (
 					<div
 						key={row.key}
+						className="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-300"
 						style={{
 							width: `${total > 0 ? (rowMetricValue(row, metric) / total) * 100 : 0}%`,
 							background:
@@ -134,10 +161,11 @@ export function HarnessShare({
 					/>
 				))}
 			</div>
+
 			<ScrollArea
-				className="mt-3 max-h-[260px]"
+				className="mt-2.5 max-h-[240px]"
 				overflow="y"
-				contentClassName="divide-y pr-3"
+				contentClassName="-mx-2 space-y-0.5 pr-1"
 			>
 				{displayRows.map((row, index) => {
 					const value = rowMetricValue(row, metric);
@@ -155,27 +183,27 @@ export function HarnessShare({
 						<Link
 							key={row.key}
 							to={target}
-							className="flex items-center gap-2 py-2 text-[12px] transition-colors hover:underline"
+							className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] transition-colors hover:bg-hover/80"
 						>
 							{isOther ? (
-								<span className="size-1.5 shrink-0 rounded-[2px] bg-muted-foreground/60" />
+								<span className="size-2 shrink-0 rounded-full bg-muted-foreground/60" />
 							) : dimension === "harness" ? (
 								<HarnessDot harness={harness} />
 							) : (
 								<span
-									className="size-1.5 shrink-0 rounded-[2px]"
+									className="size-2 shrink-0 rounded-full"
 									style={{
 										background: PROJECT_COLORS[index % PROJECT_COLORS.length],
 									}}
 								/>
 							)}
-							<span className="flex-1 truncate">
+							<span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
 								{isOther ? row.label : localizeLabel(t, row.label)}
 							</span>
-							<span className="text-muted-foreground tabular">
+							<span className="w-11 shrink-0 text-right text-[11px] text-muted-foreground tabular">
 								{formatPercent(share)}
 							</span>
-							<span className="w-20 text-right tabular">
+							<span className="min-w-[84px] shrink-0 whitespace-nowrap text-right font-medium tabular">
 								{formatValue(value)}
 							</span>
 						</Link>

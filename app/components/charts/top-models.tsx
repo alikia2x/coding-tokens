@@ -1,5 +1,6 @@
 import type { BreakdownRow } from "@shared/types";
 import { Link } from "react-router";
+import { ModelBrandIcon } from "~/components/model-badge";
 import { formatCost, formatTokens, totalTokens } from "~/lib/format";
 import { useResolvedRange } from "~/lib/hooks";
 import { useT } from "~/lib/i18n";
@@ -33,13 +34,15 @@ export function TopModels({
 	const max = rawMax > 0 ? rawMax : 1;
 	return (
 		<div>
-			<div className="flex items-baseline justify-between">
-				<h2 className="text-[13px] font-semibold">{t("overview.topModels")}</h2>
+			<div className="flex items-baseline justify-between gap-2">
+				<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
+					{t("overview.topModels")}
+				</h2>
 				{onToggleMetric ? (
 					<button
 						type="button"
 						onClick={onToggleMetric}
-						className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+						className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
 					>
 						{metric === "tokens" ? t("chart.byTokens") : t("chart.byCost")}
 					</button>
@@ -49,7 +52,7 @@ export function TopModels({
 					</span>
 				)}
 			</div>
-			<div className="mt-2 divide-y">
+			<div className="mt-2.5 -mx-2 space-y-1">
 				{sorted.map((row) => {
 					const tokens = totalTokens(row.totals);
 					const primaryValue =
@@ -66,24 +69,29 @@ export function TopModels({
 						<Link
 							key={row.key}
 							to={sessionsPath(range, { model: row.key })}
-							className="block py-2 transition-colors hover:underline"
+							className="block rounded-lg px-2 py-1.5 transition-colors hover:bg-hover/70"
 						>
-							<div className="flex items-baseline justify-between gap-2">
-								<span className="truncate text-[12px] font-medium">
-									{localizeLabel(t, row.label)}
+							<div className="flex items-center justify-between gap-2">
+								<span className="flex min-w-0 items-center gap-2">
+									<ModelBrandIcon model={row.label} />
+									<span className="truncate text-[12px] font-medium text-foreground/90">
+										{localizeLabel(t, row.label)}
+									</span>
 								</span>
-								<span className="shrink-0 tabular">{primaryValue}</span>
+								<span className="shrink-0 text-[12px] font-medium tabular">
+									{primaryValue}
+								</span>
 							</div>
-							<div className="mt-1 flex items-center gap-2">
-								<div className="h-1 flex-1 overflow-hidden rounded-[1px] bg-muted">
+							<div className="mt-1.5 flex items-center gap-2.5 pl-5.5">
+								<div className="h-1 flex-1 overflow-hidden rounded-full bg-muted/85">
 									<div
-										className="h-full bg-chart-1"
+										className="h-full rounded-full bg-chart-1 transition-[width] duration-300"
 										style={{
 											width: ratio > 0 ? `${Math.max(2, ratio * 100)}%` : "0%",
 										}}
 									/>
 								</div>
-								<span className="w-16 text-right text-[10px] text-muted-foreground tabular">
+								<span className="min-w-[68px] shrink-0 whitespace-nowrap text-right text-[10.5px] text-muted-foreground tabular">
 									{secondaryValue}
 								</span>
 							</div>

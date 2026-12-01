@@ -174,25 +174,38 @@ export function formatDateTime(value: number | null): string {
 	return dateTimeFormat().format(new Date(value));
 }
 
-export function formatRelativeTime(
+export function formatSmartDate(
 	value: number | null,
 	now = Date.now(),
 ): string {
 	if (value === null || !Number.isFinite(value)) return "—";
 	const delta = now - value;
-	const relative = new Intl.RelativeTimeFormat(activeLocale, {
-		numeric: "auto",
-	});
-	if (delta < 60_000) return relative.format(0, "second");
-	const minutes = Math.floor(delta / 60_000);
-	if (minutes < 60) return relative.format(-minutes, "minute");
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return relative.format(-hours, "hour");
-	const days = Math.floor(hours / 24);
-	if (days < 30) return relative.format(-days, "day");
-	const months = Math.floor(days / 30);
-	if (months < 12) return relative.format(-months, "month");
-	return relative.format(-Math.floor(months / 12), "year");
+	if (delta >= 0 && delta < 24 * 3_600_000) {
+		const relative = new Intl.RelativeTimeFormat(activeLocale, {
+			numeric: "auto",
+		});
+		if (delta < 60_000) return relative.format(0, "second");
+		const minutes = Math.floor(delta / 60_000);
+		if (minutes < 60) return relative.format(-minutes, "minute");
+		const hours = Math.floor(minutes / 60);
+		return relative.format(-hours, "hour");
+	}
+	const date = new Date(value);
+	const nowDate = new Date(now);
+	if (date.getFullYear() === nowDate.getFullYear()) {
+		return new Intl.DateTimeFormat(activeLocale, {
+			month: "short",
+			day: "numeric",
+		}).format(date);
+	}
+	return dateFormat().format(date);
+}
+
+export function formatRelativeTime(
+	value: number | null,
+	now = Date.now(),
+): string {
+	return formatSmartDate(value, now);
 }
 
 export function formatRangeLabel(

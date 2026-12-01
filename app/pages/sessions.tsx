@@ -1,13 +1,30 @@
-import { HARNESS_LABELS } from "@shared/types";
-import { Download, Search, X } from "lucide-react";
+import { getHarnessLabel, HARNESS_LABELS, HARNESS_NAMES } from "@shared/types";
+import { cn } from "cn";
+import {
+	ArrowDownWideNarrow,
+	ArrowUpNarrowWide,
+	ChevronsDownUp,
+	ChevronsUpDown,
+	Download,
+	FolderTree,
+	Search,
+	SlidersHorizontal,
+	X,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { FacetFilter } from "~/components/facet-filter";
+import { HarnessDot } from "~/components/harness-badge";
 import { PageContainer } from "~/components/page-container";
 import { BatchExportDialog } from "~/components/sessions/batch-export-dialog";
 import { SessionList } from "~/components/sessions/session-list";
-import { SessionsSidebar } from "~/components/sessions/sessions-sidebar";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "~/components/ui/popover";
 import {
 	Select,
 	SelectContent,
@@ -16,9 +33,17 @@ import {
 	SelectValue,
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
+import { formatNumber } from "~/lib/format";
 import { type TranslationKey, useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
 import type { SessionSortKey } from "~/lib/store";
+import { UNKNOWN_PROJECT_KEY } from "~/lib/time-range";
 import { useSessionsFilter } from "~/lib/use-sessions-filter";
 
 type SortKey = SessionSortKey;
@@ -49,10 +74,14 @@ export function SessionsPage() {
 		setDraftQuery,
 		grouped,
 		sort,
+		sortDirection,
+		setSort,
+		toggleSortDirection,
 		expandedGroups,
 		parsed,
 		isBodySearching,
 		bodySnippets,
+		childrenByParentKey,
 		filtered,
 		deferredFiltered,
 		deferredGroups,
@@ -80,98 +109,193 @@ export function SessionsPage() {
 		[exportDialogOpen, filtered],
 	);
 
-	return (
-		<PageContainer className="pt-6">
-			<div className="grid gap-6 lg:grid-cols-[232px_minmax(0,1fr)]">
-				<SessionsSidebar
-					harness={harness}
-					projects={projects}
-					models={models}
-					includeInternal={includeInternal}
-					showEmpty={showEmpty}
-					hasFilters={hasFilters}
-					totalFiltered={filtered.length}
-					totalBase={harnessBaseSessions.length}
-					counts={counts}
-					projectOptions={projectOptions}
-					modelOptions={modelOptions}
-					status={status.data}
-					rangeLabel={rangeLabel}
-					onSelectHarness={(next) => updateSessionFilters({ harness: next })}
-					onSetProjects={(values) => updateSessionFilters({ projects: values })}
-					onSetModels={(values) => updateSessionFilters({ models: values })}
-					onToggleInternal={toggleInternal}
-					onToggleEmpty={() => updateSessionFilters({ showEmpty: !showEmpty })}
-					onClearFilters={clearFilters}
-				/>
+	const harnessItems = useMemo(() => {
+		if (status.data?.harnesses?.length) {
+			return status.data.harnesses
+				.filter(
+					(info) =>
+						(counts.get(info.harness) ?? 0) > 0 || harness === info.harness,
+				)
+				.map((info) => ({ name: info.harness, info }));
+		}
+		return HARNESS_NAMES.filter(
+			(name) => (counts.get(name) ?? 0) > 0 || harness === name,
+		).map((name) => ({ name, info: undefined }));
+	}, [status.data, counts, harness]);
 
-				<section className="min-w-0">
-					<div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card/50 p-2">
-						<div className="relative min-w-48 flex-1">
-							<Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
-							<Input
-								value={draftQuery}
-								onChange={(event) => {
-									const next = event.target.value;
-									setDraftQuery(next);
-									if (!next && committedQuery) clearSearch();
-								}}
-								onKeyDown={(event) => {
-									if (event.nativeEvent.isComposing) return;
-									if (event.key === "Enter") {
-										event.preventDefault();
-										commitSearch(draftQuery);
-									}
-									if (
-										event.key === "Escape" &&
-										(draftQuery || committedQuery)
-									) {
-										event.preventDefault();
-										clearSearch();
-									}
-								}}
-								placeholder={t("sessions.search")}
-								className="h-8 border-0 bg-transparent pl-8 pr-14 text-[12px] shadow-none focus-visible:ring-0"
-								data-search-input
-							/>
-							{draftQuery || committedQuery ? (
-								<div className="absolute right-1.5 top-1 flex items-center gap-0.5">
-									{draftQuery.trim() !== committedQuery ? (
-										<Button
-											type="button"
-											variant="ghost"
-											size="icon-sm"
-											className="h-6 w-6 text-[10px] text-muted-foreground"
-											onClick={() => commitSearch(draftQuery)}
-											aria-label={t("common.search")}
-										>
-											↵
-										</Button>
-									) : null}
+	const activePopoverFiltersCount =
+		projects.length +
+		models.length +
+		(includeInternal ? 1 : 0) +
+		(showEmpty ? 1 : 0);
+
+	return (
+		<TooltipProvider delayDuration={250}>
+			<PageContainer className="max-w-[1320px] py-6">
+				<div className="flex flex-wrap items-center gap-2">
+					<div className="relative min-w-52 flex-1">
+						<Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+						<Input
+							value={draftQuery}
+							onChange={(event) => {
+								const next = event.target.value;
+								setDraftQuery(next);
+								if (!next && committedQuery) clearSearch();
+							}}
+							onKeyDown={(event) => {
+								if (event.nativeEvent.isComposing) return;
+								if (event.key === "Enter") {
+									event.preventDefault();
+									commitSearch(draftQuery);
+								}
+								if (event.key === "Escape" && (draftQuery || committedQuery)) {
+									event.preventDefault();
+									clearSearch();
+								}
+							}}
+							placeholder={t("sessions.search")}
+							className="h-9 rounded-xl border-0 bg-surface/85 pl-9 pr-14 text-[13px] shadow-none"
+							data-search-input
+						/>
+						{draftQuery || committedQuery ? (
+							<div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
+								{draftQuery.trim() !== committedQuery ? (
 									<Button
 										type="button"
 										variant="ghost"
-										size="icon-sm"
-										className="h-6 w-6 text-muted-foreground"
-										onClick={clearSearch}
-										aria-label={t("common.clear")}
+										size="icon-xs"
+										className="text-[10px] text-muted-foreground"
+										onClick={() => commitSearch(draftQuery)}
+										aria-label={t("common.search")}
 									>
-										<X className="size-3.5" />
+										↵
 									</Button>
-								</div>
-							) : null}
-						</div>
+								) : null}
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-xs"
+									className="text-muted-foreground"
+									onClick={clearSearch}
+									aria-label={t("common.clear")}
+								>
+									<X className="size-3.5" />
+								</Button>
+							</div>
+						) : null}
+					</div>
 
-						<div className="flex flex-wrap items-center gap-1.5">
+					<div className="flex shrink-0 items-center gap-1">
+						<Popover>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<PopoverTrigger asChild>
+										<Button
+											variant={
+												activePopoverFiltersCount > 0 ? "subtle" : "ghost"
+											}
+											size="icon-sm"
+											aria-label={t("common.filters")}
+											className="relative text-muted-foreground hover:text-foreground"
+										>
+											<SlidersHorizontal className="size-4" />
+											{activePopoverFiltersCount > 0 ? (
+												<span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-info" />
+											) : null}
+										</Button>
+									</PopoverTrigger>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
+									{t("common.filters")}
+								</TooltipContent>
+							</Tooltip>
+							<PopoverContent
+								align="end"
+								sideOffset={8}
+								className="w-72 rounded-xl p-3.5"
+							>
+								<div className="space-y-3">
+									<div className="flex items-center justify-between">
+										<span className="text-[12px] font-semibold">
+											{t("common.filters")}
+										</span>
+										{hasFilters ? (
+											<button
+												type="button"
+												onClick={clearFilters}
+												className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+											>
+												{t("common.clear")}
+											</button>
+										) : null}
+									</div>
+
+									<div className="grid gap-1.5 [&>button]:w-full [&>button]:justify-between">
+										<FacetFilter
+											label={t("common.project")}
+											options={projectOptions}
+											values={projects}
+											onChange={(values) =>
+												updateSessionFilters({ projects: values })
+											}
+										/>
+										<FacetFilter
+											label={t("common.model")}
+											options={modelOptions}
+											values={models}
+											onChange={(values) =>
+												updateSessionFilters({ models: values })
+											}
+										/>
+									</div>
+
+									<div className="space-y-1 pt-1">
+										<div className="flex items-center justify-between rounded-lg px-2 py-1.5 text-[12px] hover:bg-hover/60">
+											<span className="text-foreground/90">
+												{t("sessions.internal")}
+											</span>
+											<Switch
+												checked={includeInternal}
+												onCheckedChange={toggleInternal}
+												aria-label={t("sessions.internal")}
+											/>
+										</div>
+										<div className="flex items-center justify-between rounded-lg px-2 py-1.5 text-[12px] hover:bg-hover/60">
+											<span className="text-foreground/90">
+												{t("sessions.empty")}
+											</span>
+											<Switch
+												checked={showEmpty}
+												onCheckedChange={() =>
+													updateSessionFilters({ showEmpty: !showEmpty })
+												}
+												aria-label={t("sessions.empty")}
+											/>
+										</div>
+									</div>
+								</div>
+							</PopoverContent>
+						</Popover>
+
+						<div className="flex items-center gap-0.5 rounded-lg bg-surface/80 p-0.5">
 							<Select
 								value={sort}
-								onValueChange={(value) =>
-									setSessionsPatch({ sort: value as SortKey })
-								}
+								onValueChange={(value) => setSort(value as SortKey)}
 							>
-								<SelectTrigger size="sm" className="w-[124px] text-[12px]">
-									<SelectValue />
-								</SelectTrigger>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<SelectTrigger
+											size="sm"
+											aria-label={t("sessions.sortBy")}
+											className="h-7 gap-1.5 rounded-md border-0 bg-transparent px-2 text-[12px] shadow-none hover:bg-hover"
+										>
+											<SelectValue />
+										</SelectTrigger>
+									</TooltipTrigger>
+									<TooltipContent side="bottom">
+										{t("sessions.sortBy")}
+									</TooltipContent>
+								</Tooltip>
 								<SelectContent align="end">
 									{Object.entries(sortLabels).map(([value, label]) => (
 										<SelectItem key={value} value={value}>
@@ -180,101 +304,299 @@ export function SessionsPage() {
 									))}
 								</SelectContent>
 							</Select>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										onClick={toggleSortDirection}
+										aria-label={
+											sortDirection === "asc"
+												? t("common.ascending")
+												: t("common.descending")
+										}
+										className="size-7 text-muted-foreground hover:text-foreground"
+									>
+										{sortDirection === "asc" ? (
+											<ArrowUpNarrowWide className="size-3.5" />
+										) : (
+											<ArrowDownWideNarrow className="size-3.5" />
+										)}
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
+									{sortDirection === "asc"
+										? t("common.ascending")
+										: t("common.descending")}
+								</TooltipContent>
+							</Tooltip>
+						</div>
 
-							<div className="flex h-8 items-center gap-2 rounded-md border border-border/70 px-2.5 text-[12px] text-muted-foreground">
-								<Switch
-									checked={grouped}
-									onCheckedChange={(checked) =>
-										setSessionsPatch({ grouped: checked })
-									}
-									aria-label={t("sessions.groupByProject")}
-								/>
-								{t("sessions.group")}
-							</div>
-
-							{grouped ? (
+						<Tooltip>
+							<TooltipTrigger asChild>
 								<Button
-									variant="ghost"
-									size="sm"
-									onClick={() =>
-										setSessionsExpanded(allExpanded ? [] : allGroupKeys)
-									}
+									variant={grouped ? "subtle" : "ghost"}
+									size="icon-sm"
+									aria-pressed={grouped}
+									aria-label={t("sessions.groupByProject")}
+									onClick={() => setSessionsPatch({ grouped: !grouped })}
+									className="text-muted-foreground hover:text-foreground"
 								>
+									<FolderTree className="size-4" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">
+								{t("sessions.groupByProject")}
+							</TooltipContent>
+						</Tooltip>
+
+						{grouped ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={
+											allExpanded
+												? t("sessions.collapseAll")
+												: t("sessions.expandAll")
+										}
+										onClick={() =>
+											setSessionsExpanded(allExpanded ? [] : allGroupKeys)
+										}
+										className="text-muted-foreground hover:text-foreground"
+									>
+										{allExpanded ? (
+											<ChevronsDownUp className="size-4" />
+										) : (
+											<ChevronsUpDown className="size-4" />
+										)}
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent side="bottom">
 									{allExpanded
 										? t("sessions.collapseAll")
 										: t("sessions.expandAll")}
-								</Button>
-							) : null}
+								</TooltipContent>
+							</Tooltip>
+						) : null}
 
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={filtered.length === 0}
-								onClick={() => setExportDialogOpen(true)}
-							>
-								<Download className="size-3.5" />
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									disabled={filtered.length === 0}
+									aria-label={t("common.export")}
+									onClick={() => setExportDialogOpen(true)}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<Download className="size-4" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">
 								{t("common.export")}
-							</Button>
-						</div>
+							</TooltipContent>
+						</Tooltip>
+					</div>
+				</div>
+
+				<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+					<div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+						<button
+							type="button"
+							onClick={() => updateSessionFilters({ harness: null })}
+							className={cn(
+								"inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] transition-colors",
+								!harness
+									? "bg-active-surface font-medium text-foreground"
+									: "text-muted-foreground hover:bg-hover/70 hover:text-foreground",
+							)}
+						>
+							<span>{t("filters.allHarnesses")}</span>
+							<span className="text-[10.5px] opacity-70 tabular">
+								{formatNumber(harnessBaseSessions.length)}
+							</span>
+						</button>
+						{harnessItems.map(({ name, info }) => {
+							const active = harness === name;
+							return (
+								<button
+									key={name}
+									type="button"
+									onClick={() => updateSessionFilters({ harness: name })}
+									title={
+										info?.available
+											? getHarnessLabel(name)
+											: t("harnesses.notInstalled")
+									}
+									className={cn(
+										"inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] transition-colors",
+										active
+											? "bg-active-surface font-medium text-foreground"
+											: "text-muted-foreground hover:bg-hover/70 hover:text-foreground",
+									)}
+								>
+									<HarnessDot harness={name} />
+									<span>{getHarnessLabel(name)}</span>
+									<span className="text-[10.5px] opacity-70 tabular">
+										{formatNumber(counts.get(name) ?? 0)}
+									</span>
+								</button>
+							);
+						})}
 					</div>
 
-					{filtered.length === 0 && directIdMatches.length > 0 ? (
-						<div className="mt-3 rounded-lg border bg-card p-3">
-							<div className="mb-2 text-[11px] text-muted-foreground">
-								{t("common.sessions")}
-							</div>
-							<div className="divide-y">
-								{directIdMatches.map((match) => (
-									<Link
-										key={match.key}
-										to={`/sessions/${match.harness}/${encodeURIComponent(match.sessionId)}`}
-										className="flex items-center justify-between gap-3 py-2 text-[12px] transition-colors hover:text-foreground"
-									>
-										<div className="min-w-0 flex-1">
-											<div className="truncate font-medium">
-												{localizeLabel(t, match.title)}
-											</div>
-											<div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-												{match.sessionId}
-											</div>
-										</div>
-										<span className="shrink-0 text-[11px] text-muted-foreground">
-											{HARNESS_LABELS[match.harness]}
-										</span>
-									</Link>
-								))}
-							</div>
+					<div className="flex shrink-0 items-center gap-2.5 text-[11px] text-muted-foreground tabular">
+						<span>
+							{t("count.sessions", {
+								count: filtered.length,
+								formatted: formatNumber(filtered.length),
+							})}
+						</span>
+						<span>{rangeLabel}</span>
+					</div>
+				</div>
+
+				{activePopoverFiltersCount > 0 ? (
+					<div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+						{projects.map((cwd) => (
+							<span
+								key={cwd}
+								className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 font-mono text-[10.5px] text-foreground/90"
+							>
+								<span>
+									{cwd === UNKNOWN_PROJECT_KEY
+										? t("projects.unknown")
+										: (cwd.split("/").at(-1) ?? cwd)}
+								</span>
+								<button
+									type="button"
+									aria-label={t("sessions.clearProjectFilter")}
+									onClick={() =>
+										updateSessionFilters({
+											projects: projects.filter((value) => value !== cwd),
+										})
+									}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<X className="size-3" />
+								</button>
+							</span>
+						))}
+						{models.map((model) => (
+							<span
+								key={model}
+								className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] text-foreground/90"
+							>
+								<span>{model}</span>
+								<button
+									type="button"
+									aria-label={t("sessions.clearModelFilter")}
+									onClick={() =>
+										updateSessionFilters({
+											models: models.filter((value) => value !== model),
+										})
+									}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<X className="size-3" />
+								</button>
+							</span>
+						))}
+						{includeInternal ? (
+							<span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] text-foreground/90">
+								<span>{t("sessions.internalShown")}</span>
+								<button
+									type="button"
+									aria-label={t("common.clear")}
+									onClick={toggleInternal}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<X className="size-3" />
+								</button>
+							</span>
+						) : null}
+						{showEmpty ? (
+							<span className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[10.5px] text-foreground/90">
+								<span>{t("sessions.empty")}</span>
+								<button
+									type="button"
+									aria-label={t("common.clear")}
+									onClick={() => updateSessionFilters({ showEmpty: false })}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<X className="size-3" />
+								</button>
+							</span>
+						) : null}
+						<button
+							type="button"
+							onClick={clearFilters}
+							className="rounded-full px-2 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+						>
+							{t("common.clear")}
+						</button>
+					</div>
+				) : null}
+
+				{filtered.length === 0 && directIdMatches.length > 0 ? (
+					<div className="mt-4 rounded-xl bg-surface/55 p-3">
+						<div className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground">
+							{t("common.sessions")}
 						</div>
-					) : null}
+						<div className="space-y-0.5">
+							{directIdMatches.map((match) => (
+								<Link
+									key={match.key}
+									to={`/sessions/${match.harness}/${encodeURIComponent(match.sessionId)}`}
+									className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-hover/75"
+								>
+									<div className="min-w-0 flex-1">
+										<div className="truncate font-medium">
+											{localizeLabel(t, match.title)}
+										</div>
+										<div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+											{match.sessionId}
+										</div>
+									</div>
+									<span className="shrink-0 text-[11px] text-muted-foreground">
+										{HARNESS_LABELS[match.harness]}
+									</span>
+								</Link>
+							))}
+						</div>
+					</div>
+				) : null}
 
-					<SessionList
-						loading={(sessions.isLoading && !sessions.data) || isBodySearching}
-						error={
-							sessions.isError
-								? sessions.error.message
-								: committedQuery &&
-									bodySearchError(bodySnippets, sessions.error)
-						}
-						filtered={deferredFiltered}
-						groups={deferredGroups}
-						expandedGroups={expandedGroups}
-						forceExpand={Boolean(committedQuery)}
-						snippets={bodySnippets}
-						terms={parsed.terms}
-						hasFilters={hasFilters}
-						onToggleGroup={toggleGroup}
-						onClearFilters={clearFilters}
-					/>
-				</section>
-			</div>
+				<SessionList
+					loading={(sessions.isLoading && !sessions.data) || isBodySearching}
+					error={
+						sessions.isError
+							? sessions.error.message
+							: committedQuery && bodySearchError(bodySnippets, sessions.error)
+					}
+					filtered={deferredFiltered}
+					groups={deferredGroups}
+					expandedGroups={expandedGroups}
+					forceExpand={Boolean(committedQuery)}
+					snippets={bodySnippets}
+					terms={parsed.terms}
+					hasFilters={hasFilters}
+					includeInternal={includeInternal}
+					childrenByParentKey={childrenByParentKey}
+					onToggleGroup={toggleGroup}
+					onClearFilters={clearFilters}
+				/>
 
-			<BatchExportDialog
-				open={exportDialogOpen}
-				sessionKeys={exportSessionKeys}
-				defaultDetailLevel={defaultDetailLevel}
-				onOpenChange={setExportDialogOpen}
-			/>
-		</PageContainer>
+				<BatchExportDialog
+					open={exportDialogOpen}
+					sessionKeys={exportSessionKeys}
+					defaultDetailLevel={defaultDetailLevel}
+					onOpenChange={setExportDialogOpen}
+				/>
+			</PageContainer>
+		</TooltipProvider>
 	);
 }
 

@@ -325,7 +325,7 @@ export function BatchExportDialog({
 						</div>
 
 						{organization === "custom" ? (
-							<div className="space-y-2 rounded-md border bg-surface/40 p-3">
+							<div className="space-y-2 rounded-xl bg-surface/65 p-3">
 								<Label
 									htmlFor="batch-export-path-template"
 									className="text-[11px] font-medium text-muted-foreground"
@@ -348,7 +348,7 @@ export function BatchExportDialog({
 								/>
 								<div className="flex flex-wrap items-center gap-1">
 									<span className="mr-1 text-[10px] text-muted-foreground">
-										{t("sessions.exportTemplateTokens")}:
+										{t("sessions.exportTemplateTokens")}
 									</span>
 									{MAGIC_TOKENS.map((token) => (
 										<button
@@ -362,7 +362,7 @@ export function BatchExportDialog({
 												setPathTemplate(next);
 												updateSettings({ batchExportPathTemplate: next });
 											}}
-											className="rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+											className="rounded-md bg-background/85 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
 										>
 											{token}
 										</button>

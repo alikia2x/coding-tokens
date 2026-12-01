@@ -93,18 +93,22 @@ export function DetailLevelControl({
 			}}
 		>
 			<PopoverTrigger asChild>
-				<Button variant="outline" size="sm" className="gap-2 font-normal">
-					<SlidersHorizontal className="text-muted-foreground" />
+				<Button
+					variant="subtle"
+					size="sm"
+					className="h-8 gap-1.5 rounded-lg px-2.5 text-[12px] font-normal"
+				>
+					<SlidersHorizontal className="size-3.5 text-muted-foreground" />
 					<span>
 						{t((committed?.label ?? "detail.chat.label") as TranslationKey)}
 					</span>
-					<ChevronDown className="size-3.5 text-muted-foreground" />
+					<ChevronDown className="size-3 text-muted-foreground" />
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent align="end" className="w-72 p-4">
 				<div className="flex items-baseline justify-between">
 					<span className="text-[12px] font-medium">{t("session.detail")}</span>
-					<span className="text-[11px] text-muted-foreground">
+					<span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground">
 						{t((preview?.label ?? "detail.chat.label") as TranslationKey)}
 					</span>
 				</div>
@@ -133,11 +137,11 @@ export function DetailLevelControl({
 						}
 					}}
 				/>
-				<div className="mt-2 flex justify-between text-[9px] text-muted-foreground">
+				<div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
 					<span>{t("detail.user.label")}</span>
 					<span>{t("detail.full.label")}</span>
 				</div>
-				<p className="mt-3 border-t pt-2 text-[11px] text-muted-foreground">
+				<p className="mt-3 rounded-lg bg-surface/70 px-2.5 py-2 text-[11px] text-muted-foreground">
 					{t(
 						(preview?.description ??
 							"detail.chat.description") as TranslationKey,

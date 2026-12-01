@@ -1,16 +1,31 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import type { HarnessReportRow } from "@shared/types";
 import { cn } from "cn";
-import { AlertTriangle, ChevronRight, Search, X } from "lucide-react";
-import { useMemo } from "react";
+import {
+	AlertTriangle,
+	ArrowUpRight,
+	Check,
+	ChevronRight,
+	Copy,
+	Search,
+	X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { HarnessDot } from "~/components/harness-badge";
+import { ModelBrandIcon } from "~/components/model-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
+import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
 import {
 	formatCost,
 	formatNumber,
@@ -64,12 +79,12 @@ export function HarnessesPage() {
 	if (harnesses.isLoading && !harnesses.data) {
 		return (
 			<PageContainer>
-				<Skeleton className="h-6 w-32" />
-				<Skeleton className="mt-3 h-20 rounded-lg" />
-				<div className="mt-3 space-y-2">
+				<Skeleton className="h-7 w-36 rounded-lg" />
+				<Skeleton className="mt-4 h-20 rounded-xl" />
+				<div className="mt-4 space-y-2.5">
 					{Array.from({ length: 5 }, (_, index) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: static placeholder list
-						<Skeleton key={index} className="h-16 rounded-md" />
+						<Skeleton key={index} className="h-14 rounded-xl" />
 					))}
 				</div>
 			</PageContainer>
@@ -79,7 +94,7 @@ export function HarnessesPage() {
 	if (harnesses.isError && !harnesses.data) {
 		return (
 			<PageContainer>
-				<div className="rounded-lg border border-destructive/30 bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {harnesses.error.message}
 				</div>
 			</PageContainer>
@@ -87,8 +102,15 @@ export function HarnessesPage() {
 	}
 
 	return (
-		<PageContainer>
-			<SectionHeading title={t("common.harnesses")} />
+		<PageContainer className="page-enter">
+			<SectionHeading
+				title={
+					<span className="text-[22px] font-semibold tracking-[-0.025em]">
+						{t("common.harnesses")}
+					</span>
+				}
+				description={t("harnesses.description")}
+			/>
 			<SummaryStrip
 				items={[
 					{
@@ -109,52 +131,58 @@ export function HarnessesPage() {
 					},
 				]}
 			/>
-			<div className="mt-3">
+			<div className="mt-4">
 				<div className="relative">
-					<Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("harnesses.search")}
-						className="pl-8 pr-8 text-[12px]"
+						className="pl-8.5 pr-8 text-[12.5px]"
 						data-search-input
 					/>
 					{query ? (
-						<button
-							type="button"
-							onClick={() => setQuery("")}
-							aria-label={t("common.clear")}
-							className="absolute right-2 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-						>
-							<X className="size-3.5" />
-						</button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<button
+									type="button"
+									onClick={() => setQuery("")}
+									aria-label={t("common.clear")}
+									className="absolute right-2 top-1.5 inline-flex size-5.5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+								>
+									<X className="size-3.5" />
+								</button>
+							</TooltipTrigger>
+							<TooltipContent>{t("common.clear")}</TooltipContent>
+						</Tooltip>
 					) : null}
 				</div>
 			</div>
 
 			{harnesses.isError ? (
-				<div className="mt-3 rounded-lg border border-destructive/30 bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {harnesses.error.message}
 				</div>
 			) : null}
 
 			{rows.length === 0 ? (
 				<EmptyState
-					className="mt-3"
+					className="mt-4"
 					title={t("empty.results")}
 					description={t("empty.widenSearch")}
 				/>
 			) : (
-				<div className="mt-3 rounded-lg border bg-card">
-					<div className="grid grid-cols-[minmax(160px,1.4fr)_80px_80px_90px_90px_24px] gap-2 border-b px-4 py-2 text-[10px] text-muted-foreground max-lg:hidden">
+				<div className="mt-5">
+					<div className="hidden grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_56px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
 						<span>{t("common.harness")}</span>
+						<span>{t("metric.costShare")}</span>
 						<span className="text-right">{t("common.sessions")}</span>
 						<span className="text-right">{t("metric.requests")}</span>
 						<span className="text-right">{t("metric.tokens")}</span>
 						<span className="text-right">{t("metric.cost")}</span>
 						<span />
 					</div>
-					<div className="divide-y">
+					<div className="-mx-3 mt-1 space-y-1">
 						{rows.map((row) => (
 							<HarnessRow
 								key={row.harness}
@@ -183,104 +211,195 @@ function HarnessRow({
 	onToggle: () => void;
 }) {
 	const t = useT();
+	const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+	function copyPath(path: string): void {
+		void navigator.clipboard?.writeText(path);
+		setCopiedPath(path);
+		setTimeout(() => {
+			setCopiedPath((prev) => (prev === path ? null : prev));
+		}, 1500);
+	}
+
 	return (
-		<div>
-			<button
-				type="button"
-				onClick={onToggle}
-				aria-expanded={open}
-				className="grid w-full grid-cols-[minmax(160px,1.4fr)_80px_80px_90px_90px_24px] items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-hover max-lg:grid-cols-[minmax(0,1fr)_auto]"
-			>
-				<span className="flex min-w-0 flex-col">
-					<span className="flex items-center gap-2">
-						<HarnessDot harness={row.harness} />
-						<span className="truncate text-[12px] font-medium">
-							{row.label}
+		<div
+			className={cn(
+				"rounded-xl transition-colors",
+				open ? "bg-surface/45" : "hover:bg-hover/55",
+			)}
+		>
+			<div className="flex items-center gap-2 px-3 py-3">
+				<button
+					type="button"
+					onClick={onToggle}
+					aria-expanded={open}
+					className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-left lg:grid-cols-[minmax(180px,1.4fr)_130px_76px_76px_92px_104px_20px]"
+				>
+					<span className="flex min-w-0 flex-col">
+						<span className="flex items-center gap-2">
+							<HarnessDot harness={row.harness} className="size-2.5" />
+							<span className="truncate text-[13px] font-semibold text-foreground">
+								{row.label}
+							</span>
+							{row.warnings.length ? (
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<span className="inline-flex text-warning">
+											<AlertTriangle className="size-3.5" />
+										</span>
+									</TooltipTrigger>
+									<TooltipContent>{row.warnings[0]}</TooltipContent>
+								</Tooltip>
+							) : null}
+						</span>
+						{row.paths[0] ? (
+							<span
+								className="mt-0.5 truncate pl-4.5 font-mono text-[10.5px] text-muted-foreground"
+								title={row.paths[0]}
+							>
+								{row.paths[0]}
+							</span>
+						) : null}
+					</span>
+
+					<span className="hidden items-center gap-2 lg:flex">
+						<span className="h-1 flex-1 overflow-hidden rounded-full bg-muted/90">
+							<span
+								className="block h-full rounded-full bg-chart-1/80 transition-[width] duration-300"
+								style={{
+									width:
+										row.costShare > 0
+											? `${Math.max(2, row.costShare * 100)}%`
+											: "0%",
+								}}
+							/>
+						</span>
+						<span className="w-10 shrink-0 text-right text-[11px] text-muted-foreground tabular">
+							{formatPercent(row.costShare)}
 						</span>
 					</span>
-					{row.paths[0] ? (
-						<span
-							className="mt-0.5 truncate pl-4 font-mono text-[10px] text-muted-foreground"
-							title={row.paths[0]}
-						>
-							{row.paths[0]}
-						</span>
-					) : null}
-				</span>
-				<span className="text-right text-[11px] tabular max-lg:hidden">
-					{formatNumber(row.totals.sessions)}
-				</span>
-				<span className="text-right text-[11px] tabular max-lg:hidden">
-					{formatNumber(row.totals.requests)}
-				</span>
-				<span className="text-right text-[11px] tabular max-lg:hidden">
-					{formatTokens(totalTokens(row.totals))}
-				</span>
-				<span className="text-right text-[11px] tabular max-lg:hidden">
-					{formatCost(row.totals.costUsd)}
-				</span>
-				<ChevronRight
-					className={cn(
-						"size-3.5 justify-self-end text-muted-foreground transition-transform duration-150",
-						open && "rotate-90",
-					)}
-				/>
-			</button>
+
+					<span className="hidden text-right text-[12px] tabular lg:block">
+						{formatNumber(row.totals.sessions)}
+					</span>
+					<span className="hidden text-right text-[12px] tabular lg:block">
+						{formatNumber(row.totals.requests)}
+					</span>
+					<span className="hidden text-right text-[12px] tabular lg:block">
+						{formatTokens(totalTokens(row.totals))}
+					</span>
+					<span className="shrink-0 whitespace-nowrap text-right text-[12.5px] font-semibold tabular">
+						{formatCost(row.totals.costUsd)}
+					</span>
+					<ChevronRight
+						className={cn(
+							"size-4 justify-self-end text-muted-foreground transition-transform duration-150",
+							open && "rotate-90",
+						)}
+					/>
+				</button>
+
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button variant="ghost" size="icon-xs" asChild>
+							<Link
+								to={sessionsPath(range, { harness: row.harness })}
+								aria-label={t("harnesses.viewSessions")}
+							>
+								<ArrowUpRight className="size-3.5" />
+							</Link>
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent>{t("harnesses.viewSessions")}</TooltipContent>
+				</Tooltip>
+			</div>
+
 			<div className="collapse-grid" data-open={open}>
 				<div>
-					<div className="grid gap-5 border-t px-4 py-3 lg:grid-cols-[1.1fr_1fr]">
+					<div className="grid gap-6 px-4 pb-4 pt-1 lg:grid-cols-[1.05fr_1fr]">
 						<div>
-							<div className="flex items-center justify-between text-[11px]">
-								<span className="text-muted-foreground">
+							<div className="flex items-center justify-between text-[11.5px]">
+								<span className="font-medium text-muted-foreground">
 									{t("metric.costShare")}
 								</span>
-								<span className="tabular">{formatPercent(row.costShare)}</span>
+								<span className="font-semibold tabular">
+									{formatPercent(row.costShare)}
+								</span>
 							</div>
-							<div className="mt-1.5 h-1.5 overflow-hidden rounded-[1px] bg-muted">
+							<div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
 								<div
-									className="h-full bg-chart-1"
+									className="h-full rounded-full bg-chart-1 transition-[width] duration-300"
 									style={{
 										width:
 											row.costShare > 0
-												? `${Math.max(1, row.costShare * 100)}%`
+												? `${Math.max(2, row.costShare * 100)}%`
 												: "0%",
 									}}
 								/>
 							</div>
-							<div className="mt-3 text-[10px] text-muted-foreground">
+
+							<div className="mt-4 text-[11px] font-medium text-muted-foreground">
 								{t("harnesses.dataSources")}
 							</div>
-							<div className="mt-1 space-y-1">
+							<div className="mt-1.5 space-y-1">
 								{row.paths.map((path) => (
 									<div
 										key={path}
-										className="truncate font-mono text-[10px] text-muted-foreground"
-										title={path}
+										className="group/path flex items-center justify-between gap-2 rounded-md px-2 py-1 transition-colors hover:bg-hover/65"
 									>
-										{path}
+										<span
+											className="min-w-0 truncate font-mono text-[10.5px] text-muted-foreground"
+											title={path}
+										>
+											{path}
+										</span>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<button
+													type="button"
+													onClick={() => copyPath(path)}
+													aria-label={t("common.copyPath")}
+													className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/path:opacity-100 hover:text-foreground"
+												>
+													{copiedPath === path ? (
+														<Check className="size-3 text-success" />
+													) : (
+														<Copy className="size-3" />
+													)}
+												</button>
+											</TooltipTrigger>
+											<TooltipContent>
+												{copiedPath === path
+													? t("common.copied")
+													: t("common.copyPath")}
+											</TooltipContent>
+										</Tooltip>
 									</div>
 								))}
 							</div>
+
 							{row.warnings.length ? (
-								<div className="mt-2 flex items-start gap-1.5 text-[11px] text-warning">
-									<AlertTriangle className="mt-0.5 size-3 shrink-0" />
+								<div className="mt-2.5 flex items-start gap-2 rounded-lg bg-warning-surface px-2.5 py-2 text-[11.5px] text-warning">
+									<AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
 									<span>{row.warnings[0]}</span>
 								</div>
 							) : null}
 						</div>
+
 						<div>
-							<div className="flex items-center justify-between text-[11px]">
-								<span className="text-muted-foreground">
+							<div className="flex items-center justify-between text-[11.5px]">
+								<span className="font-medium text-muted-foreground">
 									{t("overview.topModels")}
 								</span>
 								<Link
 									to={sessionsPath(range, { harness: row.harness })}
-									className="text-muted-foreground hover:text-foreground"
+									className="inline-flex items-center gap-1 text-[11px] font-medium text-link hover:underline"
 								>
-									{t("harnesses.viewSessions")}
+									<span>{t("harnesses.viewSessions")}</span>
+									<ArrowUpRight className="size-3" />
 								</Link>
 							</div>
-							<div className="mt-1 divide-y">
+							<div className="-mx-2 mt-1.5 space-y-0.5">
 								{row.topModels.map((model) => (
 									<Link
 										key={model.model}
@@ -288,19 +407,24 @@ function HarnessRow({
 											harness: row.harness,
 											model: model.model,
 										})}
-										className="grid grid-cols-[minmax(0,1fr)_80px_84px] items-center gap-3 py-1.5 text-[11px] hover:underline"
+										className="grid grid-cols-[minmax(0,1fr)_80px_84px] items-center gap-3 rounded-md px-2 py-1.5 text-[11.5px] transition-colors hover:bg-hover/75"
 									>
-										<span className="truncate">{model.model}</span>
+										<span className="flex min-w-0 items-center gap-2">
+											<ModelBrandIcon model={model.model} />
+											<span className="truncate font-medium text-foreground">
+												{model.model}
+											</span>
+										</span>
 										<span className="text-right text-muted-foreground tabular">
 											{formatTokens(model.tokens)}
 										</span>
-										<span className="text-right tabular">
+										<span className="text-right font-medium tabular">
 											{formatCost(model.costUsd)}
 										</span>
 									</Link>
 								))}
 								{!row.topModels.length ? (
-									<p className="py-3 text-[11px] text-muted-foreground">
+									<p className="px-2 py-3 text-[11.5px] text-muted-foreground">
 										{t("empty.modelUsage")}
 									</p>
 								) : null}

@@ -2,18 +2,21 @@ import { type AppLocale, SESSION_DETAIL_LEVELS } from "@shared/types";
 import { cn } from "cn";
 import {
 	Activity,
+	ArrowUpRight,
 	Eye,
 	Layout,
+	Monitor,
+	Moon,
 	Palette,
 	RotateCw,
 	Sliders,
 	Square,
+	Sun,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { PageContainer } from "~/components/page-container";
 import { PricingCatalogDialog } from "~/components/pricing/pricing-catalog-dialog";
-import { SectionHeading } from "~/components/section-heading";
 import { Button } from "~/components/ui/button";
 import {
 	Select,
@@ -24,6 +27,11 @@ import {
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
 import { formatDateTime, formatNumber, formatRelativeTime } from "~/lib/format";
 import {
 	SUPPORTED_LOCALES,
@@ -58,7 +66,22 @@ export function SettingsPage() {
 	const cancelRefresh = useCancelRefresh();
 	const [pricingOpen, setPricingOpen] = useState(false);
 	const [activeNav, setActiveNav] = useState<SettingsSectionId>("appearance");
+	const [justSaved, setJustSaved] = useState(false);
+	const wasSavingRef = useRef(false);
 	const t = useT();
+
+	useEffect(() => {
+		if (saving) {
+			wasSavingRef.current = true;
+			setJustSaved(false);
+			return;
+		}
+		if (!wasSavingRef.current) return;
+		wasSavingRef.current = false;
+		setJustSaved(true);
+		const timer = window.setTimeout(() => setJustSaved(false), 1800);
+		return () => window.clearTimeout(timer);
+	}, [saving]);
 
 	const navItems: Array<{
 		id: SettingsSectionId;
@@ -109,20 +132,32 @@ export function SettingsPage() {
 
 	return (
 		<PageContainer>
-			<div className="flex items-end justify-between gap-3 border-b border-border/70 pb-4">
-				<SectionHeading
-					title={t("nav.settings")}
-					description={t("settings.subtitle")}
-				/>
-				<span className="rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-					{saving ? t("settings.saving") : t("settings.savedLocally")}
-				</span>
+			<div className="pb-6">
+				<h1 className="text-[22px] font-semibold tracking-[-0.025em] text-foreground">
+					{t("nav.settings")}
+				</h1>
+				<div className="mt-1 flex flex-wrap items-center gap-3">
+					<p className="text-[13px] text-muted-foreground">
+						{t("settings.subtitle")}
+					</p>
+					{saving || justSaved ? (
+						<span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground transition-opacity">
+							<span
+								className={cn(
+									"size-1.5 rounded-full",
+									saving ? "animate-pulse bg-warning" : "bg-success",
+								)}
+							/>
+							{saving ? t("settings.saving") : t("settings.savedLocally")}
+						</span>
+					) : null}
+				</div>
 			</div>
 
-			<div className="mt-6 grid gap-8 lg:grid-cols-[200px_minmax(0,1fr)]">
+			<div className="grid gap-10 lg:grid-cols-[180px_minmax(0,1fr)]">
 				<nav
-					aria-label={t("nav.settings")}
-					className="flex gap-1 overflow-x-auto pb-1 lg:sticky lg:top-6 lg:flex-col lg:self-start"
+					aria-label={t("settings.navLabel")}
+					className="no-scrollbar flex gap-1 overflow-x-auto pb-1 lg:sticky lg:top-4 lg:flex-col lg:self-start"
 				>
 					{navItems.map((item) => (
 						<button
@@ -130,27 +165,26 @@ export function SettingsPage() {
 							type="button"
 							onClick={() => scrollToSection(item.id)}
 							className={cn(
-								"flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-left text-[12px] transition-colors",
+								"flex h-8.5 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[12.5px] transition-colors",
 								activeNav === item.id
-									? "bg-muted font-medium text-foreground"
-									: "text-muted-foreground hover:bg-hover hover:text-foreground",
+									? "bg-active-surface/75 font-medium text-foreground"
+									: "text-muted-foreground hover:bg-hover/70 hover:text-foreground",
 							)}
 						>
-							{item.icon}
-							<span>{item.label}</span>
+							<span className="shrink-0 opacity-80">{item.icon}</span>
+							<span className="truncate">{item.label}</span>
 						</button>
 					))}
 				</nav>
 
-				<div className="max-w-3xl space-y-8">
+				<div className="max-w-[700px] space-y-10">
 					<SettingsGroup id="appearance" title={t("settings.appearance")}>
-						<Row
+						<SettingRow
 							label={t("settings.theme")}
 							description={t("settings.themeHint")}
 						>
 							<ToggleGroup
 								type="single"
-								variant="outline"
 								size="sm"
 								value={settings.theme}
 								onValueChange={(value) => {
@@ -159,18 +193,21 @@ export function SettingsPage() {
 									update({ theme: value as "light" | "dark" | "system" });
 								}}
 							>
-								<ToggleGroupItem value="light" className="px-3 text-[11px]">
-									{t("theme.light")}
+								<ToggleGroupItem value="light" className="gap-1.5 px-2.5">
+									<Sun className="size-3.5" />
+									<span>{t("theme.light")}</span>
 								</ToggleGroupItem>
-								<ToggleGroupItem value="dark" className="px-3 text-[11px]">
-									{t("theme.dark")}
+								<ToggleGroupItem value="dark" className="gap-1.5 px-2.5">
+									<Moon className="size-3.5" />
+									<span>{t("theme.dark")}</span>
 								</ToggleGroupItem>
-								<ToggleGroupItem value="system" className="px-3 text-[11px]">
-									{t("theme.system")}
+								<ToggleGroupItem value="system" className="gap-1.5 px-2.5">
+									<Monitor className="size-3.5" />
+									<span>{t("theme.system")}</span>
 								</ToggleGroupItem>
 							</ToggleGroup>
-						</Row>
-						<Row label={t("settings.language")}>
+						</SettingRow>
+						<SettingRow label={t("settings.language")}>
 							<Select
 								value={settings.locale}
 								onValueChange={(value) => {
@@ -179,7 +216,7 @@ export function SettingsPage() {
 									setAppLocale(locale);
 								}}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -190,11 +227,11 @@ export function SettingsPage() {
 									))}
 								</SelectContent>
 							</Select>
-						</Row>
+						</SettingRow>
 					</SettingsGroup>
 
 					<SettingsGroup id="workspace" title={t("settings.workspace")}>
-						<Row
+						<SettingRow
 							label={t("settings.defaultSidebarOpen")}
 							description={t("settings.defaultSidebarOpenHint")}
 						>
@@ -205,14 +242,13 @@ export function SettingsPage() {
 								}
 								aria-label={t("settings.defaultSidebarOpen")}
 							/>
-						</Row>
-						<Row
+						</SettingRow>
+						<SettingRow
 							label={t("settings.inspectorMode")}
 							description={t("settings.inspectorModeHint")}
 						>
 							<ToggleGroup
 								type="single"
-								variant="outline"
 								size="sm"
 								value={settings.inspectorDefaultMode ?? "side"}
 								onValueChange={(value) => {
@@ -221,15 +257,15 @@ export function SettingsPage() {
 									}
 								}}
 							>
-								<ToggleGroupItem value="side" className="px-3 text-[11px]">
+								<ToggleGroupItem value="side" className="px-3">
 									{t("settings.inspectorSide")}
 								</ToggleGroupItem>
-								<ToggleGroupItem value="inline" className="px-3 text-[11px]">
+								<ToggleGroupItem value="inline" className="px-3">
 									{t("settings.inspectorInline")}
 								</ToggleGroupItem>
 							</ToggleGroup>
-						</Row>
-						<Row
+						</SettingRow>
+						<SettingRow
 							label={t("settings.workBlockHeight")}
 							description={t("settings.workBlockHeightHint")}
 						>
@@ -244,7 +280,7 @@ export function SettingsPage() {
 									})
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -259,13 +295,13 @@ export function SettingsPage() {
 									</SelectItem>
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("range.timeRange")}>
+						</SettingRow>
+						<SettingRow label={t("range.timeRange")}>
 							<Select
 								value={settings.defaultRange}
 								onValueChange={(value) => update({ defaultRange: value })}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -276,8 +312,8 @@ export function SettingsPage() {
 									))}
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("settings.sessionDetail")}>
+						</SettingRow>
+						<SettingRow label={t("settings.sessionDetail")}>
 							<Select
 								value={settings.defaultDetailLevel}
 								onValueChange={(value) =>
@@ -287,7 +323,7 @@ export function SettingsPage() {
 									})
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -298,8 +334,8 @@ export function SettingsPage() {
 									))}
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("settings.includeReviewsSubagents")}>
+						</SettingRow>
+						<SettingRow label={t("settings.includeReviewsSubagents")}>
 							<Switch
 								checked={settings.includeInternal}
 								onCheckedChange={(checked) =>
@@ -307,11 +343,11 @@ export function SettingsPage() {
 								}
 								aria-label={t("settings.includeInternalAria")}
 							/>
-						</Row>
+						</SettingRow>
 					</SettingsGroup>
 
 					<SettingsGroup id="display" title={t("settings.displayDefaults")}>
-						<Row label={t("session.filter.tools")}>
+						<SettingRow label={t("session.filter.tools")}>
 							<Switch
 								checked={settings.defaultShowTools ?? true}
 								onCheckedChange={(checked) =>
@@ -319,8 +355,8 @@ export function SettingsPage() {
 								}
 								aria-label={t("session.filter.tools")}
 							/>
-						</Row>
-						<Row label={t("session.filter.reasoning")}>
+						</SettingRow>
+						<SettingRow label={t("session.filter.reasoning")}>
 							<Switch
 								checked={settings.defaultShowReasoning ?? true}
 								onCheckedChange={(checked) =>
@@ -328,8 +364,8 @@ export function SettingsPage() {
 								}
 								aria-label={t("session.filter.reasoning")}
 							/>
-						</Row>
-						<Row label={t("session.filter.interim")}>
+						</SettingRow>
+						<SettingRow label={t("session.filter.interim")}>
 							<Switch
 								checked={settings.defaultShowIntermediate ?? true}
 								onCheckedChange={(checked) =>
@@ -337,8 +373,8 @@ export function SettingsPage() {
 								}
 								aria-label={t("session.filter.interim")}
 							/>
-						</Row>
-						<Row label={t("session.filter.system")}>
+						</SettingRow>
+						<SettingRow label={t("session.filter.system")}>
 							<Switch
 								checked={settings.defaultShowSystem ?? false}
 								onCheckedChange={(checked) =>
@@ -346,8 +382,8 @@ export function SettingsPage() {
 								}
 								aria-label={t("session.filter.system")}
 							/>
-						</Row>
-						<Row label={t("session.filter.other")}>
+						</SettingRow>
+						<SettingRow label={t("session.filter.other")}>
 							<Switch
 								checked={settings.defaultShowOther ?? false}
 								onCheckedChange={(checked) =>
@@ -355,8 +391,8 @@ export function SettingsPage() {
 								}
 								aria-label={t("session.filter.other")}
 							/>
-						</Row>
-						<Row
+						</SettingRow>
+						<SettingRow
 							label={t("session.filter.rawIo")}
 							description={t("settings.rawIoHint")}
 						>
@@ -367,11 +403,11 @@ export function SettingsPage() {
 								}
 								aria-label={t("session.filter.rawIo")}
 							/>
-						</Row>
+						</SettingRow>
 					</SettingsGroup>
 
 					<SettingsGroup id="sync" title={t("settings.syncAndLive")}>
-						<Row
+						<SettingRow
 							label={t("settings.liveTracking")}
 							description={t("settings.liveTrackingHint")}
 						>
@@ -382,8 +418,8 @@ export function SettingsPage() {
 								}
 								aria-label={t("settings.liveTracking")}
 							/>
-						</Row>
-						<Row
+						</SettingRow>
+						<SettingRow
 							label={t("settings.syncConcurrency")}
 							description={t("settings.syncConcurrencyHint")}
 						>
@@ -395,7 +431,7 @@ export function SettingsPage() {
 									})
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -412,15 +448,15 @@ export function SettingsPage() {
 									))}
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("settings.autoRefresh")}>
+						</SettingRow>
+						<SettingRow label={t("settings.autoRefresh")}>
 							<Select
 								value={String(settings.autoRefreshMinutes)}
 								onValueChange={(value) =>
 									update({ autoRefreshMinutes: Number(value) })
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -435,14 +471,14 @@ export function SettingsPage() {
 									))}
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("status.lastIndexed")}>
+						</SettingRow>
+						<SettingRow label={t("status.lastIndexed")}>
 							<span className="text-[12px] text-muted-foreground tabular">
 								{formatDateTime(status.data?.indexedAt ?? null)}
 							</span>
-						</Row>
-						<Row label={t("status.refresh")}>
-							<div className="flex items-center gap-3">
+						</SettingRow>
+						<SettingRow label={t("status.refresh")}>
+							<div className="flex items-center gap-2.5">
 								{refresh.isError ? (
 									<span className="text-[11px] text-destructive">
 										{refresh.error.message}
@@ -455,39 +491,51 @@ export function SettingsPage() {
 									</span>
 								) : null}
 								{canCancel ? (
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={cancelRefresh.isPending}
-										onClick={() => cancelRefresh.mutate()}
-									>
-										<Square className="size-3 fill-current" />
-										{t("status.cancel")}
-									</Button>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button
+												variant="subtle"
+												size="icon-sm"
+												aria-label={t("status.cancel")}
+												disabled={cancelRefresh.isPending}
+												onClick={() => cancelRefresh.mutate()}
+											>
+												<Square className="size-3 fill-current" />
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent>{t("status.cancel")}</TooltipContent>
+									</Tooltip>
 								) : (
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={isIndexing || refresh.isPending}
-										onClick={() => refresh.mutate()}
-									>
-										<RotateCw className={isIndexing ? "animate-spin" : ""} />
-										{t("status.refresh")}
-									</Button>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button
+												variant="subtle"
+												size="icon-sm"
+												aria-label={t("status.refresh")}
+												disabled={isIndexing || refresh.isPending}
+												onClick={() => refresh.mutate()}
+											>
+												<RotateCw
+													className={isIndexing ? "animate-spin" : undefined}
+												/>
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent>{t("status.refresh")}</TooltipContent>
+									</Tooltip>
 								)}
 							</div>
-						</Row>
+						</SettingRow>
 					</SettingsGroup>
 
 					<SettingsGroup id="explore" title={t("settings.exploreAndPricing")}>
-						<Row label={t("explore.mode")}>
+						<SettingRow label={t("explore.mode")}>
 							<Select
 								value={settings.exploreMode}
 								onValueChange={(value) =>
 									update({ exploreMode: value as typeof settings.exploreMode })
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -497,8 +545,8 @@ export function SettingsPage() {
 									</SelectItem>
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("explore.metric")}>
+						</SettingRow>
+						<SettingRow label={t("explore.metric")}>
 							<Select
 								value={settings.exploreMetric}
 								onValueChange={(value) =>
@@ -507,7 +555,7 @@ export function SettingsPage() {
 									})
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -521,8 +569,8 @@ export function SettingsPage() {
 									</SelectItem>
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("explore.chart")}>
+						</SettingRow>
+						<SettingRow label={t("explore.chart")}>
 							<Select
 								value={settings.exploreChart}
 								onValueChange={(value) =>
@@ -531,7 +579,7 @@ export function SettingsPage() {
 									})
 								}
 							>
-								<SelectTrigger size="sm" className="w-[170px] text-[12px]">
+								<SelectTrigger size="sm" className="w-[172px] text-[12px]">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent align="end">
@@ -540,11 +588,23 @@ export function SettingsPage() {
 									<SelectItem value="area">{t("chart.area")}</SelectItem>
 								</SelectContent>
 							</Select>
-						</Row>
-						<Row label={t("pricing.title")}>
+						</SettingRow>
+						<SettingRow label={t("pricing.title")}>
 							<div className="flex items-center gap-3">
 								{pricingStatus ? (
-									<span className="text-[12px] text-muted-foreground tabular">
+									<span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground tabular">
+										<span
+											className={cn(
+												"size-1.5 rounded-full",
+												pricingStatus.lastError
+													? "bg-destructive"
+													: pricingStatus.state === "offline"
+														? "bg-muted-foreground/60"
+														: pricingStatus.fetchedAt
+															? "bg-success"
+															: "bg-warning",
+											)}
+										/>
 										{pricingStatus.lastError ? (
 											<span className="text-destructive">
 												{t("pricing.pillSyncFailed")}
@@ -561,22 +621,23 @@ export function SettingsPage() {
 									</span>
 								) : null}
 								<Button
-									variant="outline"
+									variant="subtle"
 									size="sm"
 									onClick={() => setPricingOpen(true)}
 								>
 									{t("pricing.configure")}
 								</Button>
 							</div>
-						</Row>
-						<Row label={t("harnesses.dataSources")}>
+						</SettingRow>
+						<SettingRow label={t("harnesses.dataSources")}>
 							<Link
 								to="/harnesses"
-								className="text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+								className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
 							>
-								{t("harnesses.viewDataSources")}
+								<span>{t("harnesses.viewDataSources")}</span>
+								<ArrowUpRight className="size-3.5" />
 							</Link>
-						</Row>
+						</SettingRow>
 					</SettingsGroup>
 				</div>
 			</div>
@@ -597,17 +658,15 @@ function SettingsGroup({
 }) {
 	return (
 		<section id={`settings-${id}`} className="scroll-mt-6">
-			<h2 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+			<h2 className="border-b border-border-subtle pb-2 text-[13px] font-semibold tracking-[-0.01em] text-foreground">
 				{title}
 			</h2>
-			<div className="mt-2 divide-y divide-border/70 rounded-lg border border-border/80 bg-card px-4">
-				{children}
-			</div>
+			<div className="mt-2 space-y-0.5">{children}</div>
 		</section>
 	);
 }
 
-function Row({
+function SettingRow({
 	label,
 	description,
 	children,
@@ -617,11 +676,11 @@ function Row({
 	children: ReactNode;
 }) {
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-4 py-3">
+		<div className="-mx-2.5 flex flex-wrap items-center justify-between gap-4 rounded-xl px-2.5 py-3 transition-colors hover:bg-hover/55">
 			<div className="min-w-0 flex-1">
-				<div className="text-[12.5px] text-foreground">{label}</div>
+				<div className="text-[13px] font-medium text-foreground">{label}</div>
 				{description ? (
-					<div className="mt-0.5 text-[11px] text-muted-foreground">
+					<div className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
 						{description}
 					</div>
 				) : null}

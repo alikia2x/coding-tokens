@@ -380,15 +380,15 @@ export function TimeRangePicker() {
 		<Popover open={open} onOpenChange={handleOpenChange}>
 			<PopoverTrigger asChild>
 				<Button
-					variant="outline"
+					variant="ghost"
 					size="sm"
-					className="gap-2 font-normal"
+					className="h-7.5 gap-1.5 rounded-lg bg-card/85 px-2.5 text-[12px] font-medium text-foreground/90 ring-1 ring-border-subtle hover:bg-hover hover:text-foreground"
 					title={rangeTitle(range, t)}
 					data-range-picker
 				>
-					<CalendarDays className="text-muted-foreground" />
-					<span className="max-w-56 truncate">{rangeLabel}</span>
-					<ChevronDown className="size-3.5 text-muted-foreground" />
+					<CalendarDays className="size-3.5 text-muted-foreground" />
+					<span className="max-w-52 truncate">{rangeLabel}</span>
+					<ChevronDown className="size-3 text-muted-foreground" />
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent
@@ -397,8 +397,8 @@ export function TimeRangePicker() {
 				collisionPadding={12}
 				className="w-auto max-w-[96vw] overflow-hidden p-0"
 			>
-				<div className="grid md:grid-cols-[148px_auto]">
-					<aside className="border-b bg-surface/60 p-2 md:border-b-0 md:border-r">
+				<div className="grid md:grid-cols-[152px_auto]">
+					<aside className="bg-surface/75 p-2.5">
 						<div className="px-2 pb-1.5 pt-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75">
 							{t("range.title")}
 						</div>
@@ -411,8 +411,9 @@ export function TimeRangePicker() {
 										type="button"
 										onClick={() => selectPreset(preset.key)}
 										className={cn(
-											"flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground",
-											isActive && "bg-accent font-medium text-foreground",
+											"flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
+											isActive &&
+												"bg-card font-medium text-foreground shadow-2xs",
 										)}
 									>
 										<span>{t(preset.label)}</span>
@@ -722,7 +723,7 @@ export function TimeRangePicker() {
 							)}
 						</div>
 
-						<div className="mt-2 flex items-center justify-between gap-3 border-t pt-2">
+						<div className="mt-2.5 flex items-center justify-between gap-3 border-t border-border-subtle pt-2.5">
 							<div className="min-w-0 text-[10px] text-muted-foreground">
 								{validation ? (
 									<p className="text-destructive">{validation}</p>
@@ -781,8 +782,8 @@ function EndpointField({
 	return (
 		<div
 			className={cn(
-				"min-w-0 rounded-lg border border-border/80 bg-muted/25 px-2.5 py-2 transition-colors",
-				active && "border-foreground/45 bg-card ring-1 ring-foreground/10",
+				"min-w-0 rounded-xl bg-surface/80 px-2.5 py-2 transition-colors",
+				active && "bg-card ring-1 ring-foreground/20 shadow-2xs",
 			)}
 		>
 			<div className="flex items-center justify-between gap-2 text-[10px] leading-none">

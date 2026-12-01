@@ -10,6 +10,11 @@ import {
 	PopoverTrigger,
 } from "~/components/ui/popover";
 import { Switch } from "~/components/ui/switch";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
 import { useT } from "~/lib/i18n";
 import { useSettings } from "~/lib/settings";
 
@@ -22,10 +27,12 @@ export interface SingleExportOptions {
 export function SessionExportPopover({
 	defaultDetailLevel,
 	exporting,
+	iconOnly = false,
 	onExport,
 }: {
 	defaultDetailLevel: SessionDetailLevel;
 	exporting: boolean;
+	iconOnly?: boolean;
 	onExport: (options: SingleExportOptions) => void | Promise<void>;
 }) {
 	const t = useT();
@@ -56,13 +63,40 @@ export function SessionExportPopover({
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
-			<PopoverTrigger asChild>
-				<Button variant="outline" size="sm" disabled={exporting}>
-					<Download />
-					{exporting ? t("common.exporting") : t("common.export")}
-				</Button>
-			</PopoverTrigger>
-			<PopoverContent align="end" className="w-80 space-y-3.5 p-4">
+			{iconOnly ? (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<PopoverTrigger asChild>
+							<Button
+								variant={open ? "subtle" : "ghost"}
+								size="icon-sm"
+								disabled={exporting}
+								aria-label={
+									exporting ? t("common.exporting") : t("common.export")
+								}
+								className="text-muted-foreground hover:text-foreground"
+							>
+								<Download className="size-4" />
+							</Button>
+						</PopoverTrigger>
+					</TooltipTrigger>
+					<TooltipContent side="bottom">
+						{exporting ? t("common.exporting") : t("common.export")}
+					</TooltipContent>
+				</Tooltip>
+			) : (
+				<PopoverTrigger asChild>
+					<Button variant="outline" size="sm" disabled={exporting}>
+						<Download />
+						{exporting ? t("common.exporting") : t("common.export")}
+					</Button>
+				</PopoverTrigger>
+			)}
+			<PopoverContent
+				align="end"
+				sideOffset={8}
+				className="w-80 space-y-3.5 rounded-xl p-4"
+			>
 				<div className="text-[12px] font-medium">
 					{t("common.exportMarkdown")}
 				</div>

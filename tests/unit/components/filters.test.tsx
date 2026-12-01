@@ -129,6 +129,7 @@ const { queryKeys } = await import("~/lib/queries");
 const { RangeProvider } = await import("~/lib/range");
 const { SettingsProvider } = await import("~/lib/settings");
 const { useAppStore } = await import("~/lib/store");
+const { TooltipProvider } = await import("~/components/ui/tooltip");
 
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -442,7 +443,11 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 						React.createElement(
 							RangeProvider,
 							null,
-							React.createElement(ExplorePage),
+							React.createElement(
+								TooltipProvider,
+								null,
+								React.createElement(ExplorePage),
+							),
 						),
 					),
 				),
@@ -624,7 +629,11 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 						React.createElement(
 							RangeProvider,
 							null,
-							React.createElement(SessionsPage),
+							React.createElement(
+								TooltipProvider,
+								null,
+								React.createElement(SessionsPage),
+							),
 						),
 					),
 				),
@@ -633,10 +642,10 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 
 		await sleep(80);
 
-		const exportBtn = Array.from(container.querySelectorAll("button")).find(
-			(b) => b.textContent?.trim() === "Export",
-		);
-		expect(exportBtn).toBeDefined();
+		const exportBtn = container.querySelector(
+			"button[aria-label='Export']",
+		) as HTMLButtonElement | null;
+		expect(exportBtn).not.toBeNull();
 		expect(exportBtn?.disabled).toBe(false);
 
 		click(exportBtn);
@@ -823,7 +832,11 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 						React.createElement(
 							RangeProvider,
 							null,
-							React.createElement(SessionsPage),
+							React.createElement(
+								TooltipProvider,
+								null,
+								React.createElement(SessionsPage),
+							),
 						),
 					),
 				),
@@ -832,25 +845,28 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 
 		await sleep(80);
 
-		const sidebarButtons = Array.from(
-			container.querySelectorAll("aside button"),
-		);
-		const allHarnessesBtn = sidebarButtons.find((b) =>
+		const pageButtons = Array.from(container.querySelectorAll("button"));
+		const allHarnessesBtn = pageButtons.find((b) =>
 			b.textContent?.includes("All"),
 		);
-		const codexBtn = sidebarButtons.find((b) =>
-			b.textContent?.includes("Codex"),
-		);
-		const claudeBtn = sidebarButtons.find((b) =>
+		const codexBtn = pageButtons.find((b) => b.textContent?.includes("Codex"));
+		const claudeBtn = pageButtons.find((b) =>
 			b.textContent?.includes("Claude"),
 		);
 		expect(allHarnessesBtn?.textContent).toContain("2");
 		expect(codexBtn?.textContent).toContain("2");
 		expect(claudeBtn).toBeUndefined();
 
-		const projectFilterBtn = sidebarButtons.find((b) =>
-			b.textContent?.startsWith("Project"),
+		const filtersTrigger = container.querySelector(
+			"button[aria-label='Filters']",
 		);
+		expect(filtersTrigger).not.toBeNull();
+		click(filtersTrigger);
+		await sleep(50);
+
+		const projectFilterBtn = Array.from(
+			document.body.querySelectorAll("button"),
+		).find((b) => b.textContent?.startsWith("Project"));
 		expect(projectFilterBtn).toBeDefined();
 		click(projectFilterBtn);
 		await sleep(50);
@@ -1018,16 +1034,20 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 							RangeProvider,
 							null,
 							React.createElement(
-								Routes,
+								TooltipProvider,
 								null,
-								React.createElement(Route, {
-									path: "/sessions",
-									element: React.createElement(SessionsPage),
-								}),
-								React.createElement(Route, {
-									path: "/sessions/:harness/:sessionId",
-									element: React.createElement(DetailStub),
-								}),
+								React.createElement(
+									Routes,
+									null,
+									React.createElement(Route, {
+										path: "/sessions",
+										element: React.createElement(SessionsPage),
+									}),
+									React.createElement(Route, {
+										path: "/sessions/:harness/:sessionId",
+										element: React.createElement(DetailStub),
+									}),
+								),
 							),
 						),
 					),
@@ -1037,11 +1057,11 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 
 		await sleep(80);
 
-		// Select Codex in sidebar harness filter and verify only Codex alpha task is shown
-		const codexSidebarBtn = Array.from(
-			container.querySelectorAll("aside button"),
+		// Select Codex in inline harness filter and verify only Codex alpha task is shown
+		const codexFilterBtn = Array.from(
+			container.querySelectorAll("button"),
 		).find((b) => b.textContent?.includes("Codex"));
-		click(codexSidebarBtn);
+		click(codexFilterBtn);
 		await sleep(40);
 
 		expect(container.textContent).toContain("Codex alpha task");
@@ -1220,7 +1240,11 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 						React.createElement(
 							RangeProvider,
 							null,
-							React.createElement(SessionsPage),
+							React.createElement(
+								TooltipProvider,
+								null,
+								React.createElement(SessionsPage),
+							),
 						),
 					),
 				),
@@ -1428,7 +1452,11 @@ describe("Dynamic Harness Filter UI Regression Suite", () => {
 					React.createElement(
 						SettingsProvider,
 						null,
-						React.createElement(RangeProvider, null, node),
+						React.createElement(
+							RangeProvider,
+							null,
+							React.createElement(TooltipProvider, null, node),
+						),
 					),
 				),
 			);

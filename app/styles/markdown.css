@@ -1,7 +1,7 @@
 .chat-markdown {
 	color: var(--foreground);
 	font-size: 14px;
-	line-height: 1.7;
+	line-height: 1.68;
 	overflow-wrap: anywhere;
 }
 
@@ -63,19 +63,19 @@
 }
 
 .chat-markdown code {
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	background: var(--muted);
-	padding: 0.08em 0.32em;
+	border: 1px solid var(--border-subtle);
+	border-radius: 5px;
+	background: var(--surface);
+	padding: 0.08em 0.34em;
 	font-family: var(--font-mono);
-	font-size: 0.88em;
+	font-size: 0.87em;
 }
 
 .chat-markdown .chat-markdown-pre {
 	margin: 0.8em 0;
 	max-width: 100%;
-	border: 1px solid var(--border);
-	border-radius: calc(var(--radius) - 2px);
+	border: 1px solid var(--border-subtle);
+	border-radius: var(--radius-xl);
 	background: var(--surface);
 	overflow: hidden;
 }
@@ -84,10 +84,10 @@
 	margin: 0.8em 0;
 	max-width: 100%;
 	overflow-x: auto;
-	border: 1px solid var(--border);
-	border-radius: calc(var(--radius) - 2px);
+	border: 1px solid var(--border-subtle);
+	border-radius: var(--radius-xl);
 	background: var(--surface);
-	padding: 0.8rem 0.9rem;
+	padding: 0.85rem 0.95rem;
 }
 
 .chat-markdown .chat-markdown-pre pre {
@@ -99,7 +99,7 @@
 	border: 0;
 	border-radius: 0;
 	background: transparent;
-	padding: 0.8rem 0.9rem 1rem;
+	padding: 0.85rem 0.95rem 1rem;
 }
 
 .chat-markdown pre code {
@@ -133,26 +133,26 @@
 
 .chat-markdown th,
 .chat-markdown td {
-	border: 1px solid var(--border);
-	padding: 0.35rem 0.6rem;
+	border: 1px solid var(--border-subtle);
+	padding: 0.4rem 0.65rem;
 	text-align: left;
 	vertical-align: top;
 }
 
 .chat-markdown th {
-	background: var(--muted);
+	background: var(--surface);
 	font-weight: 600;
 }
 
 .chat-markdown hr {
 	margin: 1.2em 0;
 	border: 0;
-	border-top: 1px solid var(--border);
+	border-top: 1px solid var(--border-subtle);
 }
 
 .chat-markdown img {
 	max-width: 100%;
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-lg);
 }
 
 ::highlight(transcript-search) {
@@ -176,7 +176,7 @@
 	display: flex;
 	align-items: center;
 	gap: 0.65rem;
-	border-radius: calc(var(--radius) - 2px);
+	border-radius: var(--radius-lg);
 	padding: 0.5rem 0.75rem;
 	color: var(--foreground);
 	font-size: 13px;
@@ -185,7 +185,7 @@
 }
 
 [cmdk-item][data-selected="true"] {
-	background: var(--muted);
+	background: var(--active-surface);
 }
 
 [cmdk-item][data-disabled="true"] {
@@ -194,8 +194,8 @@
 
 [cmdk-separator] {
 	height: 1px;
-	margin: 0.3rem 0;
-	background: var(--border);
+	margin: 0.35rem 0;
+	background: var(--border-subtle);
 }
 
 .recharts-surface {

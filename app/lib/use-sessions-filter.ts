@@ -45,17 +45,26 @@ const EMPTY_SNIPPETS: Record<string, string> = {};
 function sortSessions(
 	rows: SessionSummary[],
 	key: SessionSortKey,
+	direction: "asc" | "desc" = key === "title" ? "asc" : "desc",
 ): SessionSummary[] {
+	const sign = direction === "asc" ? 1 : -1;
 	return [...rows].sort((left, right) => {
-		if (key === "title") return left.title.localeCompare(right.title);
-		if (key === "cost") return right.totals.costUsd - left.totals.costUsd;
-		if (key === "tokens") {
-			return totalTokens(right.totals) - totalTokens(left.totals);
+		if (key === "title") {
+			return sign * left.title.localeCompare(right.title);
 		}
-		if (key === "requests") return right.totals.requests - left.totals.requests;
+		if (key === "cost") {
+			return sign * (left.totals.costUsd - right.totals.costUsd);
+		}
+		if (key === "tokens") {
+			return sign * (totalTokens(left.totals) - totalTokens(right.totals));
+		}
+		if (key === "requests") {
+			return sign * (left.totals.requests - right.totals.requests);
+		}
 		return (
-			(right.lastActivityAt ?? right.startedAt ?? 0) -
-			(left.lastActivityAt ?? left.startedAt ?? 0)
+			sign *
+			((left.lastActivityAt ?? left.startedAt ?? 0) -
+				(right.lastActivityAt ?? right.startedAt ?? 0))
 		);
 	});
 }
@@ -187,6 +196,19 @@ export function useSessionsFilter(options?: { syncUrl?: boolean }) {
 	);
 	const grouped = storeSessions.grouped;
 	const sort = storeSessions.sort;
+	const [sortDirection, setSortDirection] = useState<"asc" | "desc">(
+		sort === "title" ? "asc" : "desc",
+	);
+	const handleSetSort = useCallback(
+		(nextSort: SessionSortKey) => {
+			setSessionsPatch({ sort: nextSort });
+			setSortDirection(nextSort === "title" ? "asc" : "desc");
+		},
+		[setSessionsPatch],
+	);
+	const toggleSortDirection = useCallback(() => {
+		setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+	}, []);
 	const expandedGroups = useMemo(
 		() => new Set(storeSessions.expandedGroups),
 		[storeSessions.expandedGroups],
@@ -213,6 +235,24 @@ export function useSessionsFilter(options?: { syncUrl?: boolean }) {
 			: EMPTY_SNIPPETS;
 
 	const all = sessions.data?.sessions ?? [];
+	const childrenByParentKey = useMemo(() => {
+		const map = new Map<string, SessionSummary[]>();
+		for (const session of all) {
+			if (!session.parentSessionId) continue;
+			const parentKey = `${session.harness}:${session.parentSessionId}`;
+			const list = map.get(parentKey) ?? [];
+			list.push(session);
+			map.set(parentKey, list);
+		}
+		for (const list of map.values()) {
+			list.sort(
+				(left, right) =>
+					(left.startedAt ?? left.lastActivityAt ?? 0) -
+					(right.startedAt ?? right.lastActivityAt ?? 0),
+			);
+		}
+		return map;
+	}, [all]);
 	const projectSet = useMemo(() => new Set(projects), [projects]);
 	const modelSet = useMemo(() => new Set(models), [models]);
 
@@ -270,8 +310,8 @@ export function useSessionsFilter(options?: { syncUrl?: boolean }) {
 
 	const filtered = useMemo(() => {
 		const rows = all.filter((session) => matchesFilters(session));
-		return sortSessions(rows, sort);
-	}, [all, matchesFilters, sort]);
+		return sortSessions(rows, sort, sortDirection);
+	}, [all, matchesFilters, sort, sortDirection]);
 
 	const directIdLookup = useResolveSession(
 		committedQuery,
@@ -472,10 +512,15 @@ export function useSessionsFilter(options?: { syncUrl?: boolean }) {
 		setDraftQuery,
 		grouped,
 		sort,
+		sortDirection,
+		setSort: handleSetSort,
+		toggleSortDirection,
 		expandedGroups,
 		parsed,
 		isBodySearching,
 		bodySnippets,
+		allSessions: all,
+		childrenByParentKey,
 		filtered,
 		deferredFiltered,
 		groups,

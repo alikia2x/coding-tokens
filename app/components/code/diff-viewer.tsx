@@ -313,7 +313,11 @@ export function DiffViewer({
 	language,
 	allowSplit = true,
 	defaultMode = "unified",
+	mode: controlledMode,
+	onModeChange,
+	hideHeader = false,
 	maxHeightClass = "max-h-72",
+	variant = "contained",
 	className,
 }: {
 	diff: ToolDiffInfo;
@@ -321,11 +325,22 @@ export function DiffViewer({
 	language?: string | null;
 	allowSplit?: boolean;
 	defaultMode?: "unified" | "split";
+	mode?: "unified" | "split";
+	onModeChange?: (mode: "unified" | "split") => void;
+	hideHeader?: boolean;
 	maxHeightClass?: string | null;
+	variant?: "contained" | "flush";
 	className?: string;
 }) {
 	const t = useT();
-	const [mode, setMode] = useState<"unified" | "split">(defaultMode);
+	const [internalMode, setInternalMode] = useState<"unified" | "split">(
+		defaultMode,
+	);
+	const mode = controlledMode ?? internalMode;
+	const setMode = (next: "unified" | "split") => {
+		if (controlledMode === undefined) setInternalMode(next);
+		onModeChange?.(next);
+	};
 	const resolvedLanguage = useMemo(
 		() => inferCodeLanguage(filePath, language),
 		[filePath, language],
@@ -350,7 +365,7 @@ export function DiffViewer({
 
 	const content =
 		mode === "split" ? (
-			<div className="min-w-full w-max font-mono text-[11px] leading-[1.5]">
+			<div className="min-w-full w-max py-2 font-mono text-[11px] leading-[1.5]">
 				{splitRows.map((pair, idx) => {
 					if (pair.left?.type === "hunk") {
 						return (
@@ -367,10 +382,10 @@ export function DiffViewer({
 						<div
 							// biome-ignore lint/suspicious/noArrayIndexKey: split diff row
 							key={idx}
-							className="grid grid-cols-2 divide-x divide-border/50"
+							className="grid grid-cols-[minmax(280px,1fr)_minmax(280px,1fr)] divide-x divide-border/50"
 						>
 							<div
-								className="flex min-w-[260px] px-2"
+								className="flex px-2"
 								style={
 									pair.left?.type === "del"
 										? { backgroundColor: "var(--diff-del-bg)" }
@@ -393,7 +408,7 @@ export function DiffViewer({
 								) : null}
 							</div>
 							<div
-								className="flex min-w-[260px] px-2"
+								className="flex px-2"
 								style={
 									pair.right?.type === "add"
 										? { backgroundColor: "var(--diff-add-bg)" }
@@ -420,7 +435,7 @@ export function DiffViewer({
 				})}
 			</div>
 		) : (
-			<div className="min-w-full w-max py-1 font-mono text-[11px] leading-[1.5]">
+			<div className="min-w-full w-max py-2 font-mono text-[11px] leading-[1.5]">
 				{rows.map((row, idx) => {
 					if (row.type === "hunk") {
 						return (
@@ -476,72 +491,85 @@ export function DiffViewer({
 			</div>
 		);
 
+	const isFlush = variant === "flush";
+
 	return (
 		<div
 			className={cn(
-				"overflow-hidden rounded-md border border-border/70 bg-surface/55",
+				isFlush
+					? "overflow-hidden bg-transparent"
+					: "overflow-hidden rounded-xl bg-surface/65",
 				className,
 			)}
 		>
-			<div className="flex items-center justify-between gap-2 border-b border-border/60 bg-card/70 px-2.5 py-1.5 text-[11px]">
-				<div className="flex min-w-0 items-center gap-2">
-					{filePath ? (
-						<span
-							className="truncate font-mono text-foreground/90"
-							title={filePath}
-						>
-							{filePath}
-						</span>
-					) : null}
-					{diff.movePath ? (
-						<span className="truncate font-mono text-[10px] text-muted-foreground">
-							-&gt; {diff.movePath}
-						</span>
-					) : null}
-					<span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular">
-						{diff.added > 0 ? (
-							<span className="text-success">+{diff.added}</span>
+			{!hideHeader ? (
+				<div
+					className={cn(
+						"flex items-center justify-between gap-2 text-[11px]",
+						isFlush
+							? "border-b border-border-subtle px-3 py-1.5"
+							: "bg-surface px-3 py-1.5",
+					)}
+				>
+					<div className="flex min-w-0 items-center gap-2">
+						{filePath ? (
+							<span
+								className="truncate font-mono text-foreground/90"
+								title={filePath}
+							>
+								{filePath}
+							</span>
 						) : null}
-						{diff.removed > 0 ? (
-							<span className="text-destructive">-{diff.removed}</span>
+						{diff.movePath ? (
+							<span className="truncate font-mono text-[10px] text-muted-foreground">
+								-&gt; {diff.movePath}
+							</span>
 						) : null}
-					</span>
-				</div>
-				{allowSplit ? (
-					<div className="inline-flex shrink-0 items-center rounded border border-border/70 bg-background/80 p-0.5 text-[10px]">
-						<button
-							type="button"
-							onClick={() => setMode("unified")}
-							className={cn(
-								"rounded-sm px-1.5 py-0.5 transition-colors",
-								mode === "unified"
-									? "bg-secondary font-medium text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{t("diff.unified")}
-						</button>
-						<button
-							type="button"
-							onClick={() => setMode("split")}
-							className={cn(
-								"rounded-sm px-1.5 py-0.5 transition-colors",
-								mode === "split"
-									? "bg-secondary font-medium text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{t("diff.split")}
-						</button>
+						<span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular">
+							{diff.added > 0 ? (
+								<span className="text-success">+{diff.added}</span>
+							) : null}
+							{diff.removed > 0 ? (
+								<span className="text-destructive">-{diff.removed}</span>
+							) : null}
+						</span>
 					</div>
-				) : null}
-			</div>
+					{allowSplit ? (
+						<div className="inline-flex shrink-0 items-center rounded-lg bg-background/75 p-0.5 text-[10px]">
+							<button
+								type="button"
+								onClick={() => setMode("unified")}
+								className={cn(
+									"rounded-md px-2 py-0.5 transition-colors",
+									mode === "unified"
+										? "bg-card font-medium text-foreground shadow-2xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("diff.unified")}
+							</button>
+							<button
+								type="button"
+								onClick={() => setMode("split")}
+								className={cn(
+									"rounded-md px-2 py-0.5 transition-colors",
+									mode === "split"
+										? "bg-card font-medium text-foreground shadow-2xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("diff.split")}
+							</button>
+						</div>
+					) : null}
+				</div>
+			) : null}
 			{maxHeightClass ? (
 				<ScrollArea className={maxHeightClass} overflow="both">
 					{content}
 				</ScrollArea>
 			) : (
-				<ScrollArea overflow="x">{content}</ScrollArea>
+				<div className="w-full overflow-x-auto">{content}</div>
 			)}
 		</div>
 	);

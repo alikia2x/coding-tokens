@@ -1,5 +1,6 @@
 import type { StatusPayload } from "@shared/types";
 import { getHarnessLabel } from "@shared/types";
+import { cn } from "cn";
 import { RotateCw, Square } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import {
@@ -11,7 +12,15 @@ import { formatNumber, formatRelativeTime } from "~/lib/format";
 import { useT } from "~/lib/i18n";
 import { useCancelRefresh, useRefreshData } from "~/lib/queries";
 
-export function RefreshButton({ status }: { status: StatusPayload }) {
+export function RefreshButton({
+	status,
+	tooltipSide = "bottom",
+	expanded = false,
+}: {
+	status: StatusPayload;
+	tooltipSide?: "top" | "right" | "bottom" | "left";
+	expanded?: boolean;
+}) {
 	const refresh = useRefreshData();
 	const cancel = useCancelRefresh();
 	const t = useT();
@@ -19,8 +28,8 @@ export function RefreshButton({ status }: { status: StatusPayload }) {
 	const canCancel = Boolean(status.indexing && status.canCancel);
 	const total = status.progress?.total ?? 0;
 	const completed = status.progress?.completed ?? 0;
-	const ratio = total > 0 ? Math.min(1, Math.max(0.05, completed / total)) : 0;
-	const radius = 10;
+	const ratio = total > 0 ? Math.min(1, Math.max(0.06, completed / total)) : 0;
+	const radius = 9.5;
 	const circumference = 2 * Math.PI * radius;
 	const dashOffset = circumference * (1 - ratio);
 
@@ -38,62 +47,79 @@ export function RefreshButton({ status }: { status: StatusPayload }) {
 		}
 	};
 
+	const iconNode = busy ? (
+		<span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+			{total > 0 ? (
+				<svg
+					viewBox="0 0 24 24"
+					className="size-4 -rotate-90"
+					aria-hidden="true"
+				>
+					<circle
+						cx="12"
+						cy="12"
+						r={radius}
+						fill="none"
+						stroke="currentColor"
+						strokeOpacity="0.18"
+						strokeWidth="2.2"
+					/>
+					<circle
+						cx="12"
+						cy="12"
+						r={radius}
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="2.2"
+						strokeLinecap="round"
+						strokeDasharray={circumference}
+						strokeDashoffset={dashOffset}
+						className="transition-[stroke-dashoffset] duration-200"
+					/>
+				</svg>
+			) : (
+				<RotateCw className="size-3.5 animate-spin" />
+			)}
+			{canCancel ? (
+				<Square className="absolute size-1.5 fill-current opacity-80" />
+			) : null}
+		</span>
+	) : (
+		<RotateCw className="size-4 shrink-0" />
+	);
+
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
 					variant="ghost"
-					size="icon-sm"
+					size={expanded ? "sm" : "icon-sm"}
 					aria-label={canCancel ? t("status.cancel") : t("status.refresh")}
 					disabled={busy && !canCancel}
 					onClick={handleClick}
-					className={
-						refresh.isError && !busy ? "relative text-destructive" : "relative"
-					}
-				>
-					{busy ? (
-						<span className="relative inline-flex size-6 items-center justify-center">
-							{total > 0 ? (
-								<svg
-									viewBox="0 0 24 24"
-									className="size-5 -rotate-90"
-									aria-hidden="true"
-								>
-									<circle
-										cx="12"
-										cy="12"
-										r={radius}
-										fill="none"
-										stroke="currentColor"
-										strokeOpacity="0.18"
-										strokeWidth="2"
-									/>
-									<circle
-										cx="12"
-										cy="12"
-										r={radius}
-										fill="none"
-										stroke="currentColor"
-										strokeWidth="2"
-										strokeLinecap="round"
-										strokeDasharray={circumference}
-										strokeDashoffset={dashOffset}
-										className="transition-[stroke-dashoffset] duration-200"
-									/>
-								</svg>
-							) : (
-								<RotateCw className="size-3.5 animate-spin" />
-							)}
-							{canCancel ? (
-								<Square className="absolute size-2 fill-current opacity-75" />
-							) : null}
-						</span>
-					) : (
-						<RotateCw />
+					className={cn(
+						"relative",
+						expanded &&
+							"h-8.5 w-full justify-start gap-2.5 px-2.5 text-[13px] font-normal",
+						refresh.isError && !busy && "text-destructive",
+						busy && "text-foreground",
 					)}
+				>
+					{iconNode}
+					{expanded ? (
+						<span className="min-w-0 flex-1 truncate text-left">
+							{canCancel
+								? t("status.cancel")
+								: busy
+									? total > 0
+										? `${formatNumber(completed)} / ${formatNumber(total)}`
+										: t("status.refreshing")
+									: t("status.refresh")}
+						</span>
+					) : null}
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent className="space-y-0.5 text-[11px]">
+			<TooltipContent side={tooltipSide} className="space-y-0.5 text-[11px]">
 				{busy ? (
 					<>
 						<div className="font-medium">

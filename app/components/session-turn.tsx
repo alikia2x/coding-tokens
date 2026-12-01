@@ -104,10 +104,19 @@ function SystemMetaBlock({
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
+	const inspectedId = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget?.id ?? null,
+	);
+	const isInspected = inspectedId === item.id;
 
 	return (
-		<div className="py-1.5 text-[11px]" data-item-id={item.id}>
-			<div className="group/row -mx-1 flex items-center gap-1 rounded px-1.5 transition-colors hover:bg-surface/60">
+		<div className="py-1 text-[11px]" data-item-id={item.id}>
+			<div
+				className={cn(
+					"group/row -mx-1 flex items-center gap-1 rounded-lg px-2 transition-colors hover:bg-hover/65",
+					isInspected && "bg-active-surface text-foreground",
+				)}
+			>
 				<button
 					type="button"
 					aria-expanded={open}
@@ -118,7 +127,7 @@ function SystemMetaBlock({
 					<span>{t(roleLabelKey(item.role))}</span>
 					<ChevronRight
 						className={cn(
-							"ml-auto size-3.5 shrink-0 transition-transform",
+							"ml-auto size-3.5 shrink-0 transition-transform duration-150",
 							open && "rotate-90",
 						)}
 					/>
@@ -131,14 +140,17 @@ function SystemMetaBlock({
 						}
 						aria-label={t("inspector.open")}
 						title={t("inspector.open")}
-						className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+						className={cn(
+							"inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100",
+							isInspected && "opacity-100 text-foreground",
+						)}
 					>
 						<PanelRightOpen className="size-3" />
 					</button>
 				) : null}
 			</div>
 			{open && item.text ? (
-				<div className="mt-1 ml-3 border-l border-border/50 pl-3">
+				<div className="mt-1 ml-3 border-l-2 border-border/50 pl-3">
 					<CodeViewer
 						code={item.text}
 						language="plain"
@@ -181,11 +193,11 @@ function MessageBlock({
 
 	if (item.role === "user") {
 		return (
-			<div className="flex justify-end py-3" data-item-id={item.id}>
-				<div className="max-w-[82%] rounded-lg bg-surface px-4 py-2.5">
+			<div className="group/user flex justify-end py-3" data-item-id={item.id}>
+				<div className="max-w-[82%] rounded-2xl bg-user-bubble px-4 py-2.5 text-foreground">
 					{body}
 					{item.timestamp !== null ? (
-						<div className="mt-1 text-right text-[10px] text-muted-foreground tabular">
+						<div className="mt-1 text-right text-[10px] text-muted-foreground/75 opacity-0 transition-opacity group-hover/user:opacity-100 tabular">
 							{formatDateTime(item.timestamp)}
 						</div>
 					) : null}
@@ -195,7 +207,7 @@ function MessageBlock({
 	}
 
 	return (
-		<div className="py-3" data-item-id={item.id}>
+		<div className="py-2.5" data-item-id={item.id}>
 			{body}
 		</div>
 	);
@@ -205,12 +217,14 @@ export function SessionTurn({
 	turn,
 	items,
 	harness,
+	sessionCwd,
 	showRawIo = false,
 	childSessions,
 }: {
 	turn: TurnSummary;
 	items: DetailItem[];
 	harness?: HarnessName;
+	sessionCwd?: string | null;
 	showRawIo?: boolean;
 	childSessions?: LinkedSessionSummary[];
 	level?: SessionDetailLevel;
@@ -224,9 +238,33 @@ export function SessionTurn({
 	const turnTokens = totalTokens(turn.totals);
 
 	return (
-		<section className="session-turn-section py-3 first:pt-1">
-			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1 text-[10px] text-muted-foreground">
-				<span className="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">
+		<section
+			data-turn-id={turn.id}
+			data-turn-index={turn.index}
+			className="session-turn-section group/turn py-3 first:pt-1"
+		>
+			<div className="space-y-1">
+				{blocks.map((block, index) =>
+					block.kind === "work" ? (
+						<TurnWorkGroup
+							key={`work-${block.items[0]?.order ?? index}`}
+							items={block.items}
+							harness={harness}
+							sessionCwd={sessionCwd}
+							showRawIo={showRawIo}
+							childSessions={childSessions}
+						/>
+					) : (
+						<MessageBlock
+							key={`${block.item.order}-${block.item.id}`}
+							item={block.item}
+							harness={harness}
+						/>
+					),
+				)}
+			</div>
+			<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground/65 opacity-60 transition-opacity group-hover/turn:opacity-100">
+				<span className="font-medium text-muted-foreground/90">
 					{turnLabel}
 				</span>
 				{turn.startedAt ? (
@@ -258,28 +296,11 @@ export function SessionTurn({
 						{formatThroughput(turn.tokensPerSecond)}
 					</span>
 				) : null}
-				<span className="ml-auto truncate">
-					{turn.models.slice(0, 2).join(", ")}
-				</span>
-			</div>
-			<div>
-				{blocks.map((block, index) =>
-					block.kind === "work" ? (
-						<TurnWorkGroup
-							key={`work-${block.items[0]?.order ?? index}`}
-							items={block.items}
-							harness={harness}
-							showRawIo={showRawIo}
-							childSessions={childSessions}
-						/>
-					) : (
-						<MessageBlock
-							key={`${block.item.order}-${block.item.id}`}
-							item={block.item}
-							harness={harness}
-						/>
-					),
-				)}
+				{turn.models.length > 0 ? (
+					<span className="ml-auto truncate font-mono text-[10px]">
+						{turn.models.slice(0, 2).join(", ")}
+					</span>
+				) : null}
 			</div>
 		</section>
 	);

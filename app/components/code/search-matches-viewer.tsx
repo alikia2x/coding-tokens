@@ -13,6 +13,7 @@ export function SearchMatchesViewer({
 	scope,
 	matchSummary,
 	maxHeightClass = "max-h-64",
+	variant = "contained",
 }: {
 	matches?: ToolSearchMatch[];
 	outputPreview?: string;
@@ -20,6 +21,7 @@ export function SearchMatchesViewer({
 	scope?: string;
 	matchSummary?: string;
 	maxHeightClass?: string | null;
+	variant?: "contained" | "flush";
 }) {
 	const t = useT();
 	const resolvedMatches = useMemo(() => {
@@ -78,12 +80,20 @@ export function SearchMatchesViewer({
 		</div>
 	);
 
+	const isFlush = variant === "flush";
+
 	if (grouped.length === 0) {
 		return (
 			<div className="space-y-1.5">
 				{header}
 				{outputPreview ? (
-					<div className="overflow-hidden rounded-md border border-border/70 bg-surface/65">
+					<div
+						className={
+							isFlush
+								? "overflow-hidden bg-transparent"
+								: "overflow-hidden rounded-xl bg-surface/70"
+						}
+					>
 						<ScrollArea className={maxHeightClass ?? undefined} overflow="both">
 							<pre className="m-0 whitespace-pre-wrap p-2.5 font-mono text-[11px] leading-[1.5] text-muted-foreground">
 								{outputPreview}
@@ -96,10 +106,10 @@ export function SearchMatchesViewer({
 	}
 
 	const listBody = (
-		<div className="divide-y divide-border/50">
+		<div className="space-y-2 p-1">
 			{grouped.map(([filePath, items]) => (
-				<div key={filePath} className="py-1.5 first:pt-1 last:pb-1">
-					<div className="flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-[11px] font-medium text-foreground/90">
+				<div key={filePath} className="rounded-lg py-1">
+					<div className="flex items-center gap-1.5 px-2 py-0.5 font-mono text-[11px] font-medium text-foreground/90">
 						<FileText className="size-3 shrink-0 text-muted-foreground" />
 						<span className="truncate" title={filePath}>
 							{filePath}
@@ -114,7 +124,7 @@ export function SearchMatchesViewer({
 								item.text || item.line !== undefined ? (
 									<div
 										key={`${filePath}-${item.line ?? idx}`}
-										className="flex items-start gap-2 px-2.5 py-0.5 font-mono text-[11px] leading-[1.45] hover:bg-hover/40"
+										className="flex items-start gap-2 rounded-md px-2 py-0.5 font-mono text-[11px] leading-[1.45] hover:bg-hover/60"
 									>
 										{item.line !== undefined ? (
 											<span className="w-8 shrink-0 select-none text-right text-[10px] text-muted-foreground/65 tabular">
@@ -139,9 +149,15 @@ export function SearchMatchesViewer({
 	);
 
 	return (
-		<div className="space-y-1.5">
+		<div className="space-y-2">
 			{header}
-			<div className="overflow-hidden rounded-md border border-border/70 bg-surface/55">
+			<div
+				className={
+					isFlush
+						? "overflow-hidden bg-transparent"
+						: "overflow-hidden rounded-xl bg-surface/65"
+				}
+			>
 				{maxHeightClass ? (
 					<ScrollArea className={maxHeightClass} overflow="y">
 						{listBody}

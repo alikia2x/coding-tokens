@@ -129,6 +129,10 @@ function ReasoningTimelineStep({
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const openInspector = useAppStore((state) => state.openInspector);
+	const inspectedId = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget?.id ?? null,
+	);
+	const isInspected = inspectedId === item.id;
 	const label =
 		item.durationMs && item.durationMs > 0
 			? t("session.thoughtFor", { duration: formatLatency(item.durationMs) })
@@ -136,7 +140,12 @@ function ReasoningTimelineStep({
 
 	return (
 		<div className="py-0.5" data-item-id={item.id}>
-			<div className="group/row -mx-1 flex items-center gap-1.5 rounded px-1.5 transition-colors hover:bg-surface/60">
+			<div
+				className={cn(
+					"group/row -mx-1 flex items-center gap-1.5 rounded-lg px-2 py-0.5 transition-colors hover:bg-hover/65",
+					isInspected && "bg-active-surface text-foreground",
+				)}
+			>
 				<button
 					type="button"
 					aria-expanded={open}
@@ -144,7 +153,14 @@ function ReasoningTimelineStep({
 					className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-[12px] text-muted-foreground outline-none hover:text-foreground"
 				>
 					<Brain className="size-3.5 shrink-0 text-muted-foreground/75" />
-					<span className="truncate font-medium">{label}</span>
+					<span
+						className={cn(
+							"truncate font-medium",
+							isInspected && "text-foreground",
+						)}
+					>
+						{label}
+					</span>
 					{item.durationMs && item.durationMs > 0 ? (
 						<span className="ml-auto font-mono text-[10px] text-muted-foreground/75 tabular">
 							{formatLatency(item.durationMs)}
@@ -152,8 +168,8 @@ function ReasoningTimelineStep({
 					) : null}
 					<ChevronRight
 						className={cn(
-							"size-3 shrink-0 text-muted-foreground/40 transition-transform",
-							open && "rotate-90 text-muted-foreground/80",
+							"size-3 shrink-0 text-muted-foreground/45 transition-transform duration-150",
+							open && "rotate-90 text-muted-foreground/85",
 						)}
 					/>
 				</button>
@@ -170,14 +186,17 @@ function ReasoningTimelineStep({
 						}
 						aria-label={t("inspector.open")}
 						title={t("inspector.open")}
-						className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+						className={cn(
+							"inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100",
+							isInspected && "opacity-100 text-foreground",
+						)}
 					>
 						<PanelRightOpen className="size-3" />
 					</button>
 				) : null}
 			</div>
 			{open && item.text ? (
-				<div className="mt-1 mb-2 ml-4 border-l border-border/50 pl-3">
+				<div className="mt-1 mb-2 ml-3.5 border-l-2 border-border/50 pl-3">
 					<div className="chat-markdown text-[12.5px] leading-6 text-muted-foreground">
 						<ReactMarkdown
 							remarkPlugins={REMARK_PLUGINS}
@@ -195,11 +214,13 @@ function ReasoningTimelineStep({
 function WorkToolStep({
 	pair,
 	harness,
+	sessionCwd,
 	showRawIo,
 	childSessions,
 }: {
 	pair: ToolPair;
 	harness?: HarnessName;
+	sessionCwd?: string | null;
 	showRawIo: boolean;
 	childSessions?: LinkedSessionSummary[];
 }) {
@@ -249,6 +270,7 @@ function WorkToolStep({
 				key={`${base}-${seen}`}
 				resolved={resolved}
 				durationMs={index === 0 ? call.durationMs : undefined}
+				sessionCwd={sessionCwd}
 			/>
 		);
 	});
@@ -284,8 +306,8 @@ function WorkToolStep({
 		<div className="py-0.5" data-item-id={call.id}>
 			<div
 				className={cn(
-					"group/row -mx-1 flex items-center gap-1 rounded px-1.5 transition-colors hover:bg-surface/60",
-					isInspected && "bg-surface/90",
+					"group/row -mx-1 flex items-center gap-1 rounded-lg px-2 py-0.5 transition-colors hover:bg-hover/65",
+					isInspected && "bg-active-surface font-medium",
 				)}
 			>
 				{hasDetails ? (
@@ -300,37 +322,26 @@ function WorkToolStep({
 				) : (
 					<div className="min-w-0 flex-1">{operationLines}</div>
 				)}
-				{hasDetails ? (
-					<div className="flex shrink-0 items-center gap-0.5">
-						<button
-							type="button"
-							aria-expanded={inlineOpen}
-							aria-label={t("common.more")}
-							onClick={() => setInlineOpen((value) => !value)}
-							className="inline-flex size-5 items-center justify-center rounded text-muted-foreground/50 transition-colors hover:bg-hover hover:text-foreground"
-						>
-							<ChevronRight
-								className={cn(
-									"size-3 transition-transform",
-									inlineOpen && "rotate-90 text-foreground",
-								)}
-							/>
-						</button>
-						<button
-							type="button"
-							onClick={() => triggerInspect("structured")}
-							aria-label={t("inspector.open")}
-							title={t("inspector.open")}
-							className="inline-flex size-5 items-center justify-center rounded text-muted-foreground/55 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
-						>
-							<PanelRightOpen className="size-3" />
-						</button>
-					</div>
+				{hasDetails && settings.inspectorDefaultMode === "inline" ? (
+					<button
+						type="button"
+						aria-expanded={inlineOpen}
+						aria-label={t("common.more")}
+						onClick={() => setInlineOpen((value) => !value)}
+						className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/50 transition-colors hover:bg-hover hover:text-foreground"
+					>
+						<ChevronRight
+							className={cn(
+								"size-3 transition-transform duration-150",
+								inlineOpen && "rotate-90 text-foreground",
+							)}
+						/>
+					</button>
 				) : null}
 				{primarySubagentHref ? (
 					<Link
 						to={primarySubagentHref}
-						className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-secondary/70 px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-secondary"
+						className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-hover"
 						title={t("session.openSubagent")}
 					>
 						<span>{t("session.openSubagent")}</span>
@@ -356,11 +367,13 @@ function WorkToolStep({
 export function TurnWorkGroup({
 	items,
 	harness,
+	sessionCwd,
 	showRawIo = false,
 	childSessions,
 }: {
 	items: DetailItem[];
 	harness?: HarnessName;
+	sessionCwd?: string | null;
 	showRawIo?: boolean;
 	childSessions?: LinkedSessionSummary[];
 }) {
@@ -403,16 +416,16 @@ export function TurnWorkGroup({
 	}
 
 	return (
-		<div className="py-1.5">
+		<div className="py-1">
 			<button
 				type="button"
 				aria-expanded={isOpen}
 				onClick={() => setIsOpen((value) => !value)}
-				className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12px] text-muted-foreground outline-none transition-colors hover:bg-surface/60 hover:text-foreground focus-visible:outline-none"
+				className="flex w-full cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1 text-left text-[12px] text-muted-foreground outline-none transition-colors hover:bg-hover/60 hover:text-foreground focus-visible:outline-none"
 			>
 				<ChevronRight
 					className={cn(
-						"size-3.5 shrink-0 text-muted-foreground/70 transition-transform",
+						"size-3.5 shrink-0 text-muted-foreground/65 transition-transform duration-150",
 						isOpen && "rotate-90",
 					)}
 				/>
@@ -427,18 +440,20 @@ export function TurnWorkGroup({
 					{totalDurationMs > 0 ? (
 						<span>{formatLatency(totalDurationMs)}</span>
 					) : null}
-					{hasErrors ? <span className="text-destructive">!</span> : null}
+					{hasErrors ? (
+						<span className="size-1.5 rounded-full bg-destructive" />
+					) : null}
 				</span>
 			</button>
 			{isOpen ? (
 				<div
-					className="mt-1 ml-3 border-l border-border/60 pl-3"
+					className="mt-1 ml-2.5 border-l-2 border-border/60 pl-3 animate-in fade-in-0 slide-in-from-top-1 duration-150"
 					data-work-group-scroll
 				>
 					<ScrollArea
 						className={maxHeightClass}
 						overflow="y"
-						contentClassName="pr-2"
+						contentClassName="pr-2 space-y-0.5"
 					>
 						{entries.map((entry) =>
 							entry.kind === "reasoning" ? (
@@ -452,6 +467,7 @@ export function TurnWorkGroup({
 									key={`${entry.pair.call.id}-${entry.pair.call.order}`}
 									pair={entry.pair}
 									harness={harness}
+									sessionCwd={sessionCwd}
 									showRawIo={showRawIo}
 									childSessions={childSessions}
 								/>

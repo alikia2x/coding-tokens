@@ -1,29 +1,35 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import { HARNESS_LABELS, type ModelReportRow } from "@shared/types";
 import { cn } from "cn";
-import { Pencil, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Sparkline } from "~/components/charts/sparkline";
 import { EmptyState } from "~/components/empty-state";
-import { HarnessDot } from "~/components/harness-badge";
+import { HarnessDotCluster } from "~/components/harness-badge";
+import { ModelBrandIcon } from "~/components/model-badge";
 import { PageContainer } from "~/components/page-container";
 import { ModelPricingDialog } from "~/components/pricing/model-pricing-dialog";
 import { PricingCatalogDialog } from "~/components/pricing/pricing-catalog-dialog";
 import { PricingStatusPill } from "~/components/pricing/pricing-status-pill";
 import { SectionHeading } from "~/components/section-heading";
-import { SortableHead } from "~/components/sortable-head";
 import { SummaryStrip } from "~/components/summary-strip";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "~/components/ui/table";
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
 import {
 	formatCost,
 	formatNumber,
@@ -164,47 +170,65 @@ export function ModelsPage() {
 	const cacheShare =
 		summary.tokens > 0 ? summary.cacheRead / summary.tokens : 0;
 
-	function onSort(key: string): void {
+	const maxCost = useMemo(() => {
+		const peak = Math.max(0, ...rows.map((row) => row.totals.costUsd));
+		return peak > 0 ? peak : 1;
+	}, [rows]);
+
+	function onSortKeyChange(key: string): void {
 		const nextKey = key as ModelSortKey;
-		setSort(
-			sort.key === nextKey
-				? {
-						key: nextKey,
-						direction: sort.direction === "desc" ? "asc" : "desc",
-					}
-				: { key: nextKey, direction: nextKey === "model" ? "asc" : "desc" },
-		);
+		setSort({
+			key: nextKey,
+			direction: nextKey === "model" ? "asc" : "desc",
+		});
+	}
+
+	function toggleSortDirection(): void {
+		setSort({
+			key: sort.key,
+			direction: sort.direction === "desc" ? "asc" : "desc",
+		});
 	}
 
 	const isInitialLoading = models.isLoading && !models.data;
 
 	return (
-		<PageContainer>
+		<PageContainer className="page-enter">
 			<SectionHeading
-				title={t("common.models")}
+				title={
+					<span className="text-[22px] font-semibold tracking-[-0.025em]">
+						{t("common.models")}
+					</span>
+				}
 				description={
-					<span className="inline-flex flex-wrap items-center gap-2">
-						<span>
+					<span className="mt-1 inline-flex flex-wrap items-center gap-2">
+						<Badge variant="subtle">
 							{t("count.activeModels", {
 								count: rows.length,
 								formatted: formatNumber(rows.length),
 							})}
-						</span>
+						</Badge>
 						{unpricedModelCount > 0 ? (
-							<button
-								type="button"
-								onClick={() => setUnpricedOnly(!unpricedOnly)}
-								className={cn(
-									"inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
-									unpricedOnly
-										? "border-warning/50 bg-warning/15 text-warning"
-										: "border-warning/30 bg-warning/10 text-warning hover:bg-warning/15",
-								)}
-							>
-								{t("models.unpricedCount", {
-									formatted: formatNumber(unpricedModelCount),
-								})}
-							</button>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<button
+										type="button"
+										onClick={() => setUnpricedOnly(!unpricedOnly)}
+										aria-pressed={unpricedOnly}
+										className={cn(
+											"inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+											unpricedOnly
+												? "bg-warning text-background"
+												: "bg-warning-surface text-warning hover:opacity-90",
+										)}
+									>
+										{t("models.unpricedCount", {
+											formatted: formatNumber(unpricedModelCount),
+										})}
+									</button>
+								</TooltipTrigger>
+								<TooltipContent>{t("models.filterUnpriced")}</TooltipContent>
+							</Tooltip>
 						) : null}
 					</span>
 				}
@@ -212,6 +236,7 @@ export function ModelsPage() {
 					<PricingStatusPill onClick={() => setCatalogDialogOpen(true)} />
 				}
 			/>
+
 			<SummaryStrip
 				items={[
 					{ label: t("metric.cost"), value: formatCost(summary.cost) },
@@ -226,194 +251,228 @@ export function ModelsPage() {
 					},
 				]}
 			/>
-			<div className="mt-3">
-				<div className="relative">
-					<Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+
+			<div className="mt-4 flex flex-wrap items-center gap-2">
+				<div className="relative min-w-[220px] flex-1">
+					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("models.search")}
-						className="pl-8 pr-8 text-[12px]"
+						className="pl-8.5 pr-8 text-[12.5px]"
 						data-search-input
 					/>
 					{query ? (
-						<button
-							type="button"
-							onClick={() => setQuery("")}
-							aria-label={t("common.clear")}
-							className="absolute right-2 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-						>
-							<X className="size-3.5" />
-						</button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<button
+									type="button"
+									onClick={() => setQuery("")}
+									aria-label={t("common.clear")}
+									className="absolute right-2 top-1.5 inline-flex size-5.5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+								>
+									<X className="size-3.5" />
+								</button>
+							</TooltipTrigger>
+							<TooltipContent>{t("common.clear")}</TooltipContent>
+						</Tooltip>
 					) : null}
+				</div>
+
+				<div className="flex items-center gap-1">
+					<Select value={sort.key} onValueChange={onSortKeyChange}>
+						<SelectTrigger
+							size="sm"
+							className="h-8.5 min-w-30 text-[12px]"
+							aria-label={t("common.sortBy")}
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent align="end">
+							<SelectItem value="cost">{t("metric.cost")}</SelectItem>
+							<SelectItem value="tokens">{t("metric.tokens")}</SelectItem>
+							<SelectItem value="requests">{t("metric.requests")}</SelectItem>
+							<SelectItem value="cache">{t("metric.cacheRead")}</SelectItem>
+							<SelectItem value="efficiency">
+								{t("metric.costPerMillion")}
+							</SelectItem>
+							<SelectItem value="recent">{t("common.last")}</SelectItem>
+							<SelectItem value="model">{t("common.model")}</SelectItem>
+						</SelectContent>
+					</Select>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="subtle"
+								size="icon-sm"
+								onClick={toggleSortDirection}
+								aria-label={
+									sort.direction === "asc"
+										? t("common.ascending")
+										: t("common.descending")
+								}
+							>
+								{sort.direction === "asc" ? (
+									<ArrowUp className="size-3.5" />
+								) : (
+									<ArrowDown className="size-3.5" />
+								)}
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>
+							{sort.direction === "asc"
+								? t("common.ascending")
+								: t("common.descending")}
+						</TooltipContent>
+					</Tooltip>
 				</div>
 			</div>
 
 			{isInitialLoading && (
-				<div className="mt-3 space-y-2">
+				<div className="mt-4 space-y-2">
 					{Array.from({ length: 8 }, (_, index) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: static placeholder list
-						<Skeleton key={index} className="h-12 rounded-md" />
+						<Skeleton key={index} className="h-14 rounded-xl" />
 					))}
 				</div>
 			)}
 			{models.isError && (
-				<div className="mt-3 rounded-lg border border-destructive/30 bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {models.error.message}
 				</div>
 			)}
 			{!isInitialLoading && !models.isError && rows.length === 0 && (
 				<EmptyState
-					className="mt-3"
+					className="mt-4"
 					title={t("empty.modelsInRange")}
 					description={t("empty.widenSearch")}
 				/>
 			)}
 			{!isInitialLoading && rows.length > 0 && (
-				<div className="mt-3 rounded-lg border bg-card px-2">
-					<Table>
-						<TableHeader>
-							<TableRow className="hover:bg-transparent">
-								<SortableHead
-									label={t("common.model")}
-									sortKey="model"
-									sort={sort}
-									onSort={onSort}
-									align="left"
-									className="px-0"
-								/>
-								<TableHead className="h-9 text-[11px]">
-									{t("common.harnesses")}
-								</TableHead>
-								<SortableHead
-									label={t("metric.requests")}
-									sortKey="requests"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.tokens")}
-									sortKey="tokens"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.cacheRead")}
-									sortKey="cache"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.cost")}
-									sortKey="cost"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.costPerMillion")}
-									sortKey="efficiency"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("common.last")}
-									sortKey="recent"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<TableHead className="h-9 w-28 text-right text-[11px]">
-									{t("common.trend")}
-								</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{rows.map((row) => {
-								const isUnpriced = isRowUnpriced(row);
-								const exceptionLabel = isUnpriced
-									? t("pricing.source.unpriced")
+				<div className="mt-5">
+					<div className="hidden grid-cols-[minmax(200px,1.5fr)_104px_76px_84px_72px_132px_76px_68px_92px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground xl:grid">
+						<span>{t("common.model")}</span>
+						<span>{t("common.harnesses")}</span>
+						<span className="text-right">{t("metric.requests")}</span>
+						<span className="text-right">{t("metric.tokens")}</span>
+						<span className="text-right">{t("metric.cacheRead")}</span>
+						<span className="text-right">{t("metric.cost")}</span>
+						<span className="text-right">{t("metric.costPerMillion")}</span>
+						<span className="text-right">{t("common.last")}</span>
+						<span className="text-right">{t("common.trend")}</span>
+					</div>
+					<div className="-mx-3 mt-1 space-y-0.5">
+						{rows.map((row) => {
+							const isUnpriced = isRowUnpriced(row);
+							const pricingSource = row.pricing?.source;
+							const notableSource =
+								isUnpriced ||
+								pricingSource === "custom" ||
+								pricingSource === "custom_alias"
+									? pricingSource
 									: null;
-								return (
-									<TableRow key={row.model} className="group text-[12px]">
-										<TableCell className="px-2 py-2">
-											<Link
-												to={sessionsPath(range, { model: row.model })}
-												className="block max-w-80 truncate font-medium hover:underline"
-											>
-												{localizeLabel(t, row.model)}
-											</Link>
-											{row.provider || exceptionLabel ? (
-												<span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-													{row.provider ? <span>{row.provider}</span> : null}
-													{exceptionLabel ? (
-														<span className="rounded bg-warning/10 px-1 py-px text-[9.5px] font-medium leading-tight text-warning">
-															{exceptionLabel}
-														</span>
-													) : null}
-												</span>
-											) : null}
-										</TableCell>
-										<TableCell className="py-2 text-[10px] text-muted-foreground">
-											<div className="flex flex-wrap items-center gap-2">
-												{row.harnesses.map((harness) => (
-													<span
-														key={harness}
-														className="inline-flex items-center gap-1"
+							const shareWidth =
+								row.totals.costUsd > 0
+									? Math.max(3, (row.totals.costUsd / maxCost) * 100)
+									: 0;
+							return (
+								<div
+									key={row.model}
+									className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 xl:grid-cols-[minmax(200px,1.5fr)_104px_76px_84px_72px_132px_76px_68px_92px]"
+								>
+									<div className="flex min-w-0 items-center gap-2.5">
+										<ModelBrandIcon model={row.model} className="size-4" />
+										<div className="min-w-0">
+											<div className="flex flex-wrap items-center gap-1.5">
+												<Link
+													to={sessionsPath(range, { model: row.model })}
+													className="max-w-72 truncate font-medium text-foreground hover:underline"
+												>
+													{localizeLabel(t, row.model)}
+												</Link>
+												{notableSource ? (
+													<Badge
+														variant={isUnpriced ? "warning" : "info"}
+														className="px-1.5 py-0 text-[9.5px]"
 													>
-														<HarnessDot harness={harness} />
-														<span>{HARNESS_LABELS[harness]}</span>
-													</span>
-												))}
+														{t(`pricing.source.${notableSource}`)}
+													</Badge>
+												) : null}
 											</div>
-										</TableCell>
-										<TableCell className="py-2 text-right tabular">
-											{formatNumber(row.totals.requests)}
-										</TableCell>
-										<TableCell className="py-2 text-right tabular">
-											{formatTokens(totalTokens(row.totals))}
-										</TableCell>
-										<TableCell className="py-2 text-right tabular">
-											{formatPercent(row.cacheReadShare)}
-										</TableCell>
-										<TableCell className="py-2 text-right tabular">
-											{isUnpriced ? (
-												<button
-													type="button"
-													onClick={() => setEditingRow(row)}
-													className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium text-warning transition-colors hover:bg-warning/10"
-												>
-													{t("models.setPrice")}
-												</button>
-											) : (
-												<button
-													type="button"
-													onClick={() => setEditingRow(row)}
-													title={t("models.editPrice")}
-													className="-mx-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-hover"
-												>
-													<Pencil className="size-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-													<span>{formatCost(row.totals.costUsd)}</span>
-												</button>
-											)}
-										</TableCell>
-										<TableCell className="py-2 text-right tabular">
-											{row.costPerMillionTokens === null
-												? "—"
-												: formatCost(row.costPerMillionTokens)}
-										</TableCell>
-										<TableCell className="py-2 text-right text-[11px] text-muted-foreground">
-											{formatRelativeTime(row.lastActivityAt)}
-										</TableCell>
-										<TableCell className="py-2 pr-2 text-right">
-											<Sparkline
-												values={row.sparkline}
-												className="ml-auto h-5 w-24"
+											{row.provider ? (
+												<div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
+													{row.provider}
+												</div>
+											) : null}
+										</div>
+									</div>
+
+									<div className="hidden xl:flex xl:items-center">
+										<HarnessDotCluster harnesses={row.harnesses} />
+									</div>
+
+									<span className="hidden text-right text-[12px] tabular xl:block">
+										{formatNumber(row.totals.requests)}
+									</span>
+									<span className="hidden text-right text-[12px] tabular xl:block">
+										{formatTokens(totalTokens(row.totals))}
+									</span>
+									<span className="hidden text-right text-[12px] tabular xl:block">
+										{formatPercent(row.cacheReadShare)}
+									</span>
+
+									<div className="flex flex-col items-end">
+										{isUnpriced ? (
+											<button
+												type="button"
+												onClick={() => setEditingRow(row)}
+												className="inline-flex items-center rounded-full bg-warning-surface px-2 py-0.5 text-[11px] font-medium text-warning transition-opacity hover:opacity-85"
+											>
+												{t("models.setPrice")}
+											</button>
+										) : (
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<button
+														type="button"
+														onClick={() => setEditingRow(row)}
+														aria-label={t("models.editPrice")}
+														className="-mx-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium tabular transition-colors hover:bg-hover"
+													>
+														<Pencil className="size-2.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+														<span>{formatCost(row.totals.costUsd)}</span>
+													</button>
+												</TooltipTrigger>
+												<TooltipContent>{t("models.editPrice")}</TooltipContent>
+											</Tooltip>
+										)}
+										<div className="mt-1 h-1 w-24 overflow-hidden rounded-full bg-muted/90 max-xl:hidden">
+											<div
+												className="h-full rounded-full bg-chart-1/80 transition-[width] duration-300"
+												style={{ width: `${shareWidth}%` }}
 											/>
-										</TableCell>
-									</TableRow>
-								);
-							})}
-						</TableBody>
-					</Table>
+										</div>
+										<span className="text-[10.5px] text-muted-foreground tabular xl:hidden">
+											{formatTokens(totalTokens(row.totals))}
+										</span>
+									</div>
+
+									<span className="hidden text-right text-[12px] tabular xl:block">
+										{row.costPerMillionTokens === null
+											? "—"
+											: formatCost(row.costPerMillionTokens)}
+									</span>
+									<span className="hidden text-right text-[11px] text-muted-foreground xl:block">
+										{formatRelativeTime(row.lastActivityAt)}
+									</span>
+									<div className="hidden justify-end xl:flex">
+										<Sparkline values={row.sparkline} className="h-5 w-24" />
+									</div>
+								</div>
+							);
+						})}
+					</div>
 				</div>
 			)}
 

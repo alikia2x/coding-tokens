@@ -126,7 +126,11 @@ const { stripLineNumberPrefixes, parseSearchMatchesFallback } = await import(
 );
 const { CodeViewer } = await import("~/components/code/code-viewer");
 const { DiffViewer } = await import("~/components/code/diff-viewer");
+const { formatCompactSubagentTitle, formatDisplayPath } = await import(
+	"~/components/tool-renderers"
+);
 const { TurnWorkGroup } = await import("~/components/work-group");
+const { SessionsPage } = await import("~/pages/sessions");
 const { SessionDetailPage } = await import("~/pages/session-detail");
 const { SettingsPage } = await import("~/pages/settings");
 const { RefreshButton } = await import("~/components/refresh-button");
@@ -624,6 +628,42 @@ describe("Workspace Redesign UI Suite", () => {
 		const inspector = container.querySelector("aside[aria-label='Inspector']");
 		expect(inspector).not.toBeNull();
 		expect(inspector?.textContent).toContain("export const ok = true;");
+
+		// Expand width toggle switches inspector width cleanly
+		const expandWidthBtn = inspector?.querySelector(
+			"button[aria-label='Expand width']",
+		) as HTMLButtonElement | null;
+		expect(expandWidthBtn).not.toBeNull();
+		click(expandWidthBtn);
+		await sleep(20);
+		expect(inspector?.getAttribute("style")).toContain("700px");
+		const defaultWidthBtn = inspector?.querySelector(
+			"button[aria-label='Default width']",
+		) as HTMLButtonElement | null;
+		expect(defaultWidthBtn).not.toBeNull();
+		click(defaultWidthBtn);
+		await sleep(20);
+		expect(inspector?.getAttribute("style")).toContain("440px");
+
+		// Previous step button navigates back to the reasoning item
+		const prevStepBtn = inspector?.querySelector(
+			"button[aria-label='Previous step']",
+		) as HTMLButtonElement | null;
+		expect(prevStepBtn).not.toBeNull();
+		expect(prevStepBtn?.disabled).toBe(false);
+		click(prevStepBtn);
+		await sleep(30);
+		expect(inspector?.textContent).toContain("Inspecting file");
+
+		// Next step button navigates forward again to the file read tool
+		const nextStepBtn = inspector?.querySelector(
+			"button[aria-label='Next step']",
+		) as HTMLButtonElement | null;
+		expect(nextStepBtn).not.toBeNull();
+		expect(nextStepBtn?.disabled).toBe(false);
+		click(nextStepBtn);
+		await sleep(30);
+		expect(inspector?.textContent).toContain("export const ok = true;");
 	});
 
 	test("SettingsPage renders redesigned sections and persists live/workspace preferences", async () => {
@@ -715,9 +755,13 @@ describe("Workspace Redesign UI Suite", () => {
 						SettingsProvider,
 						null,
 						React.createElement(
-							MemoryRouter,
+							TooltipProvider,
 							null,
-							React.createElement(SettingsPage),
+							React.createElement(
+								MemoryRouter,
+								null,
+								React.createElement(SettingsPage),
+							),
 						),
 					),
 				),
@@ -851,5 +895,174 @@ describe("Workspace Redesign UI Suite", () => {
 		click(btn);
 		await sleep(30);
 		expect(cancelled).toBe(true);
+	});
+
+	test("SessionsPage renders borderless explorer with harness pills and group toggle", async () => {
+		const makeTotals = (cost: number, reqs: number) => ({
+			sessions: 1,
+			messages: 2,
+			requests: reqs,
+			inputTokens: 1000,
+			outputTokens: 500,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			reasoningTokens: 0,
+			costUsd: cost,
+			estimatedRequests: 0,
+			unpricedRequests: 0,
+		});
+
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/sessions")) {
+				return new Response(
+					JSON.stringify({
+						indexedAt: 5000,
+						warnings: [],
+						sessions: [
+							{
+								key: "codex:s-1",
+								harness: "codex",
+								sessionId: "s-1",
+								title: "Codex Refactor",
+								cwd: "/repo-a",
+								projectName: "repo-a",
+								models: ["gpt-5"],
+								startedAt: 1000,
+								lastActivityAt: 5000,
+								durationMs: 4000,
+								totals: makeTotals(0.45, 2),
+								isSubagent: false,
+								isReview: false,
+								hasTranscript: true,
+								isLive: true,
+							},
+							{
+								key: "opencode:s-2",
+								harness: "opencode",
+								sessionId: "s-2",
+								title: "OpenCode Investigation",
+								cwd: "/repo-b",
+								projectName: "repo-b",
+								models: ["claude-sonnet-4"],
+								startedAt: 2000,
+								lastActivityAt: 4000,
+								durationMs: 2000,
+								totals: makeTotals(0.15, 1),
+								isSubagent: false,
+								isReview: false,
+								hasTranscript: true,
+								isLive: false,
+							},
+						],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/status")) {
+				return new Response(
+					JSON.stringify({
+						ready: true,
+						indexing: false,
+						phase: "Ready",
+						progress: { completed: 5, total: 5 },
+						indexedAt: 5000,
+						durationMs: 10,
+						error: null,
+						totals: { sessions: 2, records: 3 },
+						harnesses: [
+							{
+								harness: "codex",
+								available: true,
+								sessions: 1,
+								records: 2,
+								sourcePaths: [],
+								warnings: [],
+							},
+							{
+								harness: "opencode",
+								available: true,
+								sessions: 1,
+								records: 1,
+								sourcePaths: [],
+								warnings: [],
+							},
+						],
+						warnings: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		const queryClient = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/sessions"] },
+						React.createElement(
+							RangeProvider,
+							null,
+							React.createElement(SessionsPage),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		expect(container.textContent).toContain("Codex Refactor");
+		expect(container.textContent).toContain("repo-a");
+		expect(container.textContent).toContain("repo-b");
+
+		// Click OpenCode quick-filter pill -> filters to OpenCode only
+		const opencodePill = Array.from(container.querySelectorAll("button")).find(
+			(b) => b.textContent?.includes("OpenCode"),
+		);
+		expect(opencodePill).toBeDefined();
+		click(opencodePill);
+		await sleep(40);
+		expect(container.textContent).toContain("OpenCode Investigation");
+		expect(container.textContent).not.toContain("Codex Refactor");
+	});
+
+	test("formatDisplayPath strips redundant cwd prefix even when input is tilde-compressed", () => {
+		expect(
+			formatDisplayPath(
+				"/Users/alikia/Code/coding-tokens/app/components/time-range-picker.tsx",
+				"/Users/alikia/Code/coding-tokens",
+			),
+		).toBe("app/components/time-range-picker.tsx");
+		expect(
+			formatDisplayPath(
+				"~/Code/coding-tokens/src/providers/antigravity/discovery.ts",
+				"/Users/alikia/Code/coding-tokens",
+			),
+		).toBe("src/providers/antigravity/discovery.ts");
+		expect(
+			formatDisplayPath(
+				"/Users/alikia/other-repo/file.ts",
+				"/Users/alikia/Code/coding-tokens",
+			),
+		).toBe("~/other-repo/file.ts");
+		expect(
+			formatCompactSubagentTitle(
+				"Subagent: Swarm Worker (verifier)",
+				"verifier",
+			),
+		).toBe("Swarm Worker (verifier)");
+		expect(formatCompactSubagentTitle("Subagent: explorer", "explorer")).toBe(
+			"explorer",
+		);
 	});
 });

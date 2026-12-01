@@ -19,14 +19,26 @@ function TodoIcon({ status }: { status: ToolTodoItem["status"] }) {
 	}
 }
 
-export function TodoChecklist({ items }: { items: ToolTodoItem[] }) {
+export function TodoChecklist({
+	items,
+	variant = "contained",
+}: {
+	items: ToolTodoItem[];
+	variant?: "contained" | "flush";
+}) {
 	if (items.length === 0) return null;
 	return (
-		<div className="divide-y divide-border/50 rounded-md border border-border/70 bg-surface/55">
+		<div
+			className={
+				variant === "flush"
+					? "space-y-1"
+					: "space-y-1 rounded-xl bg-surface/65 p-1.5"
+			}
+		>
 			{items.map((item, index) => (
 				<div
 					key={item.id ?? `${index}-${item.content}`}
-					className="flex items-start gap-2 px-2.5 py-1.5 text-[12px]"
+					className="flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors hover:bg-hover/60"
 				>
 					<TodoIcon status={item.status} />
 					<span
@@ -40,7 +52,7 @@ export function TodoChecklist({ items }: { items: ToolTodoItem[] }) {
 						{item.content}
 					</span>
 					{item.priority ? (
-						<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+						<span className="shrink-0 rounded-md bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
 							{item.priority}
 						</span>
 					) : null}

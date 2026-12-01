@@ -1,10 +1,14 @@
 import { isSessionIdMatch, parseSearchQuery } from "@shared/search";
 import type { HarnessName } from "@shared/types";
 import { HARNESS_LABELS } from "@shared/types";
+import { cn } from "cn";
+import { FolderKanban, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { HarnessDot } from "~/components/harness-badge";
 import { Highlight } from "~/components/highlight";
+import { ModelBrandIcon } from "~/components/model-badge";
+import { Button } from "~/components/ui/button";
 import {
 	Command,
 	CommandEmpty,
@@ -21,7 +25,12 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "~/components/ui/dialog";
-import { formatCost, formatRelativeTime } from "~/lib/format";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
+import { formatCost, formatSmartDate } from "~/lib/format";
 import { useDebouncedValue, useResolvedRange } from "~/lib/hooks";
 import { type TranslationKey, useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
@@ -33,17 +42,37 @@ import {
 } from "~/lib/time-range";
 import { isMacOS } from "~/lib/use-app-shortcuts";
 
+type SearchCategory = "all" | "sessions" | "projects" | "models" | "harnesses";
+
+const categories: Array<{ id: SearchCategory; label: TranslationKey }> = [
+	{ id: "all", label: "common.all" },
+	{ id: "sessions", label: "common.sessions" },
+	{ id: "projects", label: "common.projects" },
+	{ id: "models", label: "common.models" },
+	{ id: "harnesses", label: "common.harnesses" },
+];
+
 const pages: Array<{ path: string; label: TranslationKey }> = [
 	{ path: "/", label: "nav.overview" },
+	{ path: "/explore", label: "nav.explore" },
 	{ path: "/sessions", label: "common.sessions" },
 	{ path: "/projects", label: "common.projects" },
 	{ path: "/models", label: "common.models" },
 	{ path: "/harnesses", label: "common.harnesses" },
 ];
 
-export function CommandSearch() {
+export function CommandSearch({
+	variant = "icon",
+	tooltipSide = "right",
+	expanded = false,
+}: {
+	variant?: "icon" | "pill";
+	tooltipSide?: "top" | "right" | "bottom" | "left";
+	expanded?: boolean;
+}) {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
+	const [category, setCategory] = useState<SearchCategory>("all");
 	const [composing, setComposing] = useState(false);
 	const settledQuery = composing ? "" : query;
 	const debounced = useDebouncedValue(settledQuery, 350);
@@ -63,6 +92,7 @@ export function CommandSearch() {
 	function close(): void {
 		setOpen(false);
 		setQuery("");
+		setCategory("all");
 		setComposing(false);
 	}
 
@@ -72,36 +102,69 @@ export function CommandSearch() {
 	}
 
 	const data = search.data;
-	const shortcutLabel = isMacOS() ? "Cmd K" : "Ctrl K";
+	const shortcutLabel = isMacOS() ? "⌘ K" : "Ctrl K";
+	const showSessions = category === "all" || category === "sessions";
+	const showProjects = category === "all" || category === "projects";
+	const showModels = category === "all" || category === "models";
+	const showHarnesses = category === "all" || category === "harnesses";
+	const showPages = category === "all";
+
 	return (
 		<>
-			<button
-				type="button"
-				onClick={() => setOpen(true)}
-				className="inline-flex h-8 items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-				aria-label={t("common.search")}
-			>
-				<svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
-					<circle
-						cx="6.8"
-						cy="6.8"
-						r="4.4"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.3"
-					/>
-					<path
-						d="m10.2 10.2 3.4 3.4"
-						stroke="currentColor"
-						strokeWidth="1.3"
-						strokeLinecap="round"
-					/>
-				</svg>
-				<span className="hidden lg:inline">{t("common.search")}</span>
-				<kbd className="hidden rounded border bg-surface px-1 font-mono text-[10px] leading-4 lg:inline">
-					{shortcutLabel}
-				</kbd>
-			</button>
+			{variant === "pill" ? (
+				<button
+					type="button"
+					onClick={() => setOpen(true)}
+					className="inline-flex h-8 items-center gap-2 rounded-lg bg-surface/85 px-2.5 text-[12px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+					aria-label={t("common.search")}
+				>
+					<Search className="size-3.5" />
+					<span className="hidden lg:inline">{t("common.search")}</span>
+					<kbd className="hidden rounded-md bg-card px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground shadow-2xs lg:inline">
+						{shortcutLabel}
+					</kbd>
+				</button>
+			) : expanded ? (
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					onClick={() => setOpen(true)}
+					aria-label={t("common.search")}
+					className="h-8.5 w-full justify-start gap-2.5 px-2.5 text-[13px] font-normal"
+				>
+					<Search className="size-4 shrink-0" />
+					<span className="min-w-0 flex-1 truncate text-left">
+						{t("common.search")}
+					</span>
+					<kbd className="shrink-0 rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+						{shortcutLabel}
+					</kbd>
+				</Button>
+			) : (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							onClick={() => setOpen(true)}
+							aria-label={t("common.search")}
+						>
+							<Search />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent
+						side={tooltipSide}
+						className="flex items-center gap-2"
+					>
+						<span>{t("common.search")}</span>
+						<kbd className="rounded bg-background/15 px-1 py-0.5 font-mono text-[10px] leading-none">
+							{shortcutLabel}
+						</kbd>
+					</TooltipContent>
+				</Tooltip>
+			)}
 			<Dialog
 				open={open}
 				onOpenChange={(nextOpen) => {
@@ -111,13 +174,13 @@ export function CommandSearch() {
 			>
 				<DialogContent
 					showCloseButton={false}
-					className="top-[18%] max-w-[620px] translate-y-0 gap-0 overflow-hidden p-0"
+					className="top-[15%] max-w-[640px] translate-y-0 gap-0 overflow-hidden rounded-2xl border border-border bg-popover/95 p-0 shadow-2xl backdrop-blur-md"
 				>
 					<DialogHeader className="sr-only">
 						<DialogTitle>{t("common.search")}</DialogTitle>
 						<DialogDescription>{t("search.description")}</DialogDescription>
 					</DialogHeader>
-					<Command shouldFilter={false} loop className="bg-popover">
+					<Command shouldFilter={false} loop className="bg-transparent">
 						<CommandInput
 							value={query}
 							onValueChange={setQuery}
@@ -126,16 +189,16 @@ export function CommandSearch() {
 							placeholder={t("search.placeholder")}
 							autoFocus
 						/>
-						<CommandList className="max-h-[440px] p-1">
+						<CommandList className="max-h-[400px] p-1.5">
 							{search.isFetching && !data ? (
-								<div className="px-3 py-6 text-center text-[12px] text-muted-foreground">
+								<div className="px-3 py-8 text-center text-[12px] text-muted-foreground">
 									{t("search.searching")}
 								</div>
 							) : null}
 							<CommandEmpty>
 								{search.isFetching ? t("search.searching") : t("empty.results")}
 							</CommandEmpty>
-							{data?.sessions.length ? (
+							{showSessions && data?.sessions.length ? (
 								<CommandGroup heading={t("common.sessions")}>
 									{data.sessions.map((session) => {
 										const matchedById =
@@ -155,14 +218,14 @@ export function CommandSearch() {
 													);
 													close();
 												}}
-												className="items-start gap-2.5 py-2"
+												className="items-start gap-2.5 rounded-lg py-2"
 											>
 												<HarnessDot
 													harness={session.harness}
 													className="mt-1.5"
 												/>
 												<div className="min-w-0 flex-1">
-													<div className="truncate text-[13px] font-medium">
+													<div className="truncate text-[13px] font-medium text-foreground">
 														<Highlight
 															text={localizeLabel(t, session.title)}
 															terms={parsed.terms}
@@ -172,11 +235,8 @@ export function CommandSearch() {
 														<span className="truncate">
 															{localizeLabel(t, session.projectName)}
 														</span>
-														<span className="tabular text-[11px] text-muted-foreground">
-															{formatCost(session.costUsd)}
-														</span>
-														<span>
-															{formatRelativeTime(session.lastActivityAt)}
+														<span className="shrink-0 opacity-75">
+															{HARNESS_LABELS[session.harness]}
 														</span>
 													</div>
 													{matchedById ? (
@@ -196,15 +256,18 @@ export function CommandSearch() {
 														</div>
 													) : null}
 												</div>
-												<span className="mt-0.5 text-[10px] text-muted-foreground">
-													{HARNESS_LABELS[session.harness]}
-												</span>
+												<div className="flex shrink-0 flex-col items-end gap-0.5 pt-0.5 text-[11px] text-muted-foreground tabular">
+													<span>{formatCost(session.costUsd)}</span>
+													<span className="text-[10px] opacity-80">
+														{formatSmartDate(session.lastActivityAt)}
+													</span>
+												</div>
 											</CommandItem>
 										);
 									})}
 								</CommandGroup>
 							) : null}
-							{data?.projects.length ? (
+							{showProjects && data?.projects.length ? (
 								<CommandGroup heading={t("common.projects")}>
 									{data.projects.map((project) => (
 										<CommandItem
@@ -217,17 +280,21 @@ export function CommandSearch() {
 													}),
 												)
 											}
+											className="rounded-lg py-2"
 										>
+											<FolderKanban className="size-3.5 shrink-0 text-muted-foreground" />
 											<div className="min-w-0 flex-1">
-												<div className="truncate text-[13px]">
+												<div className="truncate text-[13px] font-medium">
 													<Highlight
 														text={localizeLabel(t, project.name)}
 														terms={parsed.terms}
 													/>
 												</div>
-												<div className="truncate text-[11px] text-muted-foreground">
-													{project.cwd}
-												</div>
+												{project.cwd ? (
+													<div className="truncate font-mono text-[10.5px] text-muted-foreground">
+														{project.cwd}
+													</div>
+												) : null}
 											</div>
 											<span className="tabular text-[11px] text-muted-foreground">
 												{formatCost(project.costUsd)}
@@ -236,7 +303,7 @@ export function CommandSearch() {
 									))}
 								</CommandGroup>
 							) : null}
-							{data?.models.length ? (
+							{showModels && data?.models.length ? (
 								<CommandGroup heading={t("common.models")}>
 									{data.models.map((model) => (
 										<CommandItem
@@ -245,8 +312,10 @@ export function CommandSearch() {
 											onSelect={() =>
 												go(buildSessionsPath(range, { model: model.model }))
 											}
+											className="rounded-lg py-2"
 										>
-											<div className="min-w-0 flex-1 truncate text-[13px]">
+											<ModelBrandIcon model={model.model} />
+											<div className="min-w-0 flex-1 truncate text-[13px] font-medium">
 												<Highlight text={model.model} terms={parsed.terms} />
 											</div>
 											<span className="tabular text-[11px] text-muted-foreground">
@@ -256,7 +325,7 @@ export function CommandSearch() {
 									))}
 								</CommandGroup>
 							) : null}
-							{data?.harnesses.length ? (
+							{showHarnesses && data?.harnesses.length ? (
 								<CommandGroup heading={t("common.harnesses")}>
 									{data.harnesses.map((harness) => (
 										<CommandItem
@@ -269,9 +338,10 @@ export function CommandSearch() {
 													}),
 												)
 											}
+											className="rounded-lg py-2"
 										>
 											<HarnessDot harness={harness.harness} />
-											<span className="flex-1 text-[13px]">
+											<span className="flex-1 text-[13px] font-medium">
 												{HARNESS_LABELS[harness.harness]}
 											</span>
 											<span className="tabular text-[11px] text-muted-foreground">
@@ -281,19 +351,46 @@ export function CommandSearch() {
 									))}
 								</CommandGroup>
 							) : null}
-							<CommandSeparator />
-							<CommandGroup heading={t("search.pages")}>
-								{pages.map((page) => (
-									<CommandItem
-										key={page.path}
-										value={`page-${page.path}`}
-										onSelect={() => go(page.path)}
-									>
-										<span className="text-[13px]">{t(page.label)}</span>
-									</CommandItem>
-								))}
-							</CommandGroup>
+							{showPages ? (
+								<>
+									<CommandSeparator />
+									<CommandGroup heading={t("search.pages")}>
+										{pages.map((page) => (
+											<CommandItem
+												key={page.path}
+												value={`page-${page.path}`}
+												onSelect={() => go(page.path)}
+												className="rounded-lg"
+											>
+												<span className="text-[13px]">{t(page.label)}</span>
+											</CommandItem>
+										))}
+									</CommandGroup>
+								</>
+							) : null}
 						</CommandList>
+						<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-2">
+							<div className="flex flex-wrap items-center gap-1">
+								{categories.map((item) => (
+									<button
+										key={item.id}
+										type="button"
+										onClick={() => setCategory(item.id)}
+										className={cn(
+											"rounded-md px-2 py-1 text-[11.5px] transition-colors",
+											category === item.id
+												? "bg-active-surface font-medium text-foreground"
+												: "text-muted-foreground hover:bg-hover hover:text-foreground",
+										)}
+									>
+										{t(item.label)}
+									</button>
+								))}
+							</div>
+							<kbd className="hidden rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
+								Esc
+							</kbd>
+						</div>
 					</Command>
 				</DialogContent>
 			</Dialog>

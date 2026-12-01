@@ -89,23 +89,25 @@ export function ContributionHeatmap({
 		// calendar into five hard buckets. The mix stays proportional to usage
 		// and follows the active light/dark theme variables.
 		const strength = Math.sqrt(Math.min(1, day.tokens / maxTokens));
-		const percent = Math.max(6, Math.round(strength * 100));
+		const percent = Math.max(8, Math.round(strength * 100));
 		return `color-mix(in oklch, var(--heat-4) ${percent}%, var(--heat-0))`;
 	}
 
 	return (
-		<div className="rounded-lg border bg-card p-4">
-			<div className="flex flex-wrap items-baseline justify-between gap-2">
-				<div className="flex items-baseline gap-2">
-					<h2 className="text-[13px] font-semibold">{t("heatmap.title")}</h2>
-					<span className="text-[11px] text-muted-foreground">
+		<div>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex items-baseline gap-2.5">
+					<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
+						{t("heatmap.title")}
+					</h2>
+					<span className="text-[11.5px] text-muted-foreground">
 						{t("heatmap.period")}
 					</span>
 				</div>
-				<div className="flex min-h-4 flex-wrap items-baseline gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground tabular">
+				<div className="flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular">
 					{hovered ? (
 						<>
-							<span className="text-foreground">
+							<span className="rounded-full bg-surface px-2.5 py-0.5 font-medium text-foreground">
 								{formatDateFor(hovered.start, code)}
 							</span>
 							<span>
@@ -120,11 +122,13 @@ export function ContributionHeatmap({
 									formatted: formatNumber(hovered.requests),
 								})}
 							</span>
-							<span>{formatCost(hovered.costUsd)}</span>
+							<span className="font-medium text-foreground">
+								{formatCost(hovered.costUsd)}
+							</span>
 						</>
 					) : (
 						<>
-							<span className="text-foreground">
+							<span className="rounded-full bg-surface px-2.5 py-0.5 font-medium text-foreground">
 								{t("heatmap.streak", { count: streak })}
 							</span>
 							<span>
@@ -148,7 +152,7 @@ export function ContributionHeatmap({
 				</div>
 			</div>
 			<div
-				className="mt-3 grid gap-[3px]"
+				className="mt-3.5 grid gap-[3px]"
 				style={{
 					gridTemplateColumns: `24px repeat(${weeks.length}, minmax(0, 1fr))`,
 				}}
@@ -160,7 +164,7 @@ export function ContributionHeatmap({
 						className="relative h-[14px]"
 					>
 						{labelByIndex.get(index) ? (
-							<span className="absolute left-0 top-0 whitespace-nowrap text-[9px] text-muted-foreground">
+							<span className="absolute left-0 top-0 whitespace-nowrap text-[9.5px] text-muted-foreground">
 								{labelByIndex.get(index)}
 							</span>
 						) : null}
@@ -168,7 +172,7 @@ export function ContributionHeatmap({
 				))}
 				{weekdayIds.map((weekday, row) => (
 					<Fragment key={weekday}>
-						<span className="flex items-center justify-end pr-0.5 text-[9px] text-muted-foreground">
+						<span className="flex items-center justify-end pr-0.5 text-[9.5px] text-muted-foreground">
 							{weekdayLabels[row]?.label}
 						</span>
 						{weeks.map((week) => {
@@ -184,7 +188,7 @@ export function ContributionHeatmap({
 									key={day.date}
 									// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-focusable heatmap day cell
 									tabIndex={0}
-									className="aspect-square w-full rounded-[2px] outline-0 outline-offset-1 transition-[outline,transform] duration-100 hover:z-10 hover:scale-110 hover:outline hover:outline-1 hover:outline-foreground focus-visible:z-10 focus-visible:scale-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-foreground"
+									className="aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-100 hover:z-10 hover:scale-115 hover:ring-1 hover:ring-foreground/60 focus-visible:z-10 focus-visible:scale-115 focus-visible:ring-1 focus-visible:ring-foreground"
 									style={{ background: color(day) }}
 									onMouseEnter={() => setHovered(day)}
 									onMouseLeave={() => setHovered(null)}
@@ -198,11 +202,11 @@ export function ContributionHeatmap({
 					</Fragment>
 				))}
 			</div>
-			<div className="mt-2 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+			<div className="mt-2.5 flex items-center gap-2 text-[10.5px] text-muted-foreground">
 				<span>{t("common.less")}</span>
 				<span
 					aria-hidden
-					className="h-[10px] w-[72px] rounded-[2px]"
+					className="h-2 w-[72px] rounded-full"
 					style={{
 						background: "linear-gradient(90deg, var(--heat-0), var(--heat-4))",
 					}}

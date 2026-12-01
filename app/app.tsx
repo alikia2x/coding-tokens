@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Route, Routes, useLocation, useNavigationType } from "react-router";
-import { AppHeader } from "~/components/app-header";
+import { AppShell } from "~/components/app-shell";
 import { KeyboardShortcutsDialog } from "~/components/keyboard-shortcuts-dialog";
 import { LoadingScreen } from "~/components/loading-screen";
 import { ScrollArea, type ScrollAreaHandle } from "~/components/ui/scroll-area";
+import { TooltipProvider } from "~/components/ui/tooltip";
 import { useResolvedRange } from "~/lib/hooks";
 import { setAppLocale } from "~/lib/i18n";
 import {
@@ -197,31 +198,32 @@ export function App() {
 	);
 
 	return (
-		<div className="flex h-screen flex-col overflow-hidden bg-background">
-			<AppHeader status={status.data} />
-			{isWorkspaceDetail ? (
-				<main
-					key="session-workspace"
-					className="min-h-0 flex-1 overflow-hidden"
-				>
-					{routes}
-				</main>
-			) : (
-				<ScrollArea
-					ref={scrollRef}
-					className="min-h-0 flex-1"
-					overflow="y"
-					defer={false}
-				>
-					<main key={location.pathname} className="page-enter">
+		<TooltipProvider>
+			<AppShell status={status.data}>
+				{isWorkspaceDetail ? (
+					<main
+						key="session-workspace"
+						className="min-h-0 flex-1 overflow-hidden"
+					>
 						{routes}
 					</main>
-				</ScrollArea>
-			)}
-			<KeyboardShortcutsDialog
-				open={shortcuts.helpOpen}
-				onOpenChange={shortcuts.setHelpOpen}
-			/>
-		</div>
+				) : (
+					<ScrollArea
+						ref={scrollRef}
+						className="min-h-0 flex-1"
+						overflow="y"
+						defer={false}
+					>
+						<main key={location.pathname} className="page-enter">
+							{routes}
+						</main>
+					</ScrollArea>
+				)}
+				<KeyboardShortcutsDialog
+					open={shortcuts.helpOpen}
+					onOpenChange={shortcuts.setHelpOpen}
+				/>
+			</AppShell>
+		</TooltipProvider>
 	);
 }

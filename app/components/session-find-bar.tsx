@@ -70,7 +70,7 @@ export function SessionFindBar({
 	return createPortal(
 		<search
 			aria-label={t("session.findInConversation")}
-			className="fixed right-4 top-[72px] z-50 flex w-[min(calc(100vw-2rem),380px)] items-center gap-1 rounded-lg border bg-popover/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md sm:right-8 max-md:top-[112px]"
+			className="fixed right-4 top-[52px] z-50 flex w-[min(calc(100vw-2rem),380px)] items-center gap-1 rounded-xl border border-border/70 bg-popover/95 px-3 py-1.5 shadow-lg backdrop-blur-md sm:right-6"
 		>
 			<Search className="size-3.5 shrink-0 text-muted-foreground" />
 			<input

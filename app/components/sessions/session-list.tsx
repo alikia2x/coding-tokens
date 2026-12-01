@@ -1,18 +1,21 @@
 import type { SessionSummary } from "@shared/types";
 import { cn } from "cn";
-import { ChevronRight } from "lucide-react";
-import { memo } from "react";
+import { ChevronRight, GitBranch } from "lucide-react";
+import { memo, useState } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { HarnessDot } from "~/components/harness-badge";
 import { Highlight } from "~/components/highlight";
+import { ModelBrandIcon } from "~/components/model-badge";
 import { SessionRoleBadge } from "~/components/session-role-badge";
+import { formatCompactSubagentTitle } from "~/components/tool-renderers";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
 	formatCost,
 	formatNumber,
-	formatRelativeTime,
+	formatSmartDate,
 	formatTokens,
 	totalTokens,
 } from "~/lib/format";
@@ -22,95 +25,228 @@ import { localizeLabel } from "~/lib/labels";
 import { useAppStore } from "~/lib/store";
 import { UNKNOWN_PROJECT_KEY } from "~/lib/time-range";
 
-function SessionListHeader() {
-	const t = useT();
-	return (
-		<div className="mt-3 flex items-center gap-3 border-b px-2 pb-1.5 text-[10px] text-muted-foreground">
-			<span className="min-w-0 flex-1">{t("common.sessions")}</span>
-			<div className="hidden items-center gap-5 sm:flex">
-				<span className="w-20 text-right">{t("metric.tokens")}</span>
-				<span className="w-16 text-right">{t("metric.cost")}</span>
-				<span className="w-10 text-right">{t("metric.requests")}</span>
-			</div>
-		</div>
-	);
-}
+const EMPTY_CHILDREN: SessionSummary[] = [];
 
 const SessionRow = memo(function SessionRow({
 	session,
 	snippet,
 	terms,
+	childrenSessions = EMPTY_CHILDREN,
+	defaultChildrenOpen = false,
+	nested = false,
 }: {
 	session: SessionSummary;
 	snippet?: string;
 	terms: string[];
+	childrenSessions?: SessionSummary[];
+	defaultChildrenOpen?: boolean;
+	nested?: boolean;
 }) {
 	const t = useT();
+	const [childrenOpen, setChildrenOpen] = useState(defaultChildrenOpen);
 	const findParam = terms[0] ? `?find=${encodeURIComponent(terms[0])}` : "";
+	const sessionTo = `/sessions/${session.harness}/${encodeURIComponent(session.sessionId)}${findParam}`;
 	const modelSummary = session.models.length
 		? session.models
 				.slice(0, 2)
 				.map((model) => localizeLabel(t, model))
 				.join(", ")
-		: "—";
+		: null;
+	const hasChildren = childrenSessions.length > 0;
+	const isChildrenExpanded =
+		hasChildren && (childrenOpen || defaultChildrenOpen);
+	const roleLabel = session.subagentRole || session.subagentType || null;
+	const localizedTitle = localizeLabel(t, session.title);
+	const displayTitle = nested
+		? formatCompactSubagentTitle(localizedTitle, roleLabel)
+		: localizedTitle;
 
 	return (
-		<Link
-			to={`/sessions/${session.harness}/${encodeURIComponent(session.sessionId)}${findParam}`}
-			className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover"
-		>
-			<HarnessDot harness={session.harness} />
-			{session.isLive ? (
-				<span
-					className="size-1.5 shrink-0 rounded-full bg-success"
-					title={t("session.live")}
-				/>
-			) : null}
-			<div className="min-w-0 flex-1">
-				<div className="flex items-center gap-2">
-					<span className="truncate text-[13px] font-medium group-hover:underline">
-						<Highlight text={localizeLabel(t, session.title)} terms={terms} />
-					</span>
-					<SessionRoleBadge
-						isReview={session.isReview}
-						isSubagent={session.isSubagent}
-						subagentRole={session.subagentRole}
-						subagentType={session.subagentType}
+		<div>
+			<div
+				className={cn(
+					"group flex items-center gap-3.5 rounded-xl px-3.5 transition-colors hover:bg-hover/75",
+					nested ? "py-2" : "py-2.5",
+				)}
+			>
+				<HarnessDot harness={session.harness} />
+				{session.isLive ? (
+					<span
+						className="size-1.5 shrink-0 rounded-full bg-success"
+						title={t("session.live")}
 					/>
-				</div>
-				<div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-					<span className="truncate">
-						{localizeLabel(t, session.projectName)}
-					</span>
-					<span className="truncate">{modelSummary}</span>
-					<span>{formatRelativeTime(session.lastActivityAt)}</span>
-				</div>
-				{snippet ? (
-					<div className="mt-1 truncate text-[11px] text-muted-foreground/90">
-						<Highlight text={snippet} terms={terms} />
-					</div>
 				) : null}
+				<div className="min-w-0 flex-1">
+					<Link to={sessionTo} className="flex min-w-0 items-center gap-2">
+						<span
+							className={cn(
+								"truncate font-medium text-foreground",
+								nested ? "text-[12.5px]" : "text-[13px]",
+							)}
+						>
+							<Highlight text={displayTitle} terms={terms} />
+						</span>
+						{nested ? (
+							<>
+								{session.isReview ? (
+									<Badge
+										variant="subtle"
+										className="rounded-md px-1.5 py-0 text-[9.5px]"
+									>
+										{t("session.review")}
+									</Badge>
+								) : null}
+								{roleLabel &&
+								displayTitle.toLowerCase() !== roleLabel.toLowerCase() ? (
+									<Badge
+										variant="secondary"
+										className="max-w-32 truncate rounded-md px-1.5 py-0 font-mono text-[9.5px]"
+										title={roleLabel}
+									>
+										{roleLabel}
+									</Badge>
+								) : null}
+							</>
+						) : (
+							<SessionRoleBadge
+								isReview={session.isReview}
+								isSubagent={session.isSubagent}
+								subagentRole={session.subagentRole}
+								subagentType={session.subagentType}
+							/>
+						)}
+					</Link>
+					<div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+						<Link
+							to={sessionTo}
+							className="truncate transition-colors hover:text-foreground"
+						>
+							{localizeLabel(t, session.projectName)}
+						</Link>
+						{modelSummary ? (
+							<span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+								<ModelBrandIcon model={session.models[0]} className="size-3" />
+								<span className="truncate">{modelSummary}</span>
+							</span>
+						) : null}
+						<span>{formatSmartDate(session.lastActivityAt)}</span>
+						{hasChildren ? (
+							<button
+								type="button"
+								aria-expanded={isChildrenExpanded}
+								aria-label={t("session.subagents")}
+								title={t("count.subagents", {
+									count: childrenSessions.length,
+									formatted: formatNumber(childrenSessions.length),
+								})}
+								onClick={() => setChildrenOpen((prev) => !prev)}
+								className={cn(
+									"inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-surface hover:text-foreground tabular",
+									isChildrenExpanded && "bg-surface text-foreground",
+								)}
+							>
+								<GitBranch className="size-2.5" />
+								<span>{formatNumber(childrenSessions.length)}</span>
+								<ChevronRight
+									className={cn(
+										"size-2.5 transition-transform duration-150",
+										isChildrenExpanded && "rotate-90",
+									)}
+								/>
+							</button>
+						) : null}
+					</div>
+					{snippet ? (
+						<Link
+							to={sessionTo}
+							className="mt-1 block truncate text-[11px] text-muted-foreground/90"
+						>
+							<Highlight text={snippet} terms={terms} />
+						</Link>
+					) : null}
+				</div>
+				<Link
+					to={sessionTo}
+					className="hidden shrink-0 items-center gap-5 text-right text-[12px] tabular sm:flex"
+				>
+					<div className="w-20 text-foreground/85">
+						{formatTokens(totalTokens(session.totals))}
+					</div>
+					<div className="w-16 font-medium text-foreground">
+						{formatCost(session.totals.costUsd)}
+					</div>
+				</Link>
 			</div>
-			<div className="hidden items-center gap-5 text-right text-[12px] tabular sm:flex">
-				<div className="w-20">{formatTokens(totalTokens(session.totals))}</div>
-				<div className="w-16">{formatCost(session.totals.costUsd)}</div>
-				<div className="w-10">{formatNumber(session.totals.requests)}</div>
-			</div>
-		</Link>
+
+			{isChildrenExpanded ? (
+				<div className="ml-6 mt-0.5 space-y-0.5 border-l border-border/50 pl-3">
+					{childrenSessions.map((child) => (
+						<SessionRow key={child.key} session={child} terms={terms} nested />
+					))}
+				</div>
+			) : null}
+		</div>
 	);
 });
+
+function buildTopLevelRows(
+	rows: SessionSummary[],
+	includeInternal: boolean,
+	childrenByParentKey?: Map<string, SessionSummary[]>,
+): {
+	topRows: SessionSummary[];
+	nestedChildrenFor: (session: SessionSummary) => SessionSummary[];
+} {
+	if (!childrenByParentKey || childrenByParentKey.size === 0) {
+		return {
+			topRows: rows,
+			nestedChildrenFor: () => EMPTY_CHILDREN,
+		};
+	}
+
+	const rowKeySet = new Set(rows.map((row) => row.key));
+	const hiddenChildKeys = new Set<string>();
+	if (includeInternal) {
+		for (const row of rows) {
+			if (!row.parentSessionId) continue;
+			const parentKey = `${row.harness}:${row.parentSessionId}`;
+			if (rowKeySet.has(parentKey)) {
+				hiddenChildKeys.add(row.key);
+			}
+		}
+	}
+
+	const topRows = includeInternal
+		? rows.filter((row) => !hiddenChildKeys.has(row.key))
+		: rows;
+
+	return {
+		topRows,
+		nestedChildrenFor: (session) =>
+			childrenByParentKey.get(session.key) ?? EMPTY_CHILDREN,
+	};
+}
 
 function ExpandedGroupRows({
 	cwd,
 	rows,
 	snippets,
 	terms,
+	includeInternal,
+	childrenByParentKey,
 }: {
 	cwd: string;
 	rows: SessionSummary[];
 	snippets: Record<string, string>;
 	terms: string[];
+	includeInternal: boolean;
+	childrenByParentKey?: Map<string, SessionSummary[]>;
 }) {
+	const { topRows, nestedChildrenFor } = buildTopLevelRows(
+		rows,
+		includeInternal,
+		childrenByParentKey,
+	);
 	const storedLimit = useAppStore(
 		(state) => state.sessions.expandedGroupLimits[cwd] ?? 60,
 	);
@@ -118,7 +254,7 @@ function ExpandedGroupRows({
 		(state) => state.setExpandedGroupRowLimit,
 	);
 	const { limit, hasMore, sentinelRef } = useProgressiveLimit(
-		rows.length,
+		topRows.length,
 		60,
 		60,
 		terms.length > 0,
@@ -128,15 +264,17 @@ function ExpandedGroupRows({
 			onLimitChange: (next) => setExpandedGroupRowLimit(cwd, next),
 		},
 	);
-	const visible = rows.slice(0, limit);
+	const visible = topRows.slice(0, limit);
 	return (
-		<div className="divide-y">
+		<div className="mt-0.5 space-y-0.5 pl-3">
 			{visible.map((session) => (
 				<SessionRow
 					key={session.key}
 					session={session}
 					snippet={snippets[session.key]}
 					terms={terms}
+					childrenSessions={nestedChildrenFor(session)}
+					defaultChildrenOpen={includeInternal}
 				/>
 			))}
 			{hasMore ? <div ref={sentinelRef} className="h-px" /> : null}
@@ -154,6 +292,8 @@ export function SessionList({
 	snippets,
 	terms,
 	hasFilters,
+	includeInternal = false,
+	childrenByParentKey,
 	onToggleGroup,
 	onClearFilters,
 }: {
@@ -166,6 +306,8 @@ export function SessionList({
 	snippets: Record<string, string>;
 	terms: string[];
 	hasFilters: boolean;
+	includeInternal?: boolean;
+	childrenByParentKey?: Map<string, SessionSummary[]>;
 	onToggleGroup: (cwd: string) => void;
 	onClearFilters: () => void;
 }) {
@@ -178,8 +320,10 @@ export function SessionList({
 	const setSessionGroupLimit = useAppStore(
 		(state) => state.setSessionGroupLimit,
 	);
+	const { topRows: flatTopRows, nestedChildrenFor: flatNestedChildrenFor } =
+		buildTopLevelRows(filtered, includeInternal, childrenByParentKey);
 	const ungroupedWindow = useProgressiveLimit(
-		filtered.length,
+		flatTopRows.length,
 		80,
 		80,
 		false,
@@ -200,7 +344,7 @@ export function SessionList({
 			<div className="mt-4 space-y-2">
 				{Array.from({ length: 8 }, (_, index) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: static placeholder list
-					<Skeleton key={index} className="h-16 rounded-md" />
+					<Skeleton key={index} className="h-14 rounded-xl" />
 				))}
 			</div>
 		);
@@ -208,7 +352,7 @@ export function SessionList({
 
 	if (error) {
 		return (
-			<div className="mt-4 rounded-lg border border-destructive/30 bg-destructive-surface p-4 text-sm text-destructive">
+			<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 				{t("error.usageLoad")} {error}
 			</div>
 		);
@@ -217,12 +361,12 @@ export function SessionList({
 	if (filtered.length === 0) {
 		return (
 			<EmptyState
-				className="mt-4"
+				className="mt-6"
 				title={t("empty.sessionsFilters")}
 				description={t("empty.trySearch")}
 				action={
 					hasFilters ? (
-						<Button variant="outline" size="sm" onClick={onClearFilters}>
+						<Button variant="subtle" size="sm" onClick={onClearFilters}>
 							{t("common.clear")}
 						</Button>
 					) : undefined
@@ -232,17 +376,18 @@ export function SessionList({
 	}
 
 	if (!groups) {
-		const visibleRows = filtered.slice(0, ungroupedWindow.limit);
+		const visibleRows = flatTopRows.slice(0, ungroupedWindow.limit);
 		return (
 			<>
-				<SessionListHeader />
-				<div className="mt-3 divide-y overflow-hidden rounded-lg border bg-card">
+				<div className="mt-3 space-y-0.5">
 					{visibleRows.map((session) => (
 						<SessionRow
 							key={session.key}
 							session={session}
 							snippet={snippets[session.key]}
 							terms={terms}
+							childrenSessions={flatNestedChildrenFor(session)}
+							defaultChildrenOpen={includeInternal}
 						/>
 					))}
 				</div>
@@ -255,70 +400,70 @@ export function SessionList({
 
 	const visibleGroups = groups.slice(0, groupWindow.limit);
 	return (
-		<>
-			<SessionListHeader />
-			<div className="mt-3">
-				{visibleGroups.map(([cwd, rows]) => {
-					const open = forceExpand || expandedGroups.has(cwd);
-					const cost = rows.reduce(
-						(sum, session) => sum + session.totals.costUsd,
-						0,
-					);
-					const tokens = rows.reduce(
-						(sum, session) => sum + totalTokens(session.totals),
-						0,
-					);
-					return (
-						<div key={cwd} className="mb-2">
-							<button
-								type="button"
-								onClick={() => onToggleGroup(cwd)}
-								aria-expanded={open}
-								className="sticky top-0 z-10 flex w-full items-center gap-2 border-b bg-background px-2 py-2 text-left transition-colors hover:bg-hover"
-							>
-								<ChevronRight
-									className={cn(
-										"size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
-										open && "rotate-90",
-									)}
-								/>
-								<span className="text-[12px] font-medium">
-									{localizeLabel(t, rows[0]?.projectName)}
+		<div className="mt-3 space-y-3">
+			{visibleGroups.map(([cwd, rows]) => {
+				const open = forceExpand || expandedGroups.has(cwd);
+				const cost = rows.reduce(
+					(sum, session) => sum + session.totals.costUsd,
+					0,
+				);
+				const tokens = rows.reduce(
+					(sum, session) => sum + totalTokens(session.totals),
+					0,
+				);
+				return (
+					<div key={cwd}>
+						<button
+							type="button"
+							onClick={() => onToggleGroup(cwd)}
+							aria-expanded={open}
+							className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-hover/65"
+						>
+							<ChevronRight
+								className={cn(
+									"size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+									open && "rotate-90",
+								)}
+							/>
+							<span className="text-[12.5px] font-semibold text-foreground">
+								{cwd === UNKNOWN_PROJECT_KEY
+									? t("projects.unknown")
+									: localizeLabel(t, rows[0]?.projectName)}
+							</span>
+							{cwd !== UNKNOWN_PROJECT_KEY ? (
+								<span className="truncate font-mono text-[10.5px] text-muted-foreground/75">
+									{cwd}
 								</span>
-								<span className="truncate font-mono text-[10px] text-muted-foreground">
-									{cwd === UNKNOWN_PROJECT_KEY ? "" : cwd}
-								</span>
-								<span className="ml-auto flex items-center gap-3 text-[10px] text-muted-foreground tabular">
-									<span>
-										{t("count.sessions", {
-											count: rows.length,
-											formatted: formatNumber(rows.length),
-										})}
-									</span>
-									<span>
-										{t("count.tokens", {
-											count: tokens,
-											formatted: formatTokens(tokens),
-										})}
-									</span>
-									<span>{formatCost(cost)}</span>
-								</span>
-							</button>
-							{open ? (
-								<ExpandedGroupRows
-									cwd={cwd}
-									rows={rows}
-									snippets={snippets}
-									terms={terms}
-								/>
 							) : null}
-						</div>
-					);
-				})}
-				{groupWindow.hasMore ? (
-					<div ref={groupWindow.sentinelRef} className="h-px" />
-				) : null}
-			</div>
-		</>
+							<span className="ml-auto flex shrink-0 items-center gap-3 text-[11px] text-muted-foreground tabular">
+								<span>
+									{t("count.sessions", {
+										count: rows.length,
+										formatted: formatNumber(rows.length),
+									})}
+								</span>
+								<span>{formatTokens(tokens)}</span>
+								<span className="font-medium text-foreground/85">
+									{formatCost(cost)}
+								</span>
+							</span>
+						</button>
+						{open ? (
+							<ExpandedGroupRows
+								cwd={cwd}
+								rows={rows}
+								snippets={snippets}
+								terms={terms}
+								includeInternal={includeInternal}
+								childrenByParentKey={childrenByParentKey}
+							/>
+						) : null}
+					</div>
+				);
+			})}
+			{groupWindow.hasMore ? (
+				<div ref={groupWindow.sentinelRef} className="h-px" />
+			) : null}
+		</div>
 	);
 }

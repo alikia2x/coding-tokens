@@ -23,18 +23,20 @@ export function KpiCard({
 	const t = useT();
 	return (
 		<div
-			className={cn(
-				"flex min-w-0 flex-col justify-between rounded-lg border bg-card px-4 py-3.5",
-				className,
-			)}
+			className={cn("flex min-w-0 flex-col justify-between py-1", className)}
 		>
-			<div className="flex items-start justify-between gap-2">
-				<div className="text-[12px] font-medium text-muted-foreground">
+			<div className="flex items-center justify-between gap-2">
+				<div className="text-[11.5px] font-medium text-muted-foreground">
 					{label}
 				</div>
 				{delta ? (
 					<span
-						className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground tabular"
+						className={cn(
+							"inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium tabular",
+							delta.direction === "up"
+								? "bg-success-surface text-success"
+								: "bg-surface text-muted-foreground",
+						)}
 						title={t("metric.comparedPrevious")}
 					>
 						{delta.direction === "up" ? (
@@ -46,11 +48,11 @@ export function KpiCard({
 					</span>
 				) : null}
 			</div>
-			<div className="mt-2 text-[26px] font-medium leading-none tracking-[-0.03em] tabular">
+			<div className="mt-2 text-[26px] font-semibold leading-none tracking-[-0.03em] text-foreground tabular">
 				{value}
 			</div>
 			{detail ? (
-				<div className="mt-2 text-[12px] leading-4 text-muted-foreground">
+				<div className="mt-2 text-[11.5px] leading-4 text-muted-foreground">
 					{detail}
 				</div>
 			) : null}

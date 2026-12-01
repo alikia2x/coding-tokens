@@ -50,23 +50,30 @@ export function LoadingScreen({
 			: 0;
 	return (
 		<div className="flex min-h-screen items-center justify-center bg-background px-6">
-			<div className="w-full max-w-sm">
-				<div className="font-display mb-5 text-[16px] font-medium tracking-[-0.01em]">
+			<div className="w-full max-w-xs rounded-2xl bg-surface/65 p-6">
+				<div className="font-display mb-5 text-[15px] font-semibold tracking-[-0.02em] text-foreground">
 					Coding Tokens
 				</div>
 				{error ? (
 					<>
-						<div className="flex items-start gap-2 text-sm">
+						<div className="flex items-start gap-2.5 text-[13px]">
 							<AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
-							<div>
-								<p className="font-medium">{t("error.localData")}</p>
+							<div className="min-w-0">
+								<p className="font-medium text-foreground">
+									{t("error.localData")}
+								</p>
 								<p className="mt-1 break-words text-[12px] text-muted-foreground">
 									{error}
 								</p>
 							</div>
 						</div>
 						{onRetry ? (
-							<Button className="mt-4" size="sm" onClick={onRetry}>
+							<Button
+								className="mt-4"
+								variant="subtle"
+								size="sm"
+								onClick={onRetry}
+							>
 								<RotateCw />
 								{t("common.tryAgain")}
 							</Button>
@@ -74,17 +81,17 @@ export function LoadingScreen({
 					</>
 				) : (
 					<>
-						<div className="flex items-baseline justify-between text-[12px]">
-							<span className="text-muted-foreground">
+						<div className="flex items-baseline justify-between gap-3 text-[12px]">
+							<span className="truncate text-muted-foreground">
 								{translatePhase(phase, t)}
 							</span>
-							<span className="text-muted-foreground tabular">
-								{progress.completed}/{progress.total}
+							<span className="shrink-0 text-muted-foreground tabular">
+								{progress.completed} / {progress.total}
 							</span>
 						</div>
-						<div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
+						<div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-hover">
 							<div
-								className="h-full bg-foreground transition-[width] duration-300"
+								className="h-full rounded-full bg-foreground transition-[width] duration-300"
 								style={{ width: `${Math.max(6, percent)}%` }}
 							/>
 						</div>

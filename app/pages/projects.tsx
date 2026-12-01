@@ -1,25 +1,30 @@
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import { HARNESS_LABELS, type ProjectReportRow } from "@shared/types";
-import { Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { Sparkline } from "~/components/charts/sparkline";
 import { EmptyState } from "~/components/empty-state";
-import { HarnessDot } from "~/components/harness-badge";
+import { HarnessDotCluster } from "~/components/harness-badge";
 import { PageContainer } from "~/components/page-container";
 import { SectionHeading } from "~/components/section-heading";
-import { SortableHead } from "~/components/sortable-head";
 import { SummaryStrip } from "~/components/summary-strip";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "~/components/ui/table";
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
 import {
 	formatCost,
 	formatNumber,
@@ -125,29 +130,46 @@ export function ProjectsPage() {
 		[rows],
 	);
 
-	function onSort(key: string): void {
+	const maxCost = useMemo(() => {
+		const peak = Math.max(0, ...rows.map((row) => row.totals.costUsd));
+		return peak > 0 ? peak : 1;
+	}, [rows]);
+
+	function onSortKeyChange(key: string): void {
 		const nextKey = key as ProjectSortKey;
-		setSort(
-			sort.key === nextKey
-				? {
-						key: nextKey,
-						direction: sort.direction === "desc" ? "asc" : "desc",
-					}
-				: { key: nextKey, direction: nextKey === "name" ? "asc" : "desc" },
-		);
+		setSort({
+			key: nextKey,
+			direction: nextKey === "name" ? "asc" : "desc",
+		});
+	}
+
+	function toggleSortDirection(): void {
+		setSort({
+			key: sort.key,
+			direction: sort.direction === "desc" ? "asc" : "desc",
+		});
 	}
 
 	const isInitialLoading = projects.isLoading && !projects.data;
 
 	return (
-		<PageContainer>
+		<PageContainer className="page-enter">
 			<SectionHeading
-				title={t("common.projects")}
-				description={t("count.activeProjects", {
-					count: rows.length,
-					formatted: formatNumber(rows.length),
-				})}
+				title={
+					<span className="text-[22px] font-semibold tracking-[-0.025em]">
+						{t("common.projects")}
+					</span>
+				}
+				description={
+					<Badge variant="subtle" className="mt-1">
+						{t("count.activeProjects", {
+							count: rows.length,
+							formatted: formatNumber(rows.length),
+						})}
+					</Badge>
+				}
 			/>
+
 			<SummaryStrip
 				items={[
 					{ label: t("metric.cost"), value: formatCost(summary.cost) },
@@ -162,154 +184,177 @@ export function ProjectsPage() {
 					},
 				]}
 			/>
-			<div className="mt-3">
-				<div className="relative">
-					<Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+
+			<div className="mt-4 flex flex-wrap items-center gap-2">
+				<div className="relative min-w-[220px] flex-1">
+					<Search className="pointer-events-none absolute left-3 top-2.5 size-3.5 text-muted-foreground" />
 					<Input
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("projects.search")}
-						className="pl-8 pr-8 text-[12px]"
+						className="pl-8.5 pr-8 text-[12.5px]"
 						data-search-input
 					/>
 					{query ? (
-						<button
-							type="button"
-							onClick={() => setQuery("")}
-							aria-label={t("common.clear")}
-							className="absolute right-2 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-						>
-							<X className="size-3.5" />
-						</button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<button
+									type="button"
+									onClick={() => setQuery("")}
+									aria-label={t("common.clear")}
+									className="absolute right-2 top-1.5 inline-flex size-5.5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+								>
+									<X className="size-3.5" />
+								</button>
+							</TooltipTrigger>
+							<TooltipContent>{t("common.clear")}</TooltipContent>
+						</Tooltip>
 					) : null}
+				</div>
+
+				<div className="flex items-center gap-1">
+					<Select value={sort.key} onValueChange={onSortKeyChange}>
+						<SelectTrigger
+							size="sm"
+							className="h-8.5 min-w-28 text-[12px]"
+							aria-label={t("common.sortBy")}
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent align="end">
+							<SelectItem value="cost">{t("metric.cost")}</SelectItem>
+							<SelectItem value="tokens">{t("metric.tokens")}</SelectItem>
+							<SelectItem value="sessions">{t("common.sessions")}</SelectItem>
+							<SelectItem value="requests">{t("metric.requests")}</SelectItem>
+							<SelectItem value="recent">{t("common.last")}</SelectItem>
+							<SelectItem value="name">{t("common.project")}</SelectItem>
+						</SelectContent>
+					</Select>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="subtle"
+								size="icon-sm"
+								onClick={toggleSortDirection}
+								aria-label={
+									sort.direction === "asc"
+										? t("common.ascending")
+										: t("common.descending")
+								}
+							>
+								{sort.direction === "asc" ? (
+									<ArrowUp className="size-3.5" />
+								) : (
+									<ArrowDown className="size-3.5" />
+								)}
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>
+							{sort.direction === "asc"
+								? t("common.ascending")
+								: t("common.descending")}
+						</TooltipContent>
+					</Tooltip>
 				</div>
 			</div>
 
 			{isInitialLoading && (
-				<div className="mt-3 space-y-2">
+				<div className="mt-4 space-y-2">
 					{Array.from({ length: 8 }, (_, index) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: static placeholder list
-						<Skeleton key={index} className="h-12 rounded-md" />
+						<Skeleton key={index} className="h-14 rounded-xl" />
 					))}
 				</div>
 			)}
 			{projects.isError && (
-				<div className="mt-3 rounded-lg border border-destructive/30 bg-destructive-surface p-4 text-sm text-destructive">
+				<div className="mt-4 rounded-xl bg-destructive-surface p-4 text-sm text-destructive">
 					{t("error.usageLoad")} {projects.error.message}
 				</div>
 			)}
 			{!isInitialLoading && !projects.isError && rows.length === 0 && (
 				<EmptyState
-					className="mt-3"
+					className="mt-4"
 					title={t("empty.projectsInRange")}
 					description={t("empty.widenSearch")}
 				/>
 			)}
 			{!isInitialLoading && rows.length > 0 && (
-				<div className="mt-3 rounded-lg border bg-card px-2">
-					<Table>
-						<TableHeader>
-							<TableRow className="hover:bg-transparent">
-								<SortableHead
-									label={t("common.project")}
-									sortKey="name"
-									sort={sort}
-									onSort={onSort}
-									align="left"
-									className="px-0"
-								/>
-								<TableHead className="h-9 text-[11px]">
-									{t("common.harnesses")}
-								</TableHead>
-								<SortableHead
-									label={t("common.sessions")}
-									sortKey="sessions"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.requests")}
-									sortKey="requests"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.tokens")}
-									sortKey="tokens"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("metric.cost")}
-									sortKey="cost"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<SortableHead
-									label={t("common.last")}
-									sortKey="recent"
-									sort={sort}
-									onSort={onSort}
-								/>
-								<TableHead className="h-9 w-28 text-right text-[11px]">
-									{t("common.trend")}
-								</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{rows.map((row) => (
-								<TableRow key={row.cwd ?? row.name} className="text-[12px]">
-									<TableCell className="px-2 py-2">
-										<Link
-											to={sessionsPath(range, {
-												project: row.cwd ?? UNKNOWN_PROJECT_KEY,
-											})}
-											className="block max-w-72 truncate font-medium hover:underline"
-										>
+				<div className="mt-5">
+					<div className="hidden grid-cols-[minmax(200px,1.5fr)_110px_76px_76px_88px_130px_72px_96px] items-center gap-3 border-b border-border-subtle pb-2 text-[11px] font-medium text-muted-foreground lg:grid">
+						<span>{t("common.project")}</span>
+						<span>{t("common.harnesses")}</span>
+						<span className="text-right">{t("common.sessions")}</span>
+						<span className="text-right">{t("metric.requests")}</span>
+						<span className="text-right">{t("metric.tokens")}</span>
+						<span className="text-right">{t("metric.cost")}</span>
+						<span className="text-right">{t("common.last")}</span>
+						<span className="text-right">{t("common.trend")}</span>
+					</div>
+					<div className="-mx-3 mt-1 space-y-0.5">
+						{rows.map((row) => {
+							const shareWidth =
+								row.totals.costUsd > 0
+									? Math.max(3, (row.totals.costUsd / maxCost) * 100)
+									: 0;
+							return (
+								<Link
+									key={row.cwd ?? row.name}
+									to={sessionsPath(range, {
+										project: row.cwd ?? UNKNOWN_PROJECT_KEY,
+									})}
+									className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2.5 text-[12.5px] transition-colors hover:bg-hover/65 lg:grid-cols-[minmax(200px,1.5fr)_110px_76px_76px_88px_130px_72px_96px]"
+								>
+									<div className="min-w-0">
+										<div className="truncate font-medium text-foreground">
 											{localizeLabel(t, row.name)}
-										</Link>
-										<span className="block max-w-72 truncate font-mono text-[10px] text-muted-foreground">
-											{row.cwd}
-										</span>
-									</TableCell>
-									<TableCell className="py-2 text-[10px] text-muted-foreground">
-										<div className="flex flex-wrap items-center gap-2">
-											{row.harnesses.map((harness) => (
-												<span
-													key={harness}
-													className="inline-flex items-center gap-1"
-												>
-													<HarnessDot harness={harness} />
-													<span>{HARNESS_LABELS[harness]}</span>
-												</span>
-											))}
 										</div>
-									</TableCell>
-									<TableCell className="py-2 text-right tabular">
+										{row.cwd ? (
+											<div className="truncate font-mono text-[10.5px] text-muted-foreground">
+												{row.cwd}
+											</div>
+										) : null}
+									</div>
+
+									<div className="hidden lg:flex lg:items-center">
+										<HarnessDotCluster harnesses={row.harnesses} />
+									</div>
+
+									<span className="hidden text-right text-[12px] tabular lg:block">
 										{formatNumber(row.totals.sessions)}
-									</TableCell>
-									<TableCell className="py-2 text-right tabular">
+									</span>
+									<span className="hidden text-right text-[12px] tabular lg:block">
 										{formatNumber(row.totals.requests)}
-									</TableCell>
-									<TableCell className="py-2 text-right tabular">
+									</span>
+									<span className="hidden text-right text-[12px] tabular lg:block">
 										{formatTokens(totalTokens(row.totals))}
-									</TableCell>
-									<TableCell className="py-2 text-right tabular">
-										{formatCost(row.totals.costUsd)}
-									</TableCell>
-									<TableCell className="py-2 text-right text-[11px] text-muted-foreground">
+									</span>
+
+									<div className="text-right">
+										<div className="text-[12.5px] font-medium tabular">
+											{formatCost(row.totals.costUsd)}
+										</div>
+										<div className="ml-auto mt-1 h-1 w-24 overflow-hidden rounded-full bg-muted/90 max-lg:hidden">
+											<div
+												className="h-full rounded-full bg-chart-1/80 transition-[width] duration-300"
+												style={{ width: `${shareWidth}%` }}
+											/>
+										</div>
+										<div className="text-[10.5px] text-muted-foreground tabular lg:hidden">
+											{formatTokens(totalTokens(row.totals))}
+										</div>
+									</div>
+
+									<span className="hidden text-right text-[11px] text-muted-foreground lg:block">
 										{formatRelativeTime(row.lastActivityAt)}
-									</TableCell>
-									<TableCell className="py-2 pr-2 text-right">
-										<Sparkline
-											values={row.sparkline}
-											className="ml-auto h-5 w-24"
-										/>
-									</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
+									</span>
+									<div className="hidden justify-end lg:flex">
+										<Sparkline values={row.sparkline} className="h-5 w-24" />
+									</div>
+								</Link>
+							);
+						})}
+					</div>
 				</div>
 			)}
 		</PageContainer>

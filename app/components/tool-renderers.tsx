@@ -34,7 +34,13 @@ import { DiffViewer } from "~/components/code/diff-viewer";
 import { SearchMatchesViewer } from "~/components/code/search-matches-viewer";
 import { TerminalViewer } from "~/components/code/terminal-viewer";
 import { TodoChecklist } from "~/components/code/todo-checklist";
-import { formatLatency, formatNumber } from "~/lib/format";
+import {
+	formatCost,
+	formatLatency,
+	formatNumber,
+	formatTokens,
+	totalTokens,
+} from "~/lib/format";
 import { type TranslationKey, useT } from "~/lib/i18n";
 
 export const VERB_LABEL_KEYS: Partial<Record<ToolVerb, TranslationKey>> = {
@@ -122,6 +128,45 @@ export interface ResolvedOperation {
 	todos?: ToolTodoItem[];
 	subagent?: ToolSubagentRef;
 	subagentHref?: string;
+	matchedChild?: LinkedSessionSummary;
+}
+
+function normalizeForDisplayCompare(value: string): string {
+	return value
+		.replace(/\\/gu, "/")
+		.replace(/\/+$/u, "")
+		.replace(/^\/Users\/[^/]+(?=\/|$)/u, "~")
+		.replace(/^\/home\/[^/]+(?=\/|$)/u, "~");
+}
+
+export function formatDisplayPath(
+	rawPath: string,
+	sessionCwd?: string | null,
+): string {
+	if (!rawPath) return rawPath;
+	const normalized = normalizeForDisplayCompare(rawPath);
+	if (sessionCwd) {
+		const normalizedCwd = normalizeForDisplayCompare(sessionCwd);
+		if (normalizedCwd && normalized === normalizedCwd) {
+			return ".";
+		}
+		if (normalizedCwd && normalized.startsWith(`${normalizedCwd}/`)) {
+			return normalized.slice(normalizedCwd.length + 1);
+		}
+	}
+	return normalized;
+}
+
+export function formatCompactSubagentTitle(
+	title: string,
+	role?: string | null,
+): string {
+	if (!title) return title;
+	const stripped = title.replace(/^(?:Subagent|Review)\s*:\s*/iu, "").trim();
+	if (role && stripped.toLowerCase() === role.toLowerCase()) {
+		return role;
+	}
+	return stripped || title;
 }
 
 export function fallbackOperation(call: DetailItem): ToolOperation {
@@ -332,32 +377,44 @@ function fallbackTodosFromInput(
 	return items.length > 0 ? items : undefined;
 }
 
-function resolveSubagentHref(
+function resolveMatchedChild(
 	subagent: ToolSubagentRef | undefined,
 	op: ToolOperation,
-	harness?: HarnessName,
 	childSessions?: LinkedSessionSummary[],
+): LinkedSessionSummary | undefined {
+	if (!childSessions?.length) return undefined;
+	if (subagent?.sessionId) {
+		const exact = childSessions.find(
+			(child) => child.sessionId === subagent.sessionId,
+		);
+		if (exact) return exact;
+	}
+	if (op.verb !== "subagent") return undefined;
+	const target = op.target.trim();
+	if (!target) return undefined;
+	const byId = childSessions.find((child) => child.sessionId === target);
+	if (byId) return byId;
+	const titleMatches = childSessions.filter(
+		(child) => child.title === target || child.subagentRole === target,
+	);
+	if (titleMatches.length === 1) return titleMatches[0];
+	return undefined;
+}
+
+function resolveSubagentHref(
+	subagent: ToolSubagentRef | undefined,
+	matchedChild: LinkedSessionSummary | undefined,
+	harness?: HarnessName,
 ): string | undefined {
+	if (matchedChild) {
+		return `/sessions/${matchedChild.harness}/${encodeURIComponent(matchedChild.sessionId)}`;
+	}
 	if (subagent?.sessionId) {
 		const targetHarness = subagent.harness ?? harness;
 		if (targetHarness) {
 			return `/sessions/${targetHarness}/${encodeURIComponent(subagent.sessionId)}`;
 		}
 		return `/sessions/${encodeURIComponent(subagent.sessionId)}`;
-	}
-	if (op.verb !== "subagent" || !childSessions?.length) return undefined;
-	const target = op.target.trim();
-	if (!target) return undefined;
-	const byId = childSessions.find((child) => child.sessionId === target);
-	if (byId) {
-		return `/sessions/${byId.harness}/${encodeURIComponent(byId.sessionId)}`;
-	}
-	const titleMatches = childSessions.filter(
-		(child) => child.title === target || child.subagentRole === target,
-	);
-	if (titleMatches.length === 1 && titleMatches[0]) {
-		const match = titleMatches[0];
-		return `/sessions/${match.harness}/${encodeURIComponent(match.sessionId)}`;
 	}
 	return undefined;
 }
@@ -415,12 +472,8 @@ export function resolveOperation(
 		}
 	}
 
-	const subagentHref = resolveSubagentHref(
-		subagent,
-		op,
-		harness,
-		childSessions,
-	);
+	const matchedChild = resolveMatchedChild(subagent, op, childSessions);
+	const subagentHref = resolveSubagentHref(subagent, matchedChild, harness);
 	const outputPreview = op.outputPreview ?? outputText ?? undefined;
 	const todos =
 		op.todos ??
@@ -445,50 +498,93 @@ export function resolveOperation(
 		todos,
 		subagent,
 		subagentHref,
+		matchedChild,
 	};
 }
 
 export function ToolRowLine({
 	resolved,
 	durationMs,
+	sessionCwd,
 }: {
 	resolved: ResolvedOperation;
 	durationMs?: number | null;
+	sessionCwd?: string | null;
 }) {
 	const t = useT();
-	const { op, detailKind, lineRange, diff, exitCode, subagent } = resolved;
+	const {
+		op,
+		detailKind,
+		filePath,
+		lineRange,
+		diff,
+		exitCode,
+		subagent,
+		matchedChild,
+	} = resolved;
 	const labelKey = VERB_LABEL_KEYS[op.verb];
 	const actionLabel = labelKey ? t(labelKey) : op.rawName;
 	const isFile = FILE_VERBS.has(op.verb);
 	const hasDuration = Boolean(durationMs && durationMs > 0);
+	const subagentRole =
+		detailKind === "subagent"
+			? (matchedChild?.subagentRole ??
+				matchedChild?.subagentType ??
+				subagent?.role ??
+				subagent?.type)
+			: undefined;
+	const rawTarget =
+		detailKind === "subagent"
+			? (matchedChild?.title ?? subagent?.title ?? subagent?.role ?? op.target)
+			: isFile && filePath
+				? filePath
+				: op.target;
 	const displayTarget =
 		detailKind === "subagent"
-			? (subagent?.title ?? subagent?.role ?? op.target)
-			: op.target;
+			? formatCompactSubagentTitle(rawTarget, subagentRole)
+			: isFile
+				? formatDisplayPath(rawTarget, sessionCwd)
+				: rawTarget;
+	const showTargetText =
+		Boolean(displayTarget) &&
+		!(
+			detailKind === "subagent" &&
+			subagentRole &&
+			displayTarget.toLowerCase() === subagentRole.toLowerCase()
+		);
+	const displayMeta =
+		op.meta && detailKind !== "file_read"
+			? formatDisplayPath(op.meta, sessionCwd)
+			: op.meta;
 
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-[12px]">
 			<IconForVerb verb={op.verb} />
 			<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
-			{displayTarget ? (
+			{subagentRole ? (
+				<span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+					{subagentRole}
+				</span>
+			) : null}
+			{showTargetText ? (
 				<span
 					className={
 						isFile
 							? "min-w-0 truncate text-foreground/90 underline decoration-border/70 underline-offset-2"
 							: "min-w-0 truncate font-mono text-[11px] text-foreground/85"
 					}
-					title={op.fullTarget ?? displayTarget}
+					title={op.fullTarget ?? filePath ?? rawTarget}
 				>
 					{displayTarget}
 				</span>
 			) : null}
 			{detailKind === "file_read" && lineRange ? (
-				<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+				<span className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
 					{lineRange}
 				</span>
-			) : op.meta && detailKind !== "file_read" ? (
+			) : displayMeta && detailKind !== "file_read" ? (
 				<span className="shrink-0 truncate font-mono text-[11px] text-muted-foreground/75">
-					{op.meta}
+					{displayMeta}
 				</span>
 			) : null}
 			{(detailKind === "file_edit" || detailKind === "file_write") && diff ? (
@@ -501,23 +597,31 @@ export function ToolRowLine({
 					) : null}
 				</span>
 			) : null}
-			<span className="ml-auto flex shrink-0 items-center gap-1.5">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
+				{matchedChild ? (
+					<span className="hidden items-center gap-1.5 text-[10px] text-muted-foreground tabular sm:inline-flex">
+						<span>{formatTokens(totalTokens(matchedChild.totals))}</span>
+						{matchedChild.totals.costUsd > 0 ? (
+							<span>{formatCost(matchedChild.totals.costUsd)}</span>
+						) : null}
+					</span>
+				) : null}
 				{hasDuration ? (
 					<span className="font-mono text-[10px] text-muted-foreground/75 tabular">
 						{formatLatency(durationMs)}
 					</span>
 				) : null}
 				{op.errorBadge ? (
-					<span className="rounded bg-destructive/15 px-1.5 py-0.5 font-mono text-[10px] text-destructive">
+					<span className="rounded-md bg-destructive-surface px-1.5 py-0.5 font-mono text-[10px] text-destructive">
 						{op.errorBadge}
 					</span>
 				) : detailKind === "command" && exitCode !== undefined ? (
 					<span
 						className={cn(
-							"rounded px-1.5 py-0.5 font-mono text-[10px] tabular",
+							"rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular",
 							exitCode === 0
-								? "bg-muted text-muted-foreground"
-								: "bg-destructive/15 text-destructive",
+								? "bg-surface text-muted-foreground"
+								: "bg-destructive-surface text-destructive",
 						)}
 					>
 						{t("tool.exitCode", { code: exitCode })}
@@ -532,14 +636,16 @@ export function ToolPayloadDrawer({
 	inputText,
 	outputText,
 	maxHeightClass = "max-h-56",
+	variant = "contained",
 }: {
 	inputText: string | null;
 	outputText: string | null;
 	maxHeightClass?: string | null;
+	variant?: "contained" | "flush";
 }) {
 	const t = useT();
 	return (
-		<div className="space-y-2">
+		<div className="space-y-3">
 			{inputText ? (
 				<div>
 					<div className="mb-1 text-[10px] font-medium text-muted-foreground/80">
@@ -551,6 +657,7 @@ export function ToolPayloadDrawer({
 						showLineNumbers={false}
 						stripPrefixes={false}
 						maxHeightClass={maxHeightClass}
+						variant={variant}
 					/>
 				</div>
 			) : null}
@@ -565,6 +672,7 @@ export function ToolPayloadDrawer({
 						showLineNumbers={false}
 						stripPrefixes={false}
 						maxHeightClass={maxHeightClass}
+						variant={variant}
 					/>
 				</div>
 			) : null}
@@ -576,10 +684,18 @@ export function StructuredOpBody({
 	resolved,
 	allowSplitDiff = false,
 	maxHeightClass = "max-h-64",
+	variant = "contained",
+	hideViewerHeader = false,
+	diffMode,
+	onDiffModeChange,
 }: {
 	resolved: ResolvedOperation;
 	allowSplitDiff?: boolean;
 	maxHeightClass?: string | null;
+	variant?: "contained" | "flush";
+	hideViewerHeader?: boolean;
+	diffMode?: "unified" | "split";
+	onDiffModeChange?: (mode: "unified" | "split") => void;
 }) {
 	const t = useT();
 	const {
@@ -601,6 +717,7 @@ export function StructuredOpBody({
 		todos,
 		subagent,
 		subagentHref,
+		matchedChild,
 	} = resolved;
 
 	if (detailKind === "file_read") {
@@ -619,6 +736,8 @@ export function StructuredOpBody({
 				startLine={startLine}
 				lineRange={lineRange}
 				showHeader
+				hideHeader={hideViewerHeader}
+				variant={variant}
 				maxHeightClass={maxHeightClass}
 			/>
 		) : (
@@ -629,7 +748,7 @@ export function StructuredOpBody({
 					</span>
 				) : null}
 				{lineRange ? (
-					<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+					<span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
 						{lineRange}
 					</span>
 				) : null}
@@ -649,6 +768,10 @@ export function StructuredOpBody({
 					filePath={filePath}
 					language={language}
 					allowSplit={allowSplitDiff}
+					mode={diffMode}
+					onModeChange={onDiffModeChange}
+					hideHeader={hideViewerHeader}
+					variant={variant}
 					maxHeightClass={maxHeightClass}
 				/>
 			);
@@ -660,6 +783,8 @@ export function StructuredOpBody({
 					filePath={filePath}
 					language={language}
 					showHeader
+					hideHeader={hideViewerHeader}
+					variant={variant}
 					maxHeightClass={maxHeightClass}
 				/>
 			);
@@ -672,6 +797,7 @@ export function StructuredOpBody({
 					language="plain"
 					showLineNumbers={false}
 					stripPrefixes={false}
+					variant={variant}
 					maxHeightClass={maxHeightClass}
 				/>
 			);
@@ -691,6 +817,7 @@ export function StructuredOpBody({
 				exitCode={exitCode}
 				commandKind={op.commandKind}
 				output={outputPreview}
+				variant={variant}
 				maxHeightClass={maxHeightClass}
 			/>
 		);
@@ -704,40 +831,52 @@ export function StructuredOpBody({
 				query={query}
 				scope={scope}
 				matchSummary={matchSummary}
+				variant={variant}
 				maxHeightClass={maxHeightClass}
 			/>
 		);
 	}
 
 	if (detailKind === "todo" && todos && todos.length > 0) {
-		return <TodoChecklist items={todos} />;
+		return <TodoChecklist items={todos} variant={variant} />;
 	}
 
 	if (detailKind === "subagent") {
+		const displayRole = matchedChild?.subagentRole ?? subagent?.role;
+		const displayType = matchedChild?.subagentType ?? subagent?.type;
+		const displayTitle = matchedChild?.title ?? subagent?.title;
 		return (
-			<div className="space-y-2">
+			<div className="space-y-2.5">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-						{subagent?.role ? (
-							<span className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
-								{subagent.role}
+						{displayRole ? (
+							<span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground">
+								{displayRole}
 							</span>
 						) : null}
-						{subagent?.type ? (
-							<span className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-								{subagent.type}
+						{displayType ? (
+							<span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+								{displayType}
 							</span>
 						) : null}
-						{subagent?.title ? (
+						{displayTitle ? (
 							<span className="font-medium text-foreground">
-								{subagent.title}
+								{displayTitle}
+							</span>
+						) : null}
+						{matchedChild ? (
+							<span className="flex items-center gap-2 text-[10.5px] text-muted-foreground tabular">
+								<span>{formatTokens(totalTokens(matchedChild.totals))}</span>
+								{matchedChild.totals.costUsd > 0 ? (
+									<span>{formatCost(matchedChild.totals.costUsd)}</span>
+								) : null}
 							</span>
 						) : null}
 					</div>
 					{subagentHref ? (
 						<Link
 							to={subagentHref}
-							className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-secondary/70 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary"
+							className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-hover"
 						>
 							<span>{t("session.openSubagent")}</span>
 							<ArrowUpRight className="size-3" />
@@ -754,6 +893,7 @@ export function StructuredOpBody({
 							language="markdown"
 							showLineNumbers={false}
 							stripPrefixes={false}
+							variant={variant}
 							maxHeightClass={maxHeightClass}
 						/>
 					</div>
@@ -764,6 +904,7 @@ export function StructuredOpBody({
 						language="markdown"
 						showLineNumbers={false}
 						stripPrefixes={false}
+						variant={variant}
 						maxHeightClass={maxHeightClass}
 					/>
 				) : null}
@@ -778,6 +919,7 @@ export function StructuredOpBody({
 				language={language ?? "plain"}
 				showLineNumbers={false}
 				stripPrefixes={false}
+				variant={variant}
 				maxHeightClass={maxHeightClass}
 			/>
 		);

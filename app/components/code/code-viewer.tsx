@@ -20,6 +20,8 @@ export function CodeViewer({
 	stripPrefixes = true,
 	maxHeightClass = "max-h-72",
 	showHeader = false,
+	hideHeader = false,
+	variant = "contained",
 	className,
 }: {
 	code: string;
@@ -31,6 +33,8 @@ export function CodeViewer({
 	stripPrefixes?: boolean;
 	maxHeightClass?: string | null;
 	showHeader?: boolean;
+	hideHeader?: boolean;
+	variant?: "contained" | "flush";
 	className?: string;
 }) {
 	const t = useT();
@@ -72,7 +76,7 @@ export function CodeViewer({
 				<pre
 					className={cn(
 						prismClass,
-						"m-0 min-w-full w-max py-2 font-mono text-[11.5px] leading-[1.55]",
+						"m-0 min-w-full w-max py-2.5 font-mono text-[11.5px] leading-[1.55]",
 					)}
 					style={style}
 				>
@@ -128,15 +132,24 @@ export function CodeViewer({
 		</Highlight>
 	);
 
+	const isFlush = variant === "flush";
+
 	return (
 		<div
 			className={cn(
-				"overflow-hidden rounded-md border border-border/70 bg-surface/65",
+				isFlush
+					? "overflow-hidden bg-transparent"
+					: "overflow-hidden rounded-xl bg-surface/70",
 				className,
 			)}
 		>
-			{showHeader ? (
-				<div className="flex items-center justify-between gap-2 border-b border-border/60 bg-card/70 px-2.5 py-1.5 text-[11px]">
+			{showHeader && !hideHeader ? (
+				<div
+					className={cn(
+						"flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]",
+						isFlush ? "border-b border-border-subtle" : "bg-surface",
+					)}
+				>
 					<div className="flex min-w-0 items-center gap-2">
 						{filePath ? (
 							<span
@@ -147,14 +160,14 @@ export function CodeViewer({
 							</span>
 						) : null}
 						{lineRange ? (
-							<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
+							<span className="shrink-0 rounded-md bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular">
 								{lineRange}
 							</span>
 						) : null}
 					</div>
 					<div className="flex shrink-0 items-center gap-1.5">
 						{resolvedLanguage !== "plain" ? (
-							<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+							<span className="rounded-md bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
 								{resolvedLanguage}
 							</span>
 						) : null}
@@ -167,7 +180,7 @@ export function CodeViewer({
 					{body}
 				</ScrollArea>
 			) : (
-				<ScrollArea overflow="x">{body}</ScrollArea>
+				<div className="w-full overflow-x-auto">{body}</div>
 			)}
 		</div>
 	);

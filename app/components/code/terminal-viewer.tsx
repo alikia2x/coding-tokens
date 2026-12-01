@@ -13,6 +13,7 @@ export function TerminalViewer({
 	commandKind,
 	output,
 	maxHeightClass = "max-h-64",
+	variant = "contained",
 	className,
 }: {
 	command?: string;
@@ -21,37 +22,46 @@ export function TerminalViewer({
 	commandKind?: ToolCommandKind;
 	output?: string;
 	maxHeightClass?: string | null;
+	variant?: "contained" | "flush";
 	className?: string;
 }) {
 	const t = useT();
 	const cleanOutput = output ? stripAnsiCodes(output) : undefined;
+	const isFlush = variant === "flush";
 
 	return (
 		<div
 			className={cn(
-				"overflow-hidden rounded-md border border-border/70 bg-surface/65",
+				isFlush
+					? "overflow-hidden bg-transparent"
+					: "overflow-hidden rounded-xl bg-surface/70",
 				className,
 			)}
 		>
 			{command ? (
-				<div className="flex items-start justify-between gap-2 border-b border-border/60 bg-card/70 px-2.5 py-2 font-mono text-[11px]">
+				<div
+					className={cn(
+						"flex items-start justify-between gap-2 px-3 py-2 font-mono text-[11px]",
+						isFlush ? "border-b border-border-subtle" : "bg-surface",
+					)}
+				>
 					<div className="flex min-w-0 flex-1 items-start gap-2">
 						<Terminal className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
 						<span className="break-all text-foreground">{command}</span>
 					</div>
 					<div className="flex shrink-0 items-center gap-1.5">
 						{commandKind && commandKind !== "shell" ? (
-							<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+							<span className="rounded-md bg-background/75 px-1.5 py-0.5 text-[10px] text-muted-foreground">
 								{commandKind}
 							</span>
 						) : null}
 						{exitCode !== undefined ? (
 							<span
 								className={cn(
-									"rounded px-1.5 py-0.5 text-[10px] tabular",
+									"rounded-md px-1.5 py-0.5 text-[10px] tabular",
 									exitCode === 0
-										? "bg-muted text-muted-foreground"
-										: "bg-destructive/15 text-destructive",
+										? "bg-background/75 text-muted-foreground"
+										: "bg-destructive-surface text-destructive",
 								)}
 							>
 								{t("tool.exitCode", { code: exitCode })}
@@ -62,7 +72,7 @@ export function TerminalViewer({
 				</div>
 			) : null}
 			{cwd ? (
-				<div className="border-b border-border/40 bg-card/40 px-2.5 py-1 font-mono text-[10px] text-muted-foreground">
+				<div className="px-3 py-1 font-mono text-[10px] text-muted-foreground">
 					{t("tool.cwd")} {cwd}
 				</div>
 			) : null}

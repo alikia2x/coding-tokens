@@ -35,8 +35,8 @@ import { useT } from "~/lib/i18n";
 
 export type UsageMetric = "tokens" | "cost";
 
-const CHART_MARGIN = { top: 4, right: 24, left: 0, bottom: 0 };
-const TOOLTIP_CURSOR = { fill: "var(--hover)", fillOpacity: 0.7 };
+const CHART_MARGIN = { top: 8, right: 12, left: 0, bottom: 0 };
+const TOOLTIP_CURSOR = { fill: "var(--hover)", fillOpacity: 0.65, radius: 4 };
 
 const tokenSeries = [
 	{ key: "inputTokens", label: "metric.input", color: tokenColors.input },
@@ -97,12 +97,14 @@ function TokenTooltip({
 	if (!active || !data) return null;
 	const total = totalTokens(data);
 	return (
-		<div className="min-w-48 rounded-md border bg-popover px-3 py-2 text-popover-foreground shadow-md">
+		<div className="min-w-48 rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-md">
 			<div className="flex items-baseline justify-between gap-6">
-				<span className="text-[11px] font-medium">{data.tooltipLabel}</span>
-				<span className="tabular">{formatNumber(total)}</span>
+				<span className="text-[11.5px] font-semibold">{data.tooltipLabel}</span>
+				<span className="text-[12px] font-semibold tabular">
+					{formatNumber(total)}
+				</span>
 			</div>
-			<div className="mt-1.5 space-y-1">
+			<div className="mt-2 space-y-1">
 				{tokenSeries.map((series) => (
 					<div
 						key={series.key}
@@ -110,7 +112,7 @@ function TokenTooltip({
 					>
 						<span className="flex items-center gap-1.5 text-muted-foreground">
 							<span
-								className="size-2 rounded-[1px]"
+								className="size-2 rounded-full"
 								style={{ background: series.color }}
 							/>
 							{t(series.label)}
@@ -118,10 +120,12 @@ function TokenTooltip({
 						<span className="tabular">{formatNumber(data[series.key])}</span>
 					</div>
 				))}
-				<div className="flex items-center justify-between gap-4 border-t pt-1 text-[11px]">
-					<span className="text-muted-foreground">{t("metric.requests")}</span>
-					<span className="tabular">{formatNumber(data.requests)}</span>
-				</div>
+			</div>
+			<div className="mt-2 flex items-center justify-between gap-4 rounded-lg bg-surface/80 px-2 py-1 text-[11px]">
+				<span className="text-muted-foreground">{t("metric.requests")}</span>
+				<span className="font-medium tabular">
+					{formatNumber(data.requests)}
+				</span>
 			</div>
 		</div>
 	);
@@ -138,12 +142,14 @@ function CostTooltip({
 	const data = payload?.[0]?.payload;
 	if (!active || !data) return null;
 	return (
-		<div className="min-w-40 rounded-md border bg-popover px-3 py-2 text-popover-foreground shadow-md">
+		<div className="min-w-40 rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-md">
 			<div className="flex items-baseline justify-between gap-6">
-				<span className="text-[11px] font-medium">{data.tooltipLabel}</span>
-				<span className="tabular">{formatCost(data.costUsd)}</span>
+				<span className="text-[11.5px] font-semibold">{data.tooltipLabel}</span>
+				<span className="text-[12px] font-semibold tabular">
+					{formatCost(data.costUsd)}
+				</span>
 			</div>
-			<div className="mt-1 flex items-center justify-between gap-4 text-[11px]">
+			<div className="mt-1.5 flex items-center justify-between gap-4 text-[11px]">
 				<span className="text-muted-foreground">{t("metric.requests")}</span>
 				<span className="tabular">{formatNumber(data.requests)}</span>
 			</div>
@@ -188,45 +194,42 @@ export function UsageChart({
 
 	return (
 		<div className="flex h-full flex-col">
-			<div className="flex items-center justify-between gap-3">
-				<div>
-					<h2 className="text-[13px] font-semibold">
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex flex-wrap items-center gap-2">
+					<h2 className="text-[14px] font-semibold tracking-[-0.015em]">
 						{t("overview.usageOverTime")}
 					</h2>
-					<p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-						<span>
-							{t(metric === "tokens" ? "metric.tokens" : "metric.cost")}
-						</span>
-						{onUnitChange ? (
-							<DropdownMenu>
-								<DropdownMenuTrigger asChild>
-									<button
-										type="button"
-										className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+					{onUnitChange ? (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<button
+									type="button"
+									className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+								>
+									<span>{t(`chart.by.${unit}`)}</span>
+									<ChevronDown className="size-3 opacity-70" />
+								</button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="start" className="min-w-28">
+								{BUCKET_UNITS.map((option) => (
+									<DropdownMenuItem
+										key={option}
+										onSelect={() => onUnitChange(option)}
+										className="flex items-center justify-between gap-2 text-[12px]"
 									>
-										<span>{t(`chart.by.${unit}`)}</span>
-										<ChevronDown className="size-3 opacity-70" />
-									</button>
-								</DropdownMenuTrigger>
-								<DropdownMenuContent align="start" className="min-w-28">
-									{BUCKET_UNITS.map((option) => (
-										<DropdownMenuItem
-											key={option}
-											onSelect={() => onUnitChange(option)}
-											className="flex items-center justify-between gap-2 text-[12px]"
-										>
-											<span>{t(`chart.by.${option}`)}</span>
-											{option === unit ? (
-												<Check className="size-3.5 text-foreground" />
-											) : null}
-										</DropdownMenuItem>
-									))}
-								</DropdownMenuContent>
-							</DropdownMenu>
-						) : (
-							<span>{t(`chart.by.${unit}`)}</span>
-						)}
-					</p>
+										<span>{t(`chart.by.${option}`)}</span>
+										{option === unit ? (
+											<Check className="size-3.5 text-foreground" />
+										) : null}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : (
+						<span className="rounded-full bg-surface px-2.5 py-0.5 text-[11px] text-muted-foreground">
+							{t(`chart.by.${unit}`)}
+						</span>
+					)}
 				</div>
 				<ToggleGroup
 					type="single"
@@ -234,20 +237,19 @@ export function UsageChart({
 					onValueChange={(value) => {
 						if (value === "tokens" || value === "cost") onMetricChange(value);
 					}}
-					variant="outline"
 					size="sm"
-					className="h-7"
+					className="h-7.5"
 					aria-label={t("chart.metric")}
 				>
 					<ToggleGroupItem
 						value="tokens"
-						className="px-2.5 text-[11px] data-[state=on]:bg-foreground data-[state=on]:text-background"
+						className="h-6.5 px-2.5 text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
 					>
 						{t("metric.tokens")}
 					</ToggleGroupItem>
 					<ToggleGroupItem
 						value="cost"
-						className="px-2.5 text-[11px] data-[state=on]:bg-foreground data-[state=on]:text-background"
+						className="h-6.5 px-2.5 text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
 					>
 						{t("metric.cost")}
 					</ToggleGroupItem>
@@ -255,14 +257,18 @@ export function UsageChart({
 			</div>
 
 			{empty ? (
-				<div className="flex flex-1 items-center justify-center text-[12px] text-muted-foreground">
+				<div className="flex min-h-[260px] flex-1 items-center justify-center text-[12px] text-muted-foreground">
 					{t("empty.usage")}
 				</div>
 			) : (
-				<div className="mt-3 min-h-[270px] flex-1">
+				<div className="mt-4 min-h-[270px] flex-1">
 					<ResponsiveContainer width="100%" height="100%">
 						<BarChart data={data} margin={CHART_MARGIN}>
-							<CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+							<CartesianGrid
+								vertical={false}
+								stroke="var(--chart-grid)"
+								strokeDasharray="3 3"
+							/>
 							<XAxis
 								dataKey="key"
 								tickFormatter={(key: string) => labelByKey.get(key) ?? key}
@@ -296,7 +302,7 @@ export function UsageChart({
 										dataKey={series.key}
 										stackId="tokens"
 										fill={series.color}
-										radius={index === tokenSeries.length - 1 ? [2, 2, 0, 0] : 0}
+										radius={index === tokenSeries.length - 1 ? [4, 4, 0, 0] : 0}
 										isAnimationActive={false}
 										maxBarSize={28}
 									/>
@@ -305,7 +311,7 @@ export function UsageChart({
 								<Bar
 									dataKey="costUsd"
 									fill="var(--chart-1)"
-									radius={[2, 2, 0, 0]}
+									radius={[4, 4, 0, 0]}
 									isAnimationActive={false}
 									maxBarSize={28}
 								/>
@@ -316,14 +322,14 @@ export function UsageChart({
 			)}
 
 			{metric === "tokens" ? (
-				<div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+				<div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
 					{tokenSeries.map((series) => (
 						<span
 							key={series.key}
 							className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
 						>
 							<span
-								className="size-2 rounded-[1px]"
+								className="size-2 rounded-full"
 								style={{ background: series.color }}
 							/>
 							{t(series.label)}

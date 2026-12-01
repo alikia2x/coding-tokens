@@ -18,18 +18,18 @@ export function SessionRoleBadge({
 	return (
 		<span className="inline-flex items-center gap-1">
 			{isReview ? (
-				<Badge variant="outline" className="rounded text-[9px]">
+				<Badge variant="subtle" className="rounded-md px-1.5 py-0 text-[9.5px]">
 					{t("session.review")}
 				</Badge>
 			) : (
-				<Badge variant="outline" className="rounded text-[9px]">
+				<Badge variant="subtle" className="rounded-md px-1.5 py-0 text-[9.5px]">
 					{t("session.subagent")}
 				</Badge>
 			)}
 			{roleLabel ? (
 				<Badge
 					variant="secondary"
-					className="max-w-32 truncate rounded font-mono text-[9px]"
+					className="max-w-32 truncate rounded-md px-1.5 py-0 font-mono text-[9.5px]"
 					title={roleLabel}
 				>
 					{roleLabel}

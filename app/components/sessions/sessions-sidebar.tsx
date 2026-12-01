@@ -85,8 +85,8 @@ export function SessionsSidebar({
 					type="button"
 					onClick={() => onSelectHarness(null)}
 					className={cn(
-						"flex h-8 shrink-0 items-center gap-2 rounded px-2 text-left text-[12px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
-						!harness && "bg-muted text-foreground",
+						"flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
+						!harness && "bg-active-surface font-medium text-foreground",
 					)}
 				>
 					<span className="flex-1">{t("filters.allHarnesses")}</span>
@@ -98,8 +98,9 @@ export function SessionsSidebar({
 						type="button"
 						onClick={() => onSelectHarness(name)}
 						className={cn(
-							"flex h-8 shrink-0 items-center gap-2 rounded px-2 text-left text-[12px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
-							harness === name && "bg-muted text-foreground",
+							"flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
+							harness === name &&
+								"bg-active-surface font-medium text-foreground",
 						)}
 						title={info?.available ? undefined : t("harnesses.notInstalled")}
 					>
@@ -110,7 +111,7 @@ export function SessionsSidebar({
 				))}
 			</div>
 
-			<div className="mt-4 border-t pt-3">
+			<div className="mt-4 pt-3">
 				<div className="mb-2 px-2 text-[11px] font-medium text-muted-foreground">
 					{t("common.filters")}
 				</div>
@@ -204,7 +205,7 @@ export function SessionsSidebar({
 				</div>
 			</div>
 
-			<div className="mt-4 hidden border-t pt-3 lg:block">
+			<div className="mt-4 hidden pt-3 lg:block">
 				<div className="text-[11px] text-muted-foreground">
 					{t("count.sessions", {
 						count: totalFiltered,

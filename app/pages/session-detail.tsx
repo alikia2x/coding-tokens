@@ -8,27 +8,30 @@ import {
 	ChevronLeft,
 	FolderOpen,
 	GitBranch,
+	PanelLeftClose,
 	PanelLeftOpen,
+	PanelRightClose,
 	PanelRightOpen,
 	Search,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router";
+import { TopBarSlot } from "~/components/app-shell";
 import { EmptyState } from "~/components/empty-state";
-import { HarnessBadge } from "~/components/harness-badge";
+import { HarnessBadge, HarnessDot } from "~/components/harness-badge";
 import { PageContainer } from "~/components/page-container";
 import { SessionFindBar } from "~/components/session-find-bar";
 import { SessionRoleBadge } from "~/components/session-role-badge";
 import { SessionTurn } from "~/components/session-turn";
-import { SessionUsagePanel } from "~/components/session-usage-panel";
-import { DisplayPreferencesBar } from "~/components/sessions/display-preferences";
+import { SessionUsagePopover } from "~/components/session-usage-panel";
+import { DisplayPreferencesPopover } from "~/components/sessions/display-preferences";
 import { InspectorSidebar } from "~/components/sessions/inspector-sidebar";
 import {
 	SessionExportPopover,
 	type SingleExportOptions,
 } from "~/components/sessions/session-export-popover";
 import { SessionRail } from "~/components/sessions/session-rail";
-import { Badge } from "~/components/ui/badge";
+import { pairChainItems } from "~/components/tool-renderers";
 import { Button } from "~/components/ui/button";
 import {
 	Dialog,
@@ -43,10 +46,15 @@ import {
 } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Skeleton } from "~/components/ui/skeleton";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "~/components/ui/tooltip";
 import { api } from "~/lib/api";
 import {
 	formatCost,
-	formatDateTime,
 	formatNumber,
 	formatTokens,
 	totalTokens,
@@ -60,7 +68,11 @@ import {
 	useSessionDetail,
 } from "~/lib/queries";
 import { useSettings } from "~/lib/settings";
-import { type SessionDetailFilters, useAppStore } from "~/lib/store";
+import {
+	type InspectedTarget,
+	type SessionDetailFilters,
+	useAppStore,
+} from "~/lib/store";
 import { sessionsPath } from "~/lib/time-range";
 import { useSessionFind } from "~/lib/use-session-find";
 
@@ -135,20 +147,31 @@ function SubagentsPopover({
 
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
-			<PopoverTrigger asChild>
-				<Button variant="outline" size="sm" className="gap-1.5">
-					<GitBranch className="size-3.5 text-muted-foreground" />
-					<span>{t("session.subagents")}</span>
-					<Badge
-						variant="secondary"
-						className="rounded px-1.5 text-[10px] tabular"
-					>
-						{childSessions.length}
-					</Badge>
-				</Button>
-			</PopoverTrigger>
-			<PopoverContent align="end" className="w-96 p-2">
-				<div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<PopoverTrigger asChild>
+						<Button
+							variant={open ? "subtle" : "ghost"}
+							size="sm"
+							aria-label={t("session.subagents")}
+							aria-expanded={open}
+							className="h-7 gap-1.5 rounded-full px-2 text-muted-foreground hover:text-foreground"
+						>
+							<GitBranch className="size-3.5" />
+							<span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-foreground tabular">
+								{childSessions.length}
+							</span>
+						</Button>
+					</PopoverTrigger>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("session.subagents")}</TooltipContent>
+			</Tooltip>
+			<PopoverContent
+				align="end"
+				sideOffset={8}
+				className="w-96 rounded-xl p-2"
+			>
+				<div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
 					<span>{t("session.subagents")}</span>
 					<span className="tabular">
 						{t("count.subagents", {
@@ -157,8 +180,8 @@ function SubagentsPopover({
 						})}
 					</span>
 				</div>
-				<ScrollArea className="max-h-80">
-					<div className="divide-y divide-border/50">
+				<ScrollArea className="max-h-80" overflow="y">
+					<div className="space-y-0.5">
 						{childSessions.map((child) => {
 							const childTokens = totalTokens(child.totals);
 							return (
@@ -166,7 +189,7 @@ function SubagentsPopover({
 									key={child.key}
 									to={`/sessions/${child.harness}/${encodeURIComponent(child.sessionId)}`}
 									onClick={() => setOpen(false)}
-									className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-[12px] transition-colors hover:bg-hover/70"
+									className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-hover/70"
 								>
 									<div className="min-w-0 flex-1">
 										<div
@@ -296,12 +319,12 @@ export function SessionIdRedirect() {
 					{t("common.sessions")}
 				</Link>
 				<h1 className="mt-4 text-[16px] font-medium">{sessionId}</h1>
-				<div className="mt-4 divide-y rounded-lg border">
+				<div className="mt-4 space-y-1">
 					{matches.map((match) => (
 						<Link
 							key={match.key}
 							to={`/sessions/${match.harness}/${encodeURIComponent(match.sessionId)}`}
-							className="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
+							className="flex items-center justify-between gap-4 rounded-xl bg-surface/55 px-4 py-3 transition-colors hover:bg-hover/75"
 						>
 							<div className="min-w-0 flex-1">
 								<div className="truncate text-[13px] font-medium">
@@ -360,8 +383,15 @@ export function SessionDetailPage() {
 	const inspectorOpen = useAppStore(
 		(state) => state.sessionWorkspace.inspectorOpen,
 	);
+	const inspectorTab = useAppStore(
+		(state) => state.sessionWorkspace.inspectorTab,
+	);
+	const inspectedTarget = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget,
+	);
 	const toggleLeftSidebar = useAppStore((state) => state.toggleLeftSidebar);
 	const toggleInspector = useAppStore((state) => state.toggleInspector);
+	const openInspector = useAppStore((state) => state.openInspector);
 
 	const [exporting, setExporting] = useState(false);
 	const [exportedPath, setExportedPath] = useState<string | null>(null);
@@ -459,6 +489,80 @@ export function SessionDetailPage() {
 		},
 	);
 
+	const data = detail.data;
+	const summary = data?.summary;
+	const childSessions = data?.childSessions ?? [];
+	const isLive = Boolean(liveStream.isLive || summary?.isLive);
+
+	const visibleTurns = useMemo(
+		() => displayTurns.slice(0, turnWindow.limit),
+		[displayTurns, turnWindow.limit],
+	);
+
+	const inspectableSteps = useMemo<InspectedTarget[]>(() => {
+		if (!summary) return [];
+		const list: InspectedTarget[] = [];
+		for (const turn of displayTurns) {
+			const turnItems = itemsByTurn.get(turn.id) ?? [];
+			let pendingTools: DetailItem[] = [];
+			const flushTools = () => {
+				if (!pendingTools.length) return;
+				for (const pair of pairChainItems(pendingTools)) {
+					list.push({
+						kind: "tool",
+						id: pair.call.id,
+						harness: summary.harness,
+						call: pair.call,
+						result: pair.result,
+						operation: pair.operations[0],
+						childSessions,
+					});
+				}
+				pendingTools = [];
+			};
+			for (const item of turnItems) {
+				if (item.kind === "tool_call" || item.kind === "tool_result") {
+					pendingTools.push(item);
+					continue;
+				}
+				flushTools();
+				if (
+					(item.kind === "reasoning" ||
+						isSystemItem(item) ||
+						isOtherItem(item)) &&
+					item.text
+				) {
+					list.push({
+						kind: "item",
+						id: item.id,
+						harness: summary.harness,
+						item,
+					});
+				}
+			}
+			flushTools();
+		}
+		return list;
+	}, [summary, displayTurns, itemsByTurn, childSessions]);
+
+	const currentStepIndex = inspectedTarget
+		? inspectableSteps.findIndex((step) => step.id === inspectedTarget.id)
+		: -1;
+	const canStepPrev = currentStepIndex > 0;
+	const canStepNext =
+		currentStepIndex >= 0 && currentStepIndex < inspectableSteps.length - 1;
+	const stepPositionLabel =
+		currentStepIndex >= 0
+			? `${currentStepIndex + 1} / ${inspectableSteps.length}`
+			: null;
+
+	const handleStepInspect = (delta: -1 | 1) => {
+		if (currentStepIndex < 0) return;
+		const next = inspectableSteps[currentStepIndex + delta];
+		if (!next) return;
+		openInspector(next, inspectorTab);
+	};
+
 	async function exportMarkdown(options: SingleExportOptions): Promise<void> {
 		setExporting(true);
 		setExportError(null);
@@ -501,236 +605,285 @@ export function SessionDetailPage() {
 		}
 	}
 
-	const data = detail.data;
-	const summary = data?.summary;
-	const childSessions = data?.childSessions ?? [];
-	const isLive = Boolean(liveStream.isLive || summary?.isLive);
+	const headerLeft = (
+		<div className="flex min-w-0 flex-1 items-center gap-1.5">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						onClick={toggleLeftSidebar}
+						aria-label={
+							leftSidebarOpen
+								? t("workspace.collapseSessionList")
+								: t("workspace.expandSessionList")
+						}
+						className="shrink-0 text-muted-foreground hover:text-foreground"
+					>
+						{leftSidebarOpen ? (
+							<PanelLeftClose className="size-3.5" />
+						) : (
+							<PanelLeftOpen className="size-3.5" />
+						)}
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">
+					{leftSidebarOpen
+						? t("workspace.collapseSessionList")
+						: t("workspace.expandSessionList")}
+				</TooltipContent>
+			</Tooltip>
+
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						asChild
+						className="shrink-0 text-muted-foreground hover:text-foreground"
+					>
+						<Link to={backToSessionsPath} aria-label={t("nav.backToSessions")}>
+							<ChevronLeft className="size-3.5" />
+						</Link>
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("nav.backToSessions")}</TooltipContent>
+			</Tooltip>
+
+			{summary ? (
+				<div className="flex min-w-0 flex-1 items-center gap-2">
+					<HarnessDot harness={summary.harness} />
+					<span className="hidden max-w-[140px] shrink-0 truncate text-[12px] text-muted-foreground md:inline">
+						{localizeLabel(t, summary.projectName)}
+					</span>
+					<span className="hidden text-muted-foreground/40 md:inline">/</span>
+					<h1
+						className="min-w-0 truncate text-[13px] font-medium text-foreground"
+						title={summary.title}
+					>
+						{localizeLabel(t, summary.title)}
+					</h1>
+					{isLive ? (
+						<span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-surface px-2 py-0.5 text-[10px] font-medium text-success">
+							<span className="size-1.5 animate-pulse rounded-full bg-success" />
+							<span>{t("session.live")}</span>
+						</span>
+					) : null}
+					<SessionRoleBadge
+						isReview={summary.isReview}
+						isSubagent={summary.isSubagent}
+						subagentRole={summary.subagentRole}
+						subagentType={summary.subagentType}
+					/>
+					{data?.parentSession ? (
+						<Link
+							to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
+							className="inline-flex max-w-44 shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[10.5px] text-foreground/90 transition-colors hover:bg-hover"
+							title={data.parentSession.title}
+						>
+							<ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
+							<span className="hidden shrink-0 text-muted-foreground sm:inline">
+								{t("session.parentShort")}
+							</span>
+							<span className="truncate font-medium">
+								{localizeLabel(t, data.parentSession.title)}
+							</span>
+						</Link>
+					) : null}
+				</div>
+			) : null}
+		</div>
+	);
+
+	const headerRight = (
+		<div className="flex shrink-0 items-center gap-1">
+			{data && summary ? (
+				<SessionUsagePopover
+					summary={summary}
+					stats={data.stats}
+					turns={data.turns}
+					subagentTotals={data.subagentTotals}
+					combinedTotals={data.combinedTotals}
+					subagentCount={childSessions.length}
+				/>
+			) : null}
+			{childSessions.length > 0 ? (
+				<SubagentsPopover childSessions={childSessions} />
+			) : null}
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant={find.open ? "subtle" : "ghost"}
+						size="icon-sm"
+						onClick={find.toggle}
+						aria-pressed={find.open}
+						aria-label={t("common.find")}
+						className="text-muted-foreground hover:text-foreground"
+					>
+						<Search className="size-4" />
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("common.find")}</TooltipContent>
+			</Tooltip>
+			{data && data.items.length > 0 ? (
+				<DisplayPreferencesPopover counts={counts} />
+			) : null}
+			<SessionExportPopover
+				defaultDetailLevel={settings.defaultDetailLevel}
+				exporting={exporting}
+				iconOnly
+				onExport={exportMarkdown}
+			/>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						variant={inspectorOpen ? "subtle" : "ghost"}
+						size="icon-sm"
+						onClick={toggleInspector}
+						aria-pressed={inspectorOpen}
+						aria-label={t("workspace.toggleInspector")}
+						className="text-muted-foreground hover:text-foreground"
+					>
+						{inspectorOpen ? (
+							<PanelRightClose className="size-4" />
+						) : (
+							<PanelRightOpen className="size-4" />
+						)}
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">
+					{t("workspace.toggleInspector")}
+				</TooltipContent>
+			</Tooltip>
+		</div>
+	);
 
 	return (
-		<div className="flex h-full min-h-0 w-full overflow-hidden">
-			<SessionRail activeHarness={harness} activeSessionId={sessionId} />
+		<TooltipProvider delayDuration={250}>
+			<div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
+				<TopBarSlot
+					left={headerLeft}
+					right={headerRight}
+					hideDefaultLeft
+					hideDefaultRight
+					fallbackClassName="border-b border-border-subtle bg-background"
+				/>
 
-			<div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background/95 px-4 py-2 backdrop-blur-xs sm:px-6">
-					<div className="flex min-w-0 items-center gap-2">
-						{!leftSidebarOpen ? (
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								onClick={toggleLeftSidebar}
-								aria-label={t("workspace.expandSessionList")}
-								title={t("workspace.expandSessionList")}
-								className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-							>
-								<PanelLeftOpen className="size-3.5" />
-							</Button>
-						) : null}
-						<Link
-							to={backToSessionsPath}
-							className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-						>
-							<ChevronLeft className="size-3.5" />
-							<span>{t("common.sessions")}</span>
-						</Link>
-						{summary ? (
-							<div className="hidden min-w-0 items-center gap-2 sm:flex">
-								<HarnessBadge harness={summary.harness} />
-								{isLive ? (
-									<span className="inline-flex items-center gap-1 rounded border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success">
-										<span className="size-1.5 animate-pulse rounded-full bg-success" />
-										<span>{t("session.live")}</span>
-									</span>
-								) : null}
-							</div>
-						) : null}
-					</div>
+				<div className="flex min-h-0 flex-1 overflow-hidden">
+					<SessionRail
+						activeHarness={harness}
+						activeSessionId={sessionId}
+						activeChildSessions={childSessions}
+					/>
 
-					<div className="flex shrink-0 items-center gap-1.5">
-						{childSessions.length > 0 ? (
-							<SubagentsPopover childSessions={childSessions} />
-						) : null}
-						<Button
-							variant={find.open ? "secondary" : "outline"}
-							size="sm"
-							onClick={find.toggle}
-							aria-pressed={find.open}
-						>
-							<Search />
-							<span className="hidden sm:inline">{t("common.find")}</span>
-						</Button>
-						<SessionExportPopover
-							defaultDetailLevel={settings.defaultDetailLevel}
-							exporting={exporting}
-							onExport={exportMarkdown}
-						/>
-						<Button
-							variant={inspectorOpen ? "secondary" : "outline"}
-							size="sm"
-							onClick={toggleInspector}
-							aria-pressed={inspectorOpen}
-							aria-label={t("workspace.toggleInspector")}
-							title={t("workspace.toggleInspector")}
-						>
-							<PanelRightOpen className="size-3.5" />
-							<span className="hidden xl:inline">{t("inspector.title")}</span>
-						</Button>
-					</div>
-				</div>
-
-				<ScrollArea className="min-h-0 flex-1" overflow="y">
-					<div className="mx-auto w-full max-w-[920px] px-4 pb-20 pt-5 sm:px-8">
-						{detail.isLoading && !data ? (
-							<div>
-								<Skeleton className="h-6 w-80" />
-								<Skeleton className="mt-3 h-24 rounded-lg" />
-								<Skeleton className="mt-3 h-[420px] rounded-lg" />
-							</div>
-						) : detail.isError ? (
-							<EmptyState
-								title={t("error.sessionLoad")}
-								description={detail.error.message}
-								action={
-									<Button variant="outline" size="sm" asChild>
-										<Link to={backToSessionsPath}>
-											{t("nav.backToSessions")}
-										</Link>
-									</Button>
-								}
-							/>
-						) : data && summary ? (
-							<>
-								<div className="min-w-0">
-									<h1
-										className="line-clamp-2 max-w-4xl text-[21px] font-semibold leading-7 tracking-[-0.025em]"
-										title={summary.title}
-									>
-										{localizeLabel(t, summary.title)}
-									</h1>
-									<div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-										<span className="sm:hidden">
-											<HarnessBadge harness={summary.harness} />
-										</span>
-										<span className="truncate">
-											{localizeLabel(t, summary.projectName)}
-										</span>
-										<span className="tabular">
-											{formatDateTime(summary.startedAt)}
-										</span>
-										<SessionRoleBadge
-											isReview={summary.isReview}
-											isSubagent={summary.isSubagent}
-											subagentRole={summary.subagentRole}
-											subagentType={summary.subagentType}
-										/>
-										{data.parentSession ? (
-											<Link
-												to={`/sessions/${data.parentSession.harness}/${encodeURIComponent(data.parentSession.sessionId)}`}
-												className="inline-flex max-w-64 items-center gap-1 rounded-md border border-border/70 bg-card px-2 py-0.5 text-[11px] text-foreground/90 transition-colors hover:bg-hover"
-												title={data.parentSession.title}
-											>
-												<ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
-												<span className="shrink-0 text-muted-foreground">
-													{t("session.parentShort")}
-												</span>
-												<span className="truncate font-medium">
-													{localizeLabel(t, data.parentSession.title)}
-												</span>
-											</Link>
-										) : null}
+					<div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+						<ScrollArea className="min-h-0 flex-1" overflow="y">
+							<div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-5 sm:px-8">
+								{detail.isLoading && !data ? (
+									<div className="space-y-4">
+										<Skeleton className="ml-auto h-12 w-72 rounded-2xl" />
+										<Skeleton className="h-5 w-44 rounded-lg" />
+										<Skeleton className="h-32 w-full rounded-xl" />
 									</div>
-								</div>
-
-								<div className="mt-3">
-									<SessionUsagePanel
-										summary={summary}
-										stats={data.stats}
-										turns={data.turns}
-										subagentTotals={data.subagentTotals}
-										combinedTotals={data.combinedTotals}
-										subagentCount={childSessions.length}
-									/>
-								</div>
-
-								{data.warnings.map((warning, index) => (
-									<div
-										// biome-ignore lint/suspicious/noArrayIndexKey: warning strings may repeat across sources
-										key={`${index}:${warning}`}
-										className="mt-2 rounded-md bg-warning-surface px-3 py-2 text-[11px] text-warning"
-									>
-										{warning}
-									</div>
-								))}
-
-								{data.items.length > 0 ? (
-									<DisplayPreferencesBar counts={counts} />
-								) : null}
-
-								{data.items.length === 0 ? (
+								) : detail.isError ? (
 									<EmptyState
-										className="mt-4"
-										title={t("session.emptySession")}
-									/>
-								) : filteredItems.length === 0 ? (
-									<EmptyState
-										className="mt-4"
-										title={t("session.emptyFiltered")}
-										description={t("session.emptyFilteredHint")}
+										title={t("error.sessionLoad")}
+										description={detail.error.message}
 										action={
-											<Button
-												variant="outline"
-												size="sm"
-												onClick={() => resetSessionFilters()}
-											>
-												{t("common.reset")}
+											<Button variant="outline" size="sm" asChild>
+												<Link to={backToSessionsPath}>
+													{t("nav.backToSessions")}
+												</Link>
 											</Button>
 										}
 									/>
-								) : (
-									<div className="mt-2" ref={conversationRef}>
-										{displayTurns.slice(0, turnWindow.limit).map((turn) => (
-											<SessionTurn
-												key={turn.id}
-												turn={turn}
-												items={itemsByTurn.get(turn.id) ?? []}
-												harness={summary.harness}
-												showRawIo={filters.showRawIo}
-												childSessions={childSessions}
-											/>
+								) : data && summary ? (
+									<>
+										{data.warnings.map((warning, index) => (
+											<div
+												// biome-ignore lint/suspicious/noArrayIndexKey: warning strings may repeat across sources
+												key={`${index}:${warning}`}
+												className="mb-3 rounded-xl bg-warning-surface px-3.5 py-2.5 text-[11.5px] text-warning"
+											>
+												{warning}
+											</div>
 										))}
-										{turnWindow.hasMore ? (
-											<div ref={turnWindow.sentinelRef} className="h-px" />
-										) : null}
-									</div>
-								)}
-							</>
-						) : null}
+
+										{data.items.length === 0 ? (
+											<EmptyState
+												className="mt-4"
+												title={t("session.emptySession")}
+											/>
+										) : filteredItems.length === 0 ? (
+											<EmptyState
+												className="mt-4"
+												title={t("session.emptyFiltered")}
+												description={t("session.emptyFilteredHint")}
+												action={
+													<Button
+														variant="outline"
+														size="sm"
+														onClick={() => resetSessionFilters()}
+													>
+														{t("common.reset")}
+													</Button>
+												}
+											/>
+										) : (
+											<div ref={conversationRef}>
+												{visibleTurns.map((turn) => (
+													<SessionTurn
+														key={turn.id}
+														turn={turn}
+														items={itemsByTurn.get(turn.id) ?? []}
+														harness={summary.harness}
+														sessionCwd={summary.cwd}
+														showRawIo={filters.showRawIo}
+														childSessions={childSessions}
+													/>
+												))}
+												{turnWindow.hasMore ? (
+													<div ref={turnWindow.sentinelRef} className="h-px" />
+												) : null}
+											</div>
+										)}
+									</>
+								) : null}
+							</div>
+						</ScrollArea>
 					</div>
-				</ScrollArea>
+
+					<InspectorSidebar
+						sessionCwd={summary?.cwd}
+						canStepPrev={canStepPrev}
+						canStepNext={canStepNext}
+						stepPositionLabel={stepPositionLabel}
+						onStep={handleStepInspect}
+					/>
+				</div>
+
+				<SessionFindBar
+					open={find.open}
+					draftQuery={find.draftQuery}
+					committedQuery={find.committedQuery}
+					matchIndex={find.matchIndex}
+					matchCount={find.matchCount}
+					inputRef={find.inputRef}
+					onDraftChange={find.setDraftQuery}
+					onSubmit={find.submit}
+					onStep={find.step}
+					onClear={find.clear}
+				/>
+
+				<ExportResultDialog
+					exportedPath={exportedPath}
+					exportError={exportError}
+					onClose={() => {
+						setExportedPath(null);
+						setExportError(null);
+					}}
+				/>
 			</div>
-
-			<InspectorSidebar />
-
-			<SessionFindBar
-				open={find.open}
-				draftQuery={find.draftQuery}
-				committedQuery={find.committedQuery}
-				matchIndex={find.matchIndex}
-				matchCount={find.matchCount}
-				inputRef={find.inputRef}
-				onDraftChange={find.setDraftQuery}
-				onSubmit={find.submit}
-				onStep={find.step}
-				onClear={find.clear}
-			/>
-
-			<ExportResultDialog
-				exportedPath={exportedPath}
-				exportError={exportError}
-				onClose={() => {
-					setExportedPath(null);
-					setExportError(null);
-				}}
-			/>
-		</div>
+		</TooltipProvider>
 	);
 }
