@@ -3,9 +3,13 @@ import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { openSafeReadonlyDatabase, tablesIn } from "../../platform/sqlite";
 import {
+	formatSegmentsMarkdown,
+	normalizeMessageSegments,
+} from "../../transcripts/quotes";
+import {
 	addItem,
 	addToolCall,
-	cleanUserMessage,
+	cleanUserMessageWithQuotes,
 	contentBlocks,
 	inferFinalMessages,
 	inferUnknownFinalMessages,
@@ -15,6 +19,8 @@ import {
 	typeOf,
 } from "../../transcripts/shared";
 import type {
+	MessageQuoteKind,
+	MessageSegment,
 	TranscriptItem,
 	TranscriptReadResult,
 	TranscriptRole,
@@ -155,6 +161,147 @@ function emitOpenCodeReasoningPart(
 		text: reasoningText,
 		timestamp: partTs,
 	});
+}
+
+function parsePartRows(
+	rows: readonly { data: string }[],
+): Record<string, unknown>[] {
+	return rows.map((part) => {
+		try {
+			return objectOrEmpty(JSON.parse(part.data));
+		} catch {
+			return {};
+		}
+	});
+}
+
+function fileMatchesOpenCodeComment(
+	part: Record<string, unknown>,
+	commentKeys: ReadonlySet<string>,
+): boolean {
+	if (commentKeys.size === 0) return false;
+	const rawUrl = textOrNull(part.url);
+	if (!rawUrl) return false;
+	try {
+		const parsed = new URL(rawUrl);
+		const decodedPath = decodeURIComponent(parsed.pathname);
+		const start = parsed.searchParams.get("start") ?? "";
+		const end = parsed.searchParams.get("end") ?? start;
+		for (const key of commentKeys) {
+			const sep1 = key.lastIndexOf(":");
+			const sep2 = sep1 > 0 ? key.lastIndexOf(":", sep1 - 1) : -1;
+			if (sep2 < 0) continue;
+			const cPath = key.slice(0, sep2);
+			const cStart = key.slice(sep2 + 1, sep1);
+			const cEnd = key.slice(sep1 + 1);
+			if (
+				cPath &&
+				(decodedPath === cPath || decodedPath.endsWith(`/${cPath}`)) &&
+				start === cStart &&
+				end === cEnd
+			) {
+				return true;
+			}
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
+
+function extractOpenCodeUserMessage(
+	parts: readonly Record<string, unknown>[],
+	inlineText: string,
+): { text: string; segments?: MessageSegment[] } {
+	const quoteSegments: MessageSegment[] = [];
+	const textParts: string[] = [];
+	const fileAttachments: string[] = [];
+	const commentKeys = new Set<string>();
+
+	for (const part of parts) {
+		const partType = typeOf(part);
+		if (isReasoningType(partType)) continue;
+		if (partType === "file") continue;
+
+		const metadata = objectOrEmpty(part.metadata);
+		const oc = objectOrEmpty(metadata.opencodeComment);
+		if (Object.keys(oc).length > 0 && (oc.path || oc.comment || oc.preview)) {
+			const filePath = textOrNull(oc.path)?.trim();
+			const sel = objectOrEmpty(oc.selection);
+			const startLine =
+				typeof sel.startLine === "number" &&
+				Number.isFinite(sel.startLine) &&
+				sel.startLine > 0
+					? sel.startLine
+					: undefined;
+			const endLine =
+				typeof sel.endLine === "number" &&
+				Number.isFinite(sel.endLine) &&
+				sel.endLine > 0
+					? sel.endLine
+					: startLine;
+			const preview = textOrNull(oc.preview)?.replace(/^\r?\n+|\r?\n+$/gu, "");
+			const comment = textOrNull(oc.comment)?.trim();
+			const origin = textOrNull(oc.origin);
+			const kind: MessageQuoteKind = origin === "review" ? "review" : "file";
+			if (filePath || preview || comment) {
+				quoteSegments.push({
+					type: "quote",
+					quote: {
+						kind,
+						...(filePath ? { filePath } : {}),
+						...(startLine !== undefined ? { startLine } : {}),
+						...(endLine !== undefined ? { endLine } : {}),
+						...(preview ? { text: preview } : {}),
+						...(comment ? { comment } : {}),
+					},
+				});
+				if (filePath) {
+					commentKeys.add(
+						`${filePath}:${startLine ?? ""}:${endLine ?? startLine ?? ""}`,
+					);
+				}
+			}
+			continue;
+		}
+
+		if (part.synthetic === true) continue;
+		const text = textOrNull(part.text);
+		if (text) textParts.push(text);
+	}
+
+	for (const part of parts) {
+		if (typeOf(part) !== "file") continue;
+		if (fileMatchesOpenCodeComment(part, commentKeys)) continue;
+		const name = textOrNull(part.filename) ?? textOrNull(part.name);
+		fileAttachments.push(name ? `[File: ${name}]` : "[File attached]");
+	}
+
+	if (textParts.length === 0 && inlineText) {
+		textParts.push(inlineText);
+	}
+
+	const combinedText = [...textParts, ...fileAttachments]
+		.filter(Boolean)
+		.join("\n");
+	const cleaned = combinedText
+		? cleanUserMessageWithQuotes("opencode", combinedText)
+		: { text: "" };
+	const bodySegments: MessageSegment[] = cleaned.segments?.length
+		? cleaned.segments
+		: cleaned.text
+			? [{ type: "text", text: cleaned.text }]
+			: [];
+
+	const allSegments = normalizeMessageSegments([
+		...quoteSegments,
+		...bodySegments,
+	]);
+	const hasQuote = allSegments.some((segment) => segment.type === "quote");
+	return {
+		text: formatSegmentsMarkdown(allSegments),
+		...(hasQuote ? { segments: allSegments } : {}),
+	};
 }
 
 function addOpenCodeContent(
@@ -368,43 +515,30 @@ function readOpenCodeV2(
 		const timestamp = timestampMs(dataTime.created) ?? row.time_created;
 		const assistantTimestamp = timestampMs(dataTime.completed) ?? timestamp;
 		let turn = currentTurnBySession.get(row.session_id) ?? 0;
-		if (row.type === "user" && (textOrNull(data.text) || data.content)) {
-			turn += 1;
-			currentTurnBySession.set(row.session_id, turn);
-		}
-		const turnId = String(turn);
 		if (row.type === "user") {
-			const attachments = (extraPartsByMessage.get(row.id) ?? [])
-				.map((part) => {
-					try {
-						return objectOrEmpty(JSON.parse(part.data));
-					} catch {
-						return {};
-					}
-				})
-				.filter((part) => typeOf(part) === "file")
-				.map((part) => {
-					const name = textOrNull(part.filename) ?? textOrNull(part.name);
-					return name ? `[File: ${name}]` : "[File attached]";
-				});
-			const text = cleanUserMessage(
-				"opencode",
-				[textOrNull(data.text) ?? textFromContent(data.content), ...attachments]
-					.filter(Boolean)
-					.join("\n"),
-			);
-			if (text)
+			const partList =
+				(sessionPartsByMessage.get(row.id) ?? []).length > 0
+					? (sessionPartsByMessage.get(row.id) ?? [])
+					: parsePartRows(extraPartsByMessage.get(row.id) ?? []);
+			const inlineText = textOrNull(data.text) ?? textFromContent(data.content);
+			const userMsg = extractOpenCodeUserMessage(partList, inlineText);
+			if (userMsg.text) {
+				turn += 1;
+				currentTurnBySession.set(row.session_id, turn);
 				addItem(session, {
 					id: row.id,
-					turnId,
+					turnId: String(turn),
 					role: "user",
 					kind: "message",
 					phase: "unknown",
-					text,
+					text: userMsg.text,
+					...(userMsg.segments ? { segments: userMsg.segments } : {}),
 					timestamp,
 				});
+			}
 			continue;
 		}
+		const turnId = String(turn);
 		if (row.type === "assistant") {
 			const finish = textOrNull(data.finish);
 			const inlineBlocks = contentBlocks(data.content);
@@ -578,50 +712,53 @@ function readOpenCodeLegacy(
 				if (msgAgent) session.subagentRole = msgAgent;
 			}
 			const role = textOrNull(data.role);
-			const parts = (
+			const parts = parsePartRows(
 				hasPartTable
 					? db
 							.query<{ data: string }, [string]>(
 								"SELECT data FROM part WHERE message_id = ? ORDER BY time_created, id",
 							)
 							.all(message.id)
-					: []
-			).map((part) => {
-				try {
-					return objectOrEmpty(JSON.parse(part.data));
-				} catch {
-					return {};
-				}
-			});
-			const text = parts
-				.filter((part) => !isReasoningType(typeOf(part)))
-				.map((part) => {
-					if (typeOf(part) === "file") {
-						const name = textOrNull(part.filename) ?? textOrNull(part.name);
-						return name ? `[File: ${name}]` : "[File attached]";
-					}
-					return textOrNull(part.text) ?? "";
-				})
-				.filter(Boolean)
-				.join("\n");
+					: [],
+			);
 			const dataTime = objectOrEmpty(data.time);
 			const timestamp = timestampMs(dataTime.created) ?? message.time_created;
 			const assistantTimestamp = timestampMs(dataTime.completed) ?? timestamp;
-			const userText =
-				role === "user" ? cleanUserMessage("opencode", text) : text;
-			if (role === "user" && userText) turn += 1;
+			if (role === "user") {
+				const inlineText =
+					textOrNull(data.text) ?? textFromContent(data.content);
+				const userMsg = extractOpenCodeUserMessage(parts, inlineText);
+				if (userMsg.text) {
+					turn += 1;
+					addItem(session, {
+						id: message.id,
+						turnId: String(turn),
+						role: "user",
+						kind: "message",
+						phase: "unknown",
+						text: userMsg.text,
+						...(userMsg.segments ? { segments: userMsg.segments } : {}),
+						timestamp,
+					});
+				}
+			}
 			const turnId = String(turn);
-			if (role === "user" && userText) {
-				addItem(session, {
-					id: message.id,
-					turnId,
-					role: "user",
-					kind: "message",
-					phase: "unknown",
-					text: userText,
-					timestamp,
-				});
-			} else if (role === "assistant") {
+			const text =
+				role === "user"
+					? ""
+					: parts
+							.filter((part) => !isReasoningType(typeOf(part)))
+							.map((part) => {
+								if (typeOf(part) === "file") {
+									const name =
+										textOrNull(part.filename) ?? textOrNull(part.name);
+									return name ? `[File: ${name}]` : "[File attached]";
+								}
+								return textOrNull(part.text) ?? "";
+							})
+							.filter(Boolean)
+							.join("\n");
+			if (role === "assistant") {
 				const finish = textOrNull(data.finish);
 				for (const [partIdx, part] of parts.entries()) {
 					if (!isReasoningType(typeOf(part))) continue;

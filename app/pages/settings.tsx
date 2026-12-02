@@ -20,7 +20,7 @@ import {
 	Sun,
 	X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { PricingCatalogDialog } from "~/components/pricing/pricing-catalog-dialog";
@@ -85,22 +85,7 @@ export function SettingsPage() {
 	const [pricingOpen, setPricingOpen] = useState(false);
 	const [activeNav, setActiveNav] = useState<SettingsSectionId>("appearance");
 	const [searchQuery, setSearchQuery] = useState("");
-	const [justSaved, setJustSaved] = useState(false);
-	const wasSavingRef = useRef(false);
 	const t = useT();
-
-	useEffect(() => {
-		if (saving) {
-			wasSavingRef.current = true;
-			setJustSaved(false);
-			return;
-		}
-		if (!wasSavingRef.current) return;
-		wasSavingRef.current = false;
-		setJustSaved(true);
-		const timer = window.setTimeout(() => setJustSaved(false), 1800);
-		return () => window.clearTimeout(timer);
-	}, [saving]);
 
 	const navItems: Array<{
 		id: SettingsSectionId;
@@ -809,12 +794,10 @@ export function SettingsPage() {
 						<h2 className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
 							{t("nav.settings")}
 						</h2>
-						{saving || justSaved ? (
+						{saving ? (
 							<span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground md:hidden">
-								{saving ? (
-									<span className="size-1.5 animate-pulse rounded-full bg-warning" />
-								) : null}
-								{saving ? t("settings.saving") : t("settings.savedLocally")}
+								<span className="size-1.5 animate-pulse rounded-full bg-warning" />
+								{t("settings.saving")}
 							</span>
 						) : null}
 					</div>
@@ -876,22 +859,14 @@ export function SettingsPage() {
 					})}
 				</nav>
 
-				<div className="mt-auto hidden min-h-10 items-center px-4 py-3 md:flex">
-					{saving || justSaved ? (
+				{saving ? (
+					<div className="mt-auto hidden min-h-10 items-center px-4 py-3 md:flex">
 						<span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-card/70 px-2.5 py-1 text-[11px] text-muted-foreground">
-							{saving ? (
-								<span className="size-1.5 animate-pulse rounded-full bg-warning" />
-							) : (
-								<span className="size-1.5 rounded-full bg-success" />
-							)}
-							{saving ? t("settings.saving") : t("settings.savedLocally")}
+							<span className="size-1.5 animate-pulse rounded-full bg-warning" />
+							{t("settings.saving")}
 						</span>
-					) : (
-						<span className="text-[11px] text-muted-foreground/70">
-							{t("settings.savedLocally")}
-						</span>
-					)}
-				</div>
+					</div>
+				) : null}
 			</aside>
 
 			<div className="min-w-0 flex-1 overflow-hidden">

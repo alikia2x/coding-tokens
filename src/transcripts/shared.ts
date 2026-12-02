@@ -3,8 +3,22 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { zstdDecompressSync } from "node:zlib";
 import { openSafeReadonlyDatabase, tablesIn } from "../platform/sqlite";
-import type { HarnessName, UsageRecord } from "../types";
+import type {
+	HarnessName,
+	MessageQuote,
+	MessageQuoteKind,
+	MessageSegment,
+	UsageRecord,
+} from "../types";
 import { objectOrEmpty, parseJsonl, textOrNull } from "../util";
+import {
+	formatSegmentsMarkdown,
+	normalizeMessageSegments,
+	parseCodexAnnotationSegments,
+	parseT3CitationSegments,
+} from "./quotes";
+
+export type { MessageQuote, MessageQuoteKind, MessageSegment };
 
 export type ExportDetail =
 	| "user_only"
@@ -39,6 +53,7 @@ export interface TranscriptItem {
 	kind: TranscriptKind;
 	phase: "final" | "intermediate" | "unknown";
 	text?: string;
+	segments?: MessageSegment[];
 	name?: string;
 	input?: unknown;
 	output?: unknown;
@@ -303,33 +318,7 @@ function codexMyRequest(value: string): string | null {
 	return value.slice(marker.index + marker[0].length).trim();
 }
 
-function codexAnnotationText(value: string): string | null {
-	const block =
-		/<response-annotations>\s*([\s\S]*?)\s*<\/response-annotations>/iu.exec(
-			value,
-		);
-	if (!block?.[1]) return null;
-	try {
-		const parsed: unknown = JSON.parse(block[1]);
-		if (!Array.isArray(parsed)) return null;
-		const lines = parsed
-			.map((entry) => {
-				const record = objectOrEmpty(entry);
-				const selected = textOrNull(record.text)?.trim() ?? "";
-				const comment = textOrNull(record.annotation)?.trim() ?? "";
-				if (selected && comment) return `> ${selected}\n\n${comment}`;
-				if (comment) return comment;
-				if (selected) return `> ${selected}`;
-				return "";
-			})
-			.filter(Boolean);
-		return lines.length ? lines.join("\n\n") : null;
-	} catch {
-		return null;
-	}
-}
-
-function extractCodexUserMessage(value: string): string | null {
+function extractCodexUserSegments(value: string): MessageSegment[] | null {
 	const questionReply = value.match(
 		/<send_user_message_question_reply\b[^>]*>([\s\S]*?)<\/send_user_message_question_reply\s*>/iu,
 	)?.[1];
@@ -340,22 +329,41 @@ function extractCodexUserMessage(value: string): string | null {
 				const answers = parsed
 					.map((entry) => textOrNull(objectOrEmpty(entry).answer))
 					.filter((answer): answer is string => answer !== null);
-				if (answers.length) return answers.join("\n");
+				if (answers.length) {
+					return [{ type: "text", text: answers.join("\n") }];
+				}
 			}
 		} catch {
 			// Keep the remaining message when the UI wrapper is malformed.
 		}
 	}
 
-	const annotations = codexAnnotationText(value);
+	const annotationSegments = parseCodexAnnotationSegments(value);
 	const request = codexMyRequest(value);
-	if (annotations !== null || request !== null) {
-		const body = [annotations, request].filter(Boolean).join("\n\n");
-		return body ? removeTaggedBlocks(body, CODEX_REQUEST_TAGS) : "";
+	if (annotationSegments !== null || request !== null) {
+		const segments: MessageSegment[] = [...(annotationSegments ?? [])];
+		const cleanedRequest = request
+			? removeTaggedBlocks(request, CODEX_REQUEST_TAGS)
+			: "";
+		if (cleanedRequest) {
+			const citationSegments = parseT3CitationSegments(cleanedRequest);
+			if (citationSegments) {
+				segments.push(...citationSegments);
+			} else {
+				segments.push({ type: "text", text: cleanedRequest });
+			}
+		}
+		return normalizeMessageSegments(segments);
 	}
 
-	if (CODEX_METADATA_HEADING_RE.test(value)) return "";
+	if (CODEX_METADATA_HEADING_RE.test(value)) return [];
 	return null;
+}
+
+function extractCodexUserMessage(value: string): string | null {
+	const segments = extractCodexUserSegments(value);
+	if (segments === null) return null;
+	return formatSegmentsMarkdown(segments);
 }
 
 function extractOpenCodeUserMessage(value: string): string | null {
@@ -410,11 +418,34 @@ export function isInjectedUserMessage(
 	return patterns ? patterns.some((pattern) => pattern.test(value)) : false;
 }
 
-export function cleanUserMessage(harness: HarnessName, value: string): string {
-	if (isInjectedUserMessage(harness, value)) return "";
+export function cleanUserMessageWithQuotes(
+	harness: HarnessName,
+	value: string,
+): { text: string; segments?: MessageSegment[] } {
+	if (isInjectedUserMessage(harness, value)) return { text: "" };
 	const rule = HARNESS_MESSAGE_RULES[harness];
+	if (harness === "codex") {
+		const codexSegments = extractCodexUserSegments(value);
+		if (codexSegments !== null) {
+			const hasQuote = codexSegments.some((seg) => seg.type === "quote");
+			return {
+				text: formatSegmentsMarkdown(codexSegments),
+				...(hasQuote ? { segments: codexSegments } : {}),
+			};
+		}
+	}
+
 	const extracted = rule?.extract?.(value);
-	if (extracted !== null && extracted !== undefined) return extracted;
+	if (extracted !== null && extracted !== undefined) {
+		const citationSegments = parseT3CitationSegments(extracted);
+		if (citationSegments) {
+			return {
+				text: formatSegmentsMarkdown(citationSegments),
+				segments: citationSegments,
+			};
+		}
+		return { text: extracted };
+	}
 
 	const tags = rule?.replaceDefaultTags
 		? rule.replaceDefaultTags
@@ -424,11 +455,22 @@ export function cleanUserMessage(harness: HarnessName, value: string): string {
 	const stripped = removeTaggedBlocks(value, tags);
 	const cleaned = rule?.postStrip ? rule.postStrip(stripped) : stripped;
 
-	if (isInjectedUserMessage(harness, cleaned)) return "";
+	if (isInjectedUserMessage(harness, cleaned)) return { text: "" };
 	if (rule?.emptyAfterCleanPatterns?.some((pattern) => pattern.test(cleaned))) {
-		return "";
+		return { text: "" };
 	}
-	return cleaned;
+	const citationSegments = parseT3CitationSegments(cleaned);
+	if (citationSegments) {
+		return {
+			text: formatSegmentsMarkdown(citationSegments),
+			segments: citationSegments,
+		};
+	}
+	return { text: cleaned };
+}
+
+export function cleanUserMessage(harness: HarnessName, value: string): string {
+	return cleanUserMessageWithQuotes(harness, value).text;
 }
 
 /**

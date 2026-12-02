@@ -618,6 +618,27 @@ export interface GenerationMetrics {
 	measuredTurns: number;
 }
 
+export type MessageQuoteKind = "quote" | "file" | "review" | "side_question";
+
+export interface MessageQuote {
+	kind: MessageQuoteKind;
+	/** Quoted text or code snippet. */
+	text?: string;
+	/** Optional user comment specifically attached to this quote. */
+	comment?: string;
+	/** Source file path for file or review quotes. */
+	filePath?: string;
+	/** 1-based inclusive line bounds for file or review quotes. */
+	startLine?: number;
+	endLine?: number;
+	/** Optional label such as a side-question conversation context. */
+	label?: string;
+}
+
+export type MessageSegment =
+	| { type: "text"; text: string }
+	| { type: "quote"; quote: MessageQuote };
+
 export interface DetailItem {
 	id: string;
 	order: number;
@@ -626,6 +647,7 @@ export interface DetailItem {
 	kind: "message" | "reasoning" | "tool_call" | "tool_result" | "other";
 	phase: "final" | "intermediate" | "unknown";
 	text: string | null;
+	segments?: MessageSegment[];
 	name: string | null;
 	inputText: string | null;
 	outputText: string | null;

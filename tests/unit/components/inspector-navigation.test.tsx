@@ -984,4 +984,95 @@ describe("Inspector Subagent & File Navigation Suite", () => {
 		expect(container.textContent).toContain("12h 34m");
 		expect(container.querySelector("[class*='bg-surface/']")).toBeNull();
 	});
+
+	test("SessionTurn renders structured user quotes and opens file inspector on click", async () => {
+		const { SessionTurn } = await import("~/components/session-turn");
+		root.render(
+			React.createElement(SessionTurn, {
+				turn: {
+					id: "1",
+					index: 0,
+					startedAt: 1_780_000_000_000,
+					endedAt: 1_780_000_010_000,
+					requests: 0,
+					totals: zeroTotals,
+					models: [],
+				},
+				harness: "opencode",
+				sessionCwd: "/repo",
+				items: [
+					{
+						id: "u-quote-1",
+						order: 0,
+						turnId: "1",
+						role: "user",
+						kind: "message",
+						phase: "unknown",
+						text: "fallback",
+						segments: [
+							{
+								type: "quote",
+								quote: {
+									kind: "review",
+									filePath: "docs/README.md",
+									startLine: 15,
+									endLine: 18,
+									text: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7",
+									comment: "Tighten this section",
+								},
+							},
+							{
+								type: "quote",
+								quote: {
+									kind: "quote",
+									text: "Earlier answer snippet",
+									comment: "Why?",
+								},
+							},
+							{ type: "text", text: "Overall update please" },
+						],
+						name: null,
+						inputText: null,
+						outputText: null,
+						toolCallId: null,
+						category: null,
+						status: null,
+						timestamp: 1_780_000_000_000,
+						truncated: false,
+					},
+				],
+			}),
+		);
+		await sleep(30);
+
+		expect(container.textContent).toContain("docs/README.md");
+		expect(container.textContent).toContain("L15-18");
+		expect(container.textContent).toContain("Tighten this section");
+		expect(container.textContent).toContain("Earlier answer snippet");
+		expect(container.textContent).toContain("Overall update please");
+
+		const showMoreBtn = Array.from(container.querySelectorAll("button")).find(
+			(b) => b.textContent?.includes("Show full quote"),
+		);
+		expect(showMoreBtn).toBeDefined();
+		click(showMoreBtn);
+		await sleep(10);
+		expect(container.textContent).toContain("Collapse quote");
+
+		const fileBtn = Array.from(container.querySelectorAll("button")).find(
+			(b) => b.textContent === "docs/README.md",
+		);
+		expect(fileBtn).toBeDefined();
+		click(fileBtn);
+		await sleep(10);
+		expect(
+			useAppStore.getState().sessionWorkspace.inspectedTarget,
+		).toMatchObject({
+			kind: "file",
+			path: "docs/README.md",
+			cwd: "/repo",
+			lineStart: 15,
+			lineEnd: 18,
+		});
+	});
 });

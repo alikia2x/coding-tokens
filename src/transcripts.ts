@@ -6,8 +6,12 @@ import { codexSessionFiles } from "./providers/codex/discovery";
 import { defaultHarnessRegistry } from "./providers/registry";
 import {
 	cleanUserMessage,
+	cleanUserMessageWithQuotes,
 	type ExportDetail,
 	isInjectedUserMessage,
+	type MessageQuote,
+	type MessageQuoteKind,
+	type MessageSegment,
 	selectItemsForDetail,
 	shaSegment,
 	type ToolCategory,
@@ -23,6 +27,9 @@ import { localDate, normalizedCwd } from "./util";
 
 export type {
 	ExportDetail,
+	MessageQuote,
+	MessageQuoteKind,
+	MessageSegment,
 	ToolCategory,
 	TranscriptFilters,
 	TranscriptItem,
@@ -34,6 +41,7 @@ export type {
 
 export {
 	cleanUserMessage,
+	cleanUserMessageWithQuotes,
 	codexSessionFiles,
 	isInjectedUserMessage,
 	selectItemsForDetail,

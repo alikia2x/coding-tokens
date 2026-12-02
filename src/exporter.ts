@@ -14,6 +14,7 @@ import {
 	type TranscriptItem,
 	type TranscriptSession,
 } from "./transcripts";
+import { formatSegmentsMarkdown } from "./transcripts/quotes";
 import type { UsageRecord } from "./types";
 
 export interface MarkdownExportOptions {
@@ -561,7 +562,18 @@ function renderItem(
 		metaParts.push(...modelTokenSummaries(usage));
 	}
 	const metaSuffix = metaParts.length ? ` (${metaParts.join(", ")})` : "";
-	return `[${roleTag(item)}]${metaSuffix}: ${(item.text ?? "").trimEnd()}`;
+	const body = (
+		item.segments?.length
+			? formatSegmentsMarkdown(item.segments)
+			: (item.text ?? "")
+	).trimEnd();
+	if (
+		body.startsWith(">") ||
+		item.segments?.some((segment) => segment.type === "quote")
+	) {
+		return `[${roleTag(item)}]${metaSuffix}:\n${body}`;
+	}
+	return `[${roleTag(item)}]${metaSuffix}: ${body}`;
 }
 
 function safeSegment(value: string): string {

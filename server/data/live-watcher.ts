@@ -24,6 +24,7 @@ import {
 	readAntigravityStepTiming,
 	resolveAntigravitySubagentMeta,
 } from "../../src/providers/antigravity/discovery";
+import { extractAntigravityUserMessage } from "../../src/providers/antigravity/transcripts";
 import {
 	eventType as codexEventType,
 	sourceUsage as codexSourceUsage,
@@ -41,6 +42,7 @@ import {
 	addToolCall,
 	categoryForTool,
 	cleanUserMessage,
+	cleanUserMessageWithQuotes,
 	inferFinalMessages,
 	isInjectedUserMessage,
 	isReasoningType,
@@ -229,7 +231,7 @@ function dbStamp(filePath: string): string {
 }
 
 function itemsFingerprint(item: DetailItem): string {
-	return `${item.id}|${item.status ?? ""}|${item.text?.length ?? 0}|${item.outputText?.length ?? 0}|${item.operations?.length ?? 0}`;
+	return `${item.id}|${item.status ?? ""}|${item.text?.length ?? 0}|${item.segments?.length ?? 0}|${item.outputText?.length ?? 0}|${item.operations?.length ?? 0}`;
 }
 
 function diffDetailPayload(
@@ -298,8 +300,8 @@ function applyCodexDeltaLines(
 				if (role === "user") {
 					const rawText = textFromContent(payload.content);
 					if (!isInjectedUserMessage("codex", rawText)) {
-						const cleaned = cleanUserMessage("codex", rawText);
-						if (cleaned) {
+						const cleaned = cleanUserMessageWithQuotes("codex", rawText);
+						if (cleaned.text) {
 							if (!state.isSubagent && !state.isReview) {
 								messageCount += 1;
 							}
@@ -310,7 +312,8 @@ function applyCodexDeltaLines(
 								role: "user",
 								kind: "message",
 								phase: "final",
-								text: cleaned,
+								text: cleaned.text,
+								...(cleaned.segments ? { segments: cleaned.segments } : {}),
 								timestamp: ts,
 							});
 							changed = true;
@@ -749,19 +752,16 @@ function pollAntigravityDelta(
 
 				if (step.step_type === 14) {
 					const payload = decodeProto(step.step_payload);
-					const f19 = protoSub(payload.find((f) => f.field === 19));
-					const text = cleanUserMessage(
-						"antigravity",
-						protoText(f19.find((f) => f.field === 2)) ?? "",
-					);
-					if (text) {
+					const userMsg = extractAntigravityUserMessage(payload);
+					if (userMsg.text) {
 						upsertSessionItem(loaded.session, state.seenItemIds, {
 							id: `${sessionId}:user-${step.idx}`,
 							turnId,
 							role: "user",
 							kind: "message",
 							phase: "unknown",
-							text,
+							text: userMsg.text,
+							...(userMsg.segments ? { segments: userMsg.segments } : {}),
 							timestamp,
 						});
 						changed = true;

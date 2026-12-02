@@ -262,6 +262,9 @@ function detailItem(
 		kind: item.kind,
 		phase: item.phase,
 		text: text.text,
+		...(!text.truncated && item.segments?.length
+			? { segments: item.segments }
+			: {}),
 		name: item.name ?? null,
 		inputText: input.text,
 		outputText: output.text,

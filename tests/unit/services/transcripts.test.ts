@@ -699,4 +699,87 @@ describe("Services: DefaultTranscriptService & Markdown Export (Feature 9)", () 
 		expect(custom).toBeInstanceOf(DefaultTranscriptService);
 		expect(defaultTranscriptService).toBeInstanceOf(DefaultTranscriptService);
 	});
+
+	test("renderSessionMarkdown formats structured quotes uniformly across harnesses", () => {
+		const quotedSession: TranscriptSession = {
+			harness: "opencode",
+			sessionId: "sess-quotes-1",
+			cwd: "/repo",
+			startedAt: 1_780_000_000_000,
+			title: "Quote Export Check",
+			items: [
+				{
+					id: "u1",
+					order: 0,
+					turnId: "1",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "fallback text",
+					segments: [
+						{
+							type: "quote",
+							quote: {
+								kind: "file",
+								filePath: "src/index.ts",
+								startLine: 12,
+								endLine: 14,
+								text: "const x = 1;\nconst y = 2;",
+								comment: "Simplify this block",
+							},
+						},
+						{
+							type: "quote",
+							quote: {
+								kind: "quote",
+								text: "Earlier assistant summary",
+								comment: "Is this accurate?",
+							},
+						},
+						{
+							type: "quote",
+							quote: {
+								kind: "side_question",
+								label: "Side question: Scope",
+								text: "Check edge cases",
+							},
+						},
+						{ type: "text", text: "Please update both." },
+					],
+					timestamp: 1_780_000_000_000,
+				},
+			],
+		};
+
+		const md = renderSessionMarkdown(quotedSession, {
+			detail: "chat",
+			includeTimestamps: false,
+		});
+		expect(md).toBe(
+			[
+				"# Quote Export Check",
+				"",
+				"[USER]:",
+				"> **File** `src/index.ts#L12-14`",
+				">",
+				"> ```typescript",
+				"> const x = 1;",
+				"> const y = 2;",
+				"> ```",
+				"",
+				"Simplify this block",
+				"",
+				"> Earlier assistant summary",
+				"",
+				"Is this accurate?",
+				"",
+				"> **Side question: Scope**",
+				">",
+				"> Check edge cases",
+				"",
+				"Please update both.",
+				"",
+			].join("\n"),
+		);
+	});
 });

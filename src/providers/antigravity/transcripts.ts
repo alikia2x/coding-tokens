@@ -4,13 +4,23 @@ import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { openSafeReadonlyDatabase } from "../../platform/sqlite";
 import {
+	decodeFileUriToPath,
+	formatSegmentsMarkdown,
+	normalizeMessageSegments,
+} from "../../transcripts/quotes";
+import {
 	addItem,
 	categoryForTool,
-	cleanUserMessage,
+	cleanUserMessageWithQuotes,
 	inferFinalMessages,
 	newSession,
 } from "../../transcripts/shared";
-import type { TranscriptReadResult, TranscriptSession } from "../../types";
+import type {
+	MessageQuoteKind,
+	MessageSegment,
+	TranscriptReadResult,
+	TranscriptSession,
+} from "../../types";
 import { textOrNull, walkFiles } from "../../util";
 import { decodeProto, protoSub, protoText } from "../shared/proto";
 import {
@@ -156,24 +166,120 @@ function extractAntigravityDisplayInput(
 	return Object.keys(out).length > 0 ? out : null;
 }
 
-export function extractAntigravityUserText(
-	payload: ReturnType<typeof decodeProto>,
-): string {
-	const f19 = protoSub(payload.find((f) => f.field === 19));
-	const legacyText = protoText(f19.find((f) => f.field === 2));
-	if (legacyText?.trim()) return legacyText;
+function extractAntigravityReviewSegments(
+	f19: ReturnType<typeof decodeProto>,
+): MessageSegment[] {
+	const segments: MessageSegment[] = [];
+	for (const review of f19.filter((f) => f.field === 11 && f.wire === 2)) {
+		const sub = protoSub(review);
+		const fileUri = protoText(sub.find((f) => f.field === 1 && f.wire === 2));
+		const filePath = fileUri ? decodeFileUriToPath(fileUri) : undefined;
+		const commentEntries = sub.filter((f) => f.field === 2 && f.wire === 2);
+		for (const entry of commentEntries) {
+			const commentWrapper = protoSub(entry);
+			const commentText = protoText(
+				commentWrapper.find((f) => f.field === 1 && f.wire === 2),
+			)?.trim();
+			const loc = protoSub(
+				commentWrapper.find((f) => f.field === 2 && f.wire === 2),
+			);
+			const selectedText = protoText(
+				loc.find((f) => f.field === 1 && f.wire === 2),
+			)?.replace(/^\r?\n+|\r?\n+$/gu, "");
+			const start0Field = loc.find((f) => f.field === 2 && f.wire === 0);
+			const end0Field = loc.find((f) => f.field === 3 && f.wire === 0);
+			const hasLines = start0Field !== undefined || end0Field !== undefined;
+			const startLine = hasLines
+				? Math.max(1, Number(start0Field?.val ?? 0) + 1)
+				: undefined;
+			const endLine =
+				hasLines && startLine !== undefined
+					? end0Field !== undefined
+						? Math.max(startLine, Number(end0Field.val))
+						: startLine
+					: undefined;
+			if (!selectedText && !commentText) continue;
+			segments.push({
+				type: "quote",
+				quote: {
+					kind: "review",
+					...(filePath ? { filePath } : {}),
+					...(startLine !== undefined ? { startLine } : {}),
+					...(endLine !== undefined ? { endLine } : {}),
+					...(selectedText ? { text: selectedText } : {}),
+					...(commentText ? { comment: commentText } : {}),
+				},
+			});
+		}
+	}
+	return segments;
+}
 
-	const parts: string[] = [];
-	for (const item of f19.filter((f) => f.field === 3 && f.wire === 2)) {
+export function extractAntigravityUserMessage(
+	payload: ReturnType<typeof decodeProto>,
+): { text: string; segments?: MessageSegment[] } {
+	const f19 = protoSub(payload.find((f) => f.field === 19));
+	const reviewSegments = extractAntigravityReviewSegments(f19);
+
+	const bodySegments: MessageSegment[] = [];
+	let textBuffer = "";
+	const flushTextBuffer = () => {
+		if (!textBuffer) return;
+		const cleaned = cleanUserMessageWithQuotes("antigravity", textBuffer);
+		textBuffer = "";
+		if (cleaned.segments?.length) {
+			bodySegments.push(...cleaned.segments);
+		} else if (cleaned.text) {
+			bodySegments.push({ type: "text", text: cleaned.text });
+		}
+	};
+
+	const richItems = f19.filter((f) => f.field === 3 && f.wire === 2);
+	for (const item of richItems) {
 		const sub = protoSub(item);
 		const textSegment = protoText(
 			sub.find((f) => f.field === 1 && f.wire === 2),
 		);
 		if (textSegment) {
-			parts.push(textSegment);
+			textBuffer += textSegment;
 			continue;
 		}
 		const mention = protoSub(sub.find((f) => f.field === 2 && f.wire === 2));
+		const quoteWrapper = protoSub(
+			mention.find((f) => f.field === 11 && f.wire === 2),
+		);
+		if (quoteWrapper.length) {
+			const quotedText = protoText(
+				quoteWrapper.find((f) => f.field === 1 && f.wire === 2),
+			)?.replace(/^\r?\n+|\r?\n+$/gu, "");
+			const rawLabel = protoText(
+				quoteWrapper.find((f) => f.field === 3 && f.wire === 2),
+			)?.trim();
+			if (quotedText || rawLabel) {
+				flushTextBuffer();
+				const isSideQuestion = Boolean(
+					rawLabel && /^Side question\b/iu.test(rawLabel),
+				);
+				const kind: MessageQuoteKind = isSideQuestion
+					? "side_question"
+					: "quote";
+				const label = isSideQuestion
+					? rawLabel
+					: rawLabel && rawLabel !== "Quote"
+						? rawLabel
+						: undefined;
+				bodySegments.push({
+					type: "quote",
+					quote: {
+						kind,
+						...(quotedText ? { text: quotedText } : {}),
+						...(label ? { label } : {}),
+					},
+				});
+			}
+			continue;
+		}
+
 		const slashWrapper = protoSub(
 			mention.find((f) => f.field === 27 && f.wire === 2),
 		);
@@ -184,28 +290,75 @@ export function extractAntigravityUserText(
 			slashInner.find((f) => f.field === 1 && f.wire === 2),
 		);
 		if (slashName) {
-			parts.push(`/${slashName}`);
+			textBuffer += `/${slashName}`;
+			continue;
 		}
-	}
 
-	const reviewComments: string[] = [];
-	for (const review of f19.filter((f) => f.field === 11 && f.wire === 2)) {
-		const sub = protoSub(review);
-		const commentWrapper = protoSub(
-			sub.find((f) => f.field === 2 && f.wire === 2),
+		const fileOrDir = protoSub(
+			mention.find((f) => (f.field === 1 || f.field === 2) && f.wire === 2),
 		);
-		const commentText = protoText(
-			commentWrapper.find((f) => f.field === 1 && f.wire === 2),
-		)?.trim();
-		if (commentText) {
-			reviewComments.push(commentText);
+		if (fileOrDir.length) {
+			const relPath = protoText(
+				protoSub(fileOrDir.find((f) => f.field === 6 && f.wire === 2)).find(
+					(f) => f.field === 2 && f.wire === 2,
+				),
+			)?.trim();
+			const uri = protoText(
+				fileOrDir.find((f) => f.field === 5 && f.wire === 2),
+			)?.trim();
+			const displayPath = relPath || (uri ? decodeFileUriToPath(uri) : "");
+			if (displayPath) {
+				textBuffer += `@[${displayPath}]`;
+			}
+			continue;
+		}
+
+		const convMention = protoSub(
+			mention.find((f) => f.field === 23 && f.wire === 2),
+		);
+		if (convMention.length) {
+			const convId = protoText(
+				convMention.find((f) => f.field === 1 && f.wire === 2),
+			)?.trim();
+			const convTitle = protoText(
+				convMention.find((f) => f.field === 2 && f.wire === 2),
+			)?.trim();
+			if (convTitle && convId) {
+				textBuffer += `[${convTitle}](conversation://${convId})`;
+			} else if (convTitle) {
+				textBuffer += `@[conversation:"${convTitle}"]`;
+			}
+		}
+	}
+	flushTextBuffer();
+
+	if (bodySegments.length === 0) {
+		const legacyText = protoText(f19.find((f) => f.field === 2));
+		if (legacyText?.trim()) {
+			const cleaned = cleanUserMessageWithQuotes("antigravity", legacyText);
+			if (cleaned.segments?.length) {
+				bodySegments.push(...cleaned.segments);
+			} else if (cleaned.text) {
+				bodySegments.push({ type: "text", text: cleaned.text });
+			}
 		}
 	}
 
-	const combined = [parts.join("").trim(), ...reviewComments]
-		.filter(Boolean)
-		.join("\n\n");
-	return combined;
+	const allSegments = normalizeMessageSegments([
+		...reviewSegments,
+		...bodySegments,
+	]);
+	const hasQuote = allSegments.some((segment) => segment.type === "quote");
+	return {
+		text: formatSegmentsMarkdown(allSegments),
+		...(hasQuote ? { segments: allSegments } : {}),
+	};
+}
+
+export function extractAntigravityUserText(
+	payload: ReturnType<typeof decodeProto>,
+): string {
+	return extractAntigravityUserMessage(payload).text;
 }
 
 function extractAntigravitySystemText(
@@ -391,18 +544,16 @@ export function readAntigravityTranscriptsSync(
 						currentTurn += 1;
 						const turnId = String(currentTurn);
 						const payload = decodeProto(step.step_payload);
-						const text = cleanUserMessage(
-							"antigravity",
-							extractAntigravityUserText(payload),
-						);
-						if (text) {
+						const userMsg = extractAntigravityUserMessage(payload);
+						if (userMsg.text) {
 							addItem(session, {
 								id: `${sessionId}:user-${step.idx}`,
 								turnId,
 								role: "user",
 								kind: "message",
 								phase: "unknown",
-								text,
+								text: userMsg.text,
+								...(userMsg.segments ? { segments: userMsg.segments } : {}),
 								timestamp,
 							});
 						}

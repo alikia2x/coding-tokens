@@ -7,6 +7,7 @@ import {
 	addItem,
 	categoryForTool,
 	cleanUserMessage,
+	cleanUserMessageWithQuotes,
 	isInjectedUserMessage,
 	isReasoningType,
 	newSession,
@@ -375,11 +376,11 @@ export function readCodexTranscriptsSync(
 
 				if (itemType === "message") {
 					if (role === "user") {
-						const text = cleanUserMessage(
+						const cleaned = cleanUserMessageWithQuotes(
 							"codex",
 							textFromContent(item.content),
 						);
-						if (text) {
+						if (cleaned.text) {
 							addItem(session, {
 								id:
 									textOrNull(item.id) ??
@@ -388,7 +389,8 @@ export function readCodexTranscriptsSync(
 								role: "user",
 								kind: "message",
 								phase: "unknown",
-								text,
+								text: cleaned.text,
+								...(cleaned.segments ? { segments: cleaned.segments } : {}),
 								timestamp,
 							});
 						}

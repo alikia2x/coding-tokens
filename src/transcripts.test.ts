@@ -1378,3 +1378,338 @@ describe("reasoning classification, catalog fallbacks, and AGY single-session lo
 		}
 	});
 });
+
+describe("Antigravity, Codex, and OpenCode quote parsing", () => {
+	test("extracts Antigravity f19.f3 inline quotes, side questions, and f19.f11 file review comments", async () => {
+		const { Database } = await import("bun:sqlite");
+		const { readAntigravitySingleTranscriptSync } = await import(
+			"./providers/antigravity/transcripts"
+		);
+		const { MockOsEnvProvider } = await import("./platform/env");
+		const { DefaultPlatformPathService } = await import("./platform/paths");
+
+		const tmpRoot = mkdtempSync(path.join(tmpdir(), "ct-ag-quotes-"));
+		const convDir = path.join(tmpRoot, "conversations");
+		mkdirSync(convDir, { recursive: true });
+		try {
+			const db = new Database(path.join(convDir, "ag-quotes-1.db"));
+			db.run("CREATE TABLE trajectory_metadata_blob (data BLOB)");
+			db.run(
+				"CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)",
+			);
+
+			// Step 0: inline Quote + Side question in f19.f3 even when f19.f2 legacy placeholder exists
+			const inlinePayload = protoBytes(
+				19,
+				protoConcat(
+					protoBytes(
+						2,
+						"@[Quote] Why loudness?\n@[Side question: Plan] Next steps",
+					),
+					protoBytes(
+						3,
+						protoBytes(
+							2,
+							protoBytes(
+								11,
+								protoConcat(
+									protoBytes(1, "Normalized loudness envelope"),
+									protoBytes(3, "Quote"),
+								),
+							),
+						),
+					),
+					protoBytes(3, protoBytes(1, " Why loudness?\n")),
+					protoBytes(
+						3,
+						protoBytes(
+							2,
+							protoBytes(
+								11,
+								protoConcat(
+									protoBytes(1, "Line 1\nLine 2"),
+									protoBytes(3, "Side question (conversation c1): Plan"),
+								),
+							),
+						),
+					),
+					protoBytes(3, protoBytes(1, " Next steps")),
+				),
+			);
+			db.run("INSERT INTO steps VALUES (0, 14, 3, NULL, ?)", [inlinePayload]);
+
+			// Step 1: f19.f11 file review comment + user message
+			const reviewPayload = protoBytes(
+				19,
+				protoConcat(
+					protoBytes(2, "Fix these lines"),
+					protoBytes(
+						11,
+						protoConcat(
+							protoBytes(1, "file:///repo/docs/spec.md"),
+							protoBytes(
+								2,
+								protoConcat(
+									protoBytes(1, "This violates the spec"),
+									protoBytes(
+										2,
+										protoConcat(
+											protoBytes(1, "Old line 10\nOld line 11"),
+											protoVarint(2, 9),
+											protoVarint(3, 11),
+										),
+									),
+								),
+							),
+						),
+					),
+				),
+			);
+			db.run("INSERT INTO steps VALUES (1, 14, 3, NULL, ?)", [reviewPayload]);
+			db.close();
+
+			const paths = new DefaultPlatformPathService(
+				new MockOsEnvProvider({
+					platform: "darwin",
+					home: tmpRoot,
+					env: { ANTIGRAVITY_HOME: tmpRoot },
+				}),
+			);
+			const session = readAntigravitySingleTranscriptSync(paths, "ag-quotes-1");
+			expect(session).not.toBeNull();
+			const userItems =
+				session?.items.filter((item) => item.role === "user") ?? [];
+			expect(userItems).toHaveLength(2);
+
+			expect(userItems[0]?.segments).toEqual([
+				{
+					type: "quote",
+					quote: {
+						kind: "quote",
+						text: "Normalized loudness envelope",
+					},
+				},
+				{ type: "text", text: "Why loudness?" },
+				{
+					type: "quote",
+					quote: {
+						kind: "side_question",
+						text: "Line 1\nLine 2",
+						label: "Side question (conversation c1): Plan",
+					},
+				},
+				{ type: "text", text: "Next steps" },
+			]);
+			expect(userItems[0]?.text).not.toContain("@[Quote]");
+			expect(userItems[0]?.text).toContain("> Normalized loudness envelope");
+
+			expect(userItems[1]?.segments).toEqual([
+				{
+					type: "quote",
+					quote: {
+						kind: "review",
+						filePath: "/repo/docs/spec.md",
+						startLine: 10,
+						endLine: 11,
+						text: "Old line 10\nOld line 11",
+						comment: "This violates the spec",
+					},
+				},
+				{ type: "text", text: "Fix these lines" },
+			]);
+		} finally {
+			rmSync(tmpRoot, { recursive: true, force: true });
+		}
+	});
+
+	test("parses Codex multiline response-annotations and t3-citation quotes into segments", () => {
+		withCodexHome((codexHome) => {
+			const t3Href =
+				"t3-citation://v1/w1/t1/msg1?text=Line+A%0ALine+B&start=10&end=25&comment=Explain+this";
+			const rolloutPath = writeRollout(
+				codexHome,
+				`rollout-2026-02-01T10-00-00-${SESSION_ID}.jsonl`,
+				[
+					{
+						timestamp: "2026-02-01T10:00:00.000Z",
+						type: "session_meta",
+						payload: { id: SESSION_ID, cwd: "/tmp/project" },
+					},
+					{
+						timestamp: "2026-02-01T10:00:01.000Z",
+						type: "response_item",
+						payload: {
+							type: "message",
+							id: "u-ann",
+							role: "user",
+							content: [
+								{
+									type: "input_text",
+									text: '# Response annotations:\n<response-annotations>\n[{"text":"First line\\n\\nSecond line","annotation":"Why blank line?"}]\n</response-annotations>\n\n## My request:\nUpdate it',
+								},
+							],
+						},
+					},
+					{
+						timestamp: "2026-02-01T10:00:02.000Z",
+						type: "response_item",
+						payload: {
+							type: "message",
+							id: "u-cit",
+							role: "user",
+							content: [
+								{
+									type: "input_text",
+									text: `[Assistant quote](${t3Href})\nCheck carefully`,
+								},
+							],
+						},
+					},
+				],
+			);
+
+			const session = readTranscriptSources(["codex"], {
+				codex: new Set([rolloutPath]),
+			})[0]?.sessions[0];
+			const users = session?.items.filter((i) => i.role === "user") ?? [];
+			expect(users).toHaveLength(2);
+			expect(users[0]?.segments).toEqual([
+				{
+					type: "quote",
+					quote: {
+						kind: "quote",
+						text: "First line\n\nSecond line",
+						comment: "Why blank line?",
+					},
+				},
+				{ type: "text", text: "Update it" },
+			]);
+			expect(users[0]?.text).toBe(
+				"> First line\n>\n> Second line\n\nWhy blank line?\n\nUpdate it",
+			);
+			expect(users[1]?.segments).toEqual([
+				{
+					type: "quote",
+					quote: {
+						kind: "quote",
+						text: "Line A\nLine B",
+						comment: "Explain this",
+					},
+				},
+				{ type: "text", text: "Check carefully" },
+			]);
+			expect(users[1]?.text).not.toContain("t3-citation://");
+		});
+	});
+
+	test("parses OpenCode opencodeComment quotes, filters synthetic tool dumps, and deduplicates matching file parts", async () => {
+		const { Database } = await import("bun:sqlite");
+		const prevDb = process.env.OPENCODE_DB;
+		const rootTmp = mkdtempSync(path.join(tmpdir(), "ct-oc-quote-"));
+		const dbPath = path.join(rootTmp, "opencode.db");
+		try {
+			process.env.OPENCODE_DB = dbPath;
+			const db = new Database(dbPath);
+			db.run(
+				"CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER)",
+			);
+			db.run(
+				"CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)",
+			);
+			db.run(
+				"CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)",
+			);
+			db.run(
+				"INSERT INTO session VALUES ('oc-q1', '/repo', 'Quote session', 1000)",
+			);
+			db.run("INSERT INTO message VALUES ('m-u1', 'oc-q1', 1001, ?)", [
+				JSON.stringify({ role: "user", time: { created: 1001 } }),
+			]);
+			db.run("INSERT INTO part VALUES ('p-1', 'm-u1', 'oc-q1', 1001, ?)", [
+				JSON.stringify({ type: "text", text: "Apply these changes" }),
+			]);
+			db.run("INSERT INTO part VALUES ('p-2', 'm-u1', 'oc-q1', 1002, ?)", [
+				JSON.stringify({
+					type: "text",
+					text: "Called the Read tool with the following input: {}",
+					synthetic: true,
+				}),
+			]);
+			db.run("INSERT INTO part VALUES ('p-3', 'm-u1', 'oc-q1', 1003, ?)", [
+				JSON.stringify({
+					type: "text",
+					text: "The user made the following comment regarding lines 40 through 42 of src/app.ts: Simplify this",
+					synthetic: true,
+					metadata: {
+						opencodeComment: {
+							path: "src/app.ts",
+							selection: { startLine: 40, endLine: 42 },
+							comment: "Simplify this",
+							preview: "if (err) {\n  return;",
+							origin: "file",
+						},
+					},
+				}),
+			]);
+			db.run("INSERT INTO part VALUES ('p-4', 'm-u1', 'oc-q1', 1004, ?)", [
+				JSON.stringify({
+					type: "file",
+					filename: "app.ts",
+					url: "file:///repo/src/app.ts?start=40&end=42",
+				}),
+			]);
+			db.run("INSERT INTO part VALUES ('p-5', 'm-u1', 'oc-q1', 1005, ?)", [
+				JSON.stringify({
+					type: "text",
+					text: "The user made the following comment regarding line 10 of docs/README.md: Clarify",
+					synthetic: true,
+					metadata: {
+						opencodeComment: {
+							path: "docs/README.md",
+							selection: { startLine: 10, endLine: 10 },
+							comment: "Clarify",
+							preview: "| Check | Low |",
+							origin: "review",
+						},
+					},
+				}),
+			]);
+			db.close();
+
+			const session = readTranscriptSources(["opencode"])[0]?.sessions[0];
+			const user = session?.items.find((i) => i.role === "user");
+			expect(user?.segments).toEqual([
+				{
+					type: "quote",
+					quote: {
+						kind: "file",
+						filePath: "src/app.ts",
+						startLine: 40,
+						endLine: 42,
+						text: "if (err) {\n  return;",
+						comment: "Simplify this",
+					},
+				},
+				{
+					type: "quote",
+					quote: {
+						kind: "review",
+						filePath: "docs/README.md",
+						startLine: 10,
+						endLine: 10,
+						text: "| Check | Low |",
+						comment: "Clarify",
+					},
+				},
+				{ type: "text", text: "Apply these changes" },
+			]);
+			expect(user?.text).not.toContain("Called the Read tool");
+			expect(user?.text).not.toContain("[File: app.ts]");
+			expect(user?.text).toContain("```typescript");
+		} finally {
+			if (prevDb === undefined) delete process.env.OPENCODE_DB;
+			else process.env.OPENCODE_DB = prevDb;
+			rmSync(rootTmp, { recursive: true, force: true });
+		}
+	});
+});

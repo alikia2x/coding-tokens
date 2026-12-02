@@ -10,6 +10,7 @@ import { ChevronRight, PanelRightOpen, Wrench } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { CodeViewer } from "~/components/code/code-viewer";
 import { ChatMarkdown } from "~/components/markdown/chat-markdown";
+import { MessageQuoteBlock } from "~/components/message-quote";
 import { TurnWorkGroup } from "~/components/work-group";
 import {
 	formatCost,
@@ -125,6 +126,20 @@ const SystemMetaBlock = memo(function SystemMetaBlock({
 	);
 });
 
+function buildSegmentKeys(item: DetailItem): string[] {
+	if (!item.segments?.length) return [];
+	const seen = new Map<string, number>();
+	return item.segments.map((segment) => {
+		const base =
+			segment.type === "quote"
+				? `q:${segment.quote.kind}:${segment.quote.filePath ?? ""}:${segment.quote.startLine ?? ""}:${segment.quote.text?.slice(0, 32) ?? ""}`
+				: `t:${segment.text.slice(0, 32)}`;
+		const count = seen.get(base) ?? 0;
+		seen.set(base, count + 1);
+		return `${item.id}:${base}:${count}`;
+	});
+}
+
 const MessageBlock = memo(function MessageBlock({
 	item,
 	harness,
@@ -136,6 +151,8 @@ const MessageBlock = memo(function MessageBlock({
 	sessionCwd?: string | null;
 	childSessions?: LinkedSessionSummary[];
 }) {
+	const segmentKeys = useMemo(() => buildSegmentKeys(item), [item]);
+
 	if (
 		item.role === "system" ||
 		item.role === "developer" ||
@@ -145,14 +162,38 @@ const MessageBlock = memo(function MessageBlock({
 		return <SystemMetaBlock item={item} harness={harness} />;
 	}
 
-	const body = item.text ? (
-		<ChatMarkdown
-			content={item.text}
-			sessionCwd={sessionCwd}
-			childSessions={childSessions}
-			harness={harness}
-		/>
-	) : null;
+	const body =
+		item.segments && item.segments.length > 0 ? (
+			<div className="space-y-2.5">
+				{item.segments.map((segment, index) => {
+					const segmentKey = segmentKeys[index] ?? item.id;
+					return segment.type === "quote" ? (
+						<MessageQuoteBlock
+							key={segmentKey}
+							quote={segment.quote}
+							sessionCwd={sessionCwd}
+							childSessions={childSessions}
+							harness={harness}
+						/>
+					) : (
+						<ChatMarkdown
+							key={segmentKey}
+							content={segment.text}
+							sessionCwd={sessionCwd}
+							childSessions={childSessions}
+							harness={harness}
+						/>
+					);
+				})}
+			</div>
+		) : item.text ? (
+			<ChatMarkdown
+				content={item.text}
+				sessionCwd={sessionCwd}
+				childSessions={childSessions}
+				harness={harness}
+			/>
+		) : null;
 
 	if (item.role === "user") {
 		return (

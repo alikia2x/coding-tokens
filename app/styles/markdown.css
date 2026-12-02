@@ -5,6 +5,12 @@
 	overflow-wrap: anywhere;
 }
 
+.chat-markdown.chat-markdown-quote {
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 1.55;
+}
+
 .chat-markdown > * + * {
 	margin-top: 0.7em;
 }
