@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- Structured message quote parsing (`MessageQuote` and `MessageSegment`) across Antigravity (inline quotes, side questions, and file review comments), Codex (multiline response annotations and `t3-citation` quotes), and OpenCode (`opencodeComment` quotes with synthetic tool dump filtering and duplicate file-part deduplication), including live session watcher updates.
+- Dedicated `MessageQuoteBlock` rendering in session transcripts with collapsible long quotes, syntax-highlighted code snippets, and clickable file and line-range links that open directly in the right inspector sidebar.
+- Unified Markdown blockquote formatting (`formatSegmentsMarkdown`) for transcript exports containing structured quotes.
+
+### Changed
+
+- Simplified the Settings sidebar footer to display status only while saving instead of showing a persistent "Saved locally" badge.
+
 ## [0.7.1] - 2026-12-01
 
 ### Fixed
