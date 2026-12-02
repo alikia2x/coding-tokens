@@ -17,6 +17,7 @@ Coding Tokens is a fast, local-first desktop app and CLI that brings all of your
 Grab the latest release for your platform from [GitHub Releases](https://github.com/alikia2x/coding-tokens/releases/latest):
 
 - **macOS (Apple Silicon)**: Download `macos-arm64-CodingTokens.dmg`, open it, and drag **Coding Tokens** into Applications.
+- **macOS (Intel)**: Download `macos-x64-CodingTokens.dmg`, open it, and drag **Coding Tokens** into Applications.
 - **Windows (x64)**: Download `win-x64-CodingTokens-Setup.zip`, extract, and run the installer.
 - **Linux (x64)**: Download `linux-x64-CodingTokens-Setup.tar.gz`, extract, and launch the app.
 - **Standalone CLI**: Download `coding-tokens-cli-macos-arm64`, `coding-tokens-cli-macos-x64`, `coding-tokens-cli-linux-x64`, or `coding-tokens-cli-win-x64.exe` from the same release page.

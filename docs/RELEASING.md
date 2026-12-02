@@ -1,6 +1,6 @@
 # Releasing Coding Tokens
 
-Coding Tokens ships desktop installers and standalone CLI binaries for macOS, Windows, and Linux from every `v*` tag. macOS builds are automatically signed and notarized when Apple signing secrets are configured, and fall back to unsigned builds when they are not yet set. This guide covers Apple certificate setup, the signing helper script, GitHub secrets, the platform matrix, local signed builds, and the release checklist.
+Coding Tokens ships desktop installers and standalone CLI binaries for macOS, Windows, and Linux from every `v*` tag. macOS app releases require Developer ID signing and notarization, and the release workflow fails immediately if any Apple signing secret is missing or if signing, notarization, or verification fails. This guide covers Apple certificate setup, the signing helper script, GitHub secrets, the platform matrix, local signed builds, and the release checklist.
 
 ## What you need to do
 
@@ -11,14 +11,14 @@ The workflows are already committed. To enable signed and notarized macOS releas
 3. Add the seven repository secrets listed in section 2 (for example with `gh secret set`).
 4. Push a `v*` tag. The matrix builds macOS arm64, macOS x64, Windows x64, and Linux x64 desktop installers plus standalone CLI binaries, then publishes one GitHub Release with checksums.
 
-If the Apple signing secrets are absent, the workflow emits a warning and produces unsigned macOS installers so multi-platform releases can still proceed while credentials are being prepared.
+If any of the seven Apple signing or notarization secrets are missing, or if signing, notarization, stapling, or verification fails, the release workflow fails immediately and does not publish a release.
 
 The pipeline is:
 
 1. `bun run release <version>` bumps `package.json` and folds the changelog.
 2. You commit, tag `v<version>` and push the tag.
 3. GitHub Actions verifies the source, then builds on native runners:
-   `macos-15` (arm64), `macos-15-intel` (x64), `ubuntu-24.04` and
+   `macos-26` (arm64), `macos-26-intel` (x64), `ubuntu-26.04` and
    `windows-2025`.
 4. The macOS jobs import the Developer ID certificate, sign, notarize, staple
    and verify the app and DMG.
@@ -214,9 +214,10 @@ hdiutil attach -readonly artifacts/macos-arm64-CodingTokens.dmg
    ```
 
 5. Watch the **Release** workflow. It verifies that the tag matches
-   `package.json`, builds signed and notarized macOS bundles when all seven Apple
-   secrets are configured (or unsigned bundles otherwise), builds Windows/Linux
-   installers and CLI binaries, and publishes the GitHub Release.
+   `package.json`, requires all seven Apple secrets to build, sign, notarize,
+   and verify the macOS bundle and DMG (failing the workflow if any secret is
+   missing or verification fails), builds Windows/Linux installers and CLI
+   binaries, and publishes the GitHub Release.
 
 6. Sanity-check the published release: download the DMG on a machine that has
    never seen the app, install, launch, and confirm the version in the About
