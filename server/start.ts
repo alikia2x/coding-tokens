@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { handleApi } from "./api";
-import { store } from "./data/store";
+import { type DesktopUpdateBridge, store } from "./data/store";
 
 export interface StartServerOptions {
 	port?: number;
@@ -14,6 +14,8 @@ export interface StartServerOptions {
 	useIndexWorker?: boolean;
 	pickDirectory?: () => Promise<string | null>;
 	revealPath?: (targetPath: string) => void | Promise<void>;
+	openExternal?: (url: string) => void | Promise<void>;
+	updateController?: DesktopUpdateBridge;
 	toggleWindowMaximize?: () => void;
 }
 
@@ -116,6 +118,8 @@ export function startServer(options: StartServerOptions = {}) {
 		useIndexWorker: options.useIndexWorker,
 		pickDirectory: options.pickDirectory,
 		revealPath: options.revealPath,
+		openExternal: options.openExternal,
+		updateController: options.updateController,
 	});
 	const apiOptions = options.toggleWindowMaximize
 		? { toggleWindowMaximize: options.toggleWindowMaximize }

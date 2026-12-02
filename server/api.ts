@@ -12,6 +12,7 @@ import { isKnownHarness } from "@shared/colors";
 import type {
 	AppLocale,
 	AppSettings,
+	AutoUpdateMode,
 	BatchExportOrganization,
 	CustomModelPriceRule,
 	ExploreBucket,
@@ -171,6 +172,7 @@ const exploreChartSet = new Set(["bar", "line", "area"]);
 const overviewModelsMetricSet = new Set(["cost", "tokens"]);
 const overviewShareDimensionSet = new Set(["project", "harness"]);
 const inspectorModeSet = new Set(["side", "inline"]);
+const autoUpdateModeSet = new Set<AutoUpdateMode>(["auto", "notify", "off"]);
 const workBlockHeightSet = new Set(["compact", "standard", "tall"]);
 const sessionContentWidthSet = new Set(["narrow", "standard", "wide", "full"]);
 const organizationSet = new Set<BatchExportOrganization>([
@@ -324,6 +326,13 @@ function validateSettingsPatch(
 				break;
 			case "liveTrackingEnabled":
 				patch.liveTrackingEnabled = assertBoolean(value, key);
+				break;
+			case "autoUpdateMode":
+				patch.autoUpdateMode = assertEnum<AutoUpdateMode>(
+					value,
+					autoUpdateModeSet,
+					key,
+				);
 				break;
 			case "syncConcurrency":
 				if (value === "auto") {
@@ -715,6 +724,53 @@ export async function handleApi(
 				setTimeout(() => void store.start(), 0);
 			}
 			return json(store.status() satisfies StatusPayload);
+		}
+
+		if (resource === "update") {
+			if (segments.length === 2 && method === "GET") {
+				return json(store.getUpdateState());
+			}
+			if (
+				segments.length === 3 &&
+				segments[2] === "check" &&
+				method === "POST"
+			) {
+				return json(await store.checkForUpdate());
+			}
+			if (
+				segments.length === 3 &&
+				segments[2] === "download" &&
+				method === "POST"
+			) {
+				return json(await store.downloadUpdate());
+			}
+			if (
+				segments.length === 3 &&
+				segments[2] === "apply" &&
+				method === "POST"
+			) {
+				if (!store.hasUpdateController()) {
+					throw new ApiValidationError(
+						"Updates are only supported in the desktop app",
+						400,
+					);
+				}
+				try {
+					return json(await store.applyUpdate());
+				} catch (error) {
+					throw new ApiValidationError(
+						error instanceof Error ? error.message : String(error),
+						409,
+					);
+				}
+			}
+			if (
+				segments.length === 3 &&
+				segments[2] === "releases" &&
+				method === "POST"
+			) {
+				return json(await store.openReleasePage());
+			}
 		}
 
 		if (resource === "events" && method === "GET") {

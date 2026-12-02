@@ -141,6 +141,9 @@ const { Sparkline } = await import("~/components/charts/sparkline");
 const { TooltipProvider } = await import("~/components/ui/tooltip");
 const { RangeProvider } = await import("~/lib/range");
 const { SettingsProvider } = await import("~/lib/settings");
+const { ThemeProvider } = await import("~/lib/theme");
+const { SettingsPage } = await import("~/pages/settings");
+const { AppRail } = await import("~/components/app-rail");
 
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1166,5 +1169,195 @@ describe("UI Component Regressions Suite", () => {
 		click(subagentsBtn);
 		await sleep(40);
 		expect(document.body.textContent).toContain("Child Explorer");
+	});
+
+	test("SettingsPage updates section and AppRail show ready update and trigger restart apply", async () => {
+		const updateCalls: string[] = [];
+		const updateState = {
+			supported: true,
+			channel: "stable",
+			currentVersion: "0.8.0",
+			latestVersion: "0.9.0",
+			stage: "ready" as const,
+			message: "Update bundle downloaded and prepared",
+			error: null,
+			progress: 100,
+			bytesDownloaded: 1024,
+			totalBytes: 1024,
+			checkedAt: Date.now(),
+			releaseUrl: "https://github.com/alikia2x/coding-tokens/releases/latest",
+		};
+		const statusPayload = {
+			ready: true,
+			indexing: false,
+			phase: "Ready",
+			progress: { completed: 1, total: 1, unit: "harnesses" as const },
+			indexedAt: Date.now(),
+			durationMs: 10,
+			error: null,
+			appVersion: "0.8.0",
+			desktopPlatform: "darwin",
+			update: updateState,
+			totals: { sessions: 0, records: 0 },
+			harnesses: [],
+			warnings: [],
+		};
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/status")) {
+				return new Response(JSON.stringify(statusPayload), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url.includes("/api/settings")) {
+				return new Response(
+					JSON.stringify({
+						theme: "system",
+						locale: "en",
+						defaultRange: "30d",
+						defaultDetailLevel: "chat",
+						includeInternal: false,
+						exploreMode: "time",
+						exploreMetric: "cost",
+						exploreDimension: "model",
+						exploreBucket: "auto",
+						exploreBreakdown: "harness",
+						exploreChart: "line",
+						autoRefreshMinutes: 0,
+						overviewModelsMetric: "cost",
+						overviewShareDimension: "project",
+						batchExportOrganization: "flat",
+						batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
+						batchExportIncludeTimestamps: true,
+						batchExportIncludeTokenStats: false,
+						batchExportAsZip: false,
+						singleExportIncludeTimestamps: true,
+						singleExportIncludeTokenStats: false,
+						autoUpdateMode: "auto",
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/pricing")) {
+				return new Response(
+					JSON.stringify({
+						status: {
+							state: "fresh",
+							endpoint: "https://models.dev/api.json",
+							cachePath: "/tmp/pricing.json",
+							autoFetch: true,
+							cacheTtlHours: 24,
+							fetchedAt: Date.now(),
+							expiresAt: Date.now() + 86_400_000,
+							modelCount: 10,
+							providerCount: 2,
+							lastError: null,
+							fetching: false,
+							history: [],
+							summary: {
+								activeModels: 0,
+								customModels: 0,
+								catalogModels: 0,
+								recordedOnlyModels: 0,
+								fallbackModels: 0,
+								unpricedModels: 0,
+								unpricedRequests: 0,
+							},
+						},
+						settings: {
+							autoFetch: true,
+							endpoint: "https://models.dev/api.json",
+							cacheTtlHours: 24,
+							customRules: {},
+						},
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/update/apply") && init?.method === "POST") {
+				updateCalls.push("apply");
+				return new Response(
+					JSON.stringify({ ...updateState, stage: "applying" }),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		if (!window.matchMedia) {
+			window.matchMedia = (() => ({
+				matches: false,
+				media: "",
+				onchange: null,
+				addListener: () => {},
+				removeListener: () => {},
+				addEventListener: () => {},
+				removeEventListener: () => {},
+				dispatchEvent: () => false,
+			})) as unknown as typeof window.matchMedia;
+		}
+		const client = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(
+					ThemeProvider,
+					null,
+					React.createElement(
+						TooltipProvider,
+						null,
+						React.createElement(
+							SettingsProvider,
+							null,
+							React.createElement(
+								MemoryRouter,
+								{ initialEntries: ["/settings?section=updates"] },
+								React.createElement(
+									RangeProvider,
+									null,
+									React.createElement(
+										"div",
+										null,
+										React.createElement(AppRail, {
+											status: statusPayload,
+											expanded: true,
+										}),
+										React.createElement(
+											Routes,
+											null,
+											React.createElement(Route, {
+												path: "/settings",
+												element: React.createElement(SettingsPage),
+											}),
+										),
+									),
+								),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		expect(container.textContent).toContain("v0.8.0");
+		expect(container.textContent).toContain("v0.9.0 ready");
+
+		const restartBtn = Array.from(container.querySelectorAll("button")).find(
+			(btn) => btn.textContent?.includes("Restart to update"),
+		);
+		expect(restartBtn).toBeDefined();
+		click(restartBtn);
+		await sleep(40);
+		expect(updateCalls).toEqual(["apply"]);
 	});
 });

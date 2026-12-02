@@ -308,6 +308,49 @@ describe("Server REST API Integration Suite", () => {
 			expect(fetched.batchExportAsZip).toBe(true);
 		});
 
+		test("API-T1-07b: PUT /api/settings validates and persists autoUpdateMode", async () => {
+			const defaultRes = await dispatchApi("/api/settings");
+			const defaults = await defaultRes.json();
+			expect(defaults.autoUpdateMode).toBe("auto");
+
+			const putRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { autoUpdateMode: "notify" },
+			});
+			expect(putRes.status).toBe(200);
+			const updated = await putRes.json();
+			expect(updated.autoUpdateMode).toBe("notify");
+
+			const badRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { autoUpdateMode: "invalid" },
+			});
+			expect(badRes.status).toBe(400);
+
+			await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { autoUpdateMode: "auto" },
+			});
+		});
+
+		test("API-T1-07c: GET /api/update and update endpoints handle non-desktop fallback", async () => {
+			const res = await dispatchApi("/api/update");
+			expect(res.status).toBe(200);
+			const state = await res.json();
+			expect(state.supported).toBe(false);
+			expect(state.stage).toBe("disabled");
+
+			const checkRes = await dispatchApi("/api/update/check", {
+				method: "POST",
+			});
+			expect(checkRes.status).toBe(200);
+
+			const applyRes = await dispatchApi("/api/update/apply", {
+				method: "POST",
+			});
+			expect(applyRes.status).toBe(400);
+		});
+
 		test("API-T1-08: GET /api/status returns indexing status payload", async () => {
 			const res = await dispatchApi("/api/status");
 			expect(res.status).toBe(200);

@@ -1,13 +1,15 @@
 import path from "node:path";
-import { app, BrowserWindow, Utils } from "electrobun/main";
+import { app, BrowserWindow, Updater, Utils } from "electrobun/main";
 import {
 	type ApplicationMenuItemConfig,
 	setApplicationMenu,
 } from "electrobun/main/app-menu";
 import { VIEWS_FOLDER } from "electrobun/main/paths";
+import pkg from "../package.json";
 import { store } from "../server/data/store";
 import { startServer } from "../server/start";
 import { defaultPlatformPathService } from "../src/platform/paths";
+import { createDesktopUpdater } from "./updater";
 import {
 	attachWindowMinSizeGuard,
 	DEFAULT_MIN_WINDOW_SIZE,
@@ -73,6 +75,12 @@ const userDataDir =
 	defaultPlatformPathService.getDataDir("coding-tokens");
 const databasePath = path.join(userDataDir, "coding-tokens.sqlite");
 let mainWindow: BrowserWindow | undefined;
+const updater = createDesktopUpdater({
+	adapter: Updater,
+	fallbackVersion: pkg.version,
+	getAutoUpdateMode: () => store.readSettings().autoUpdateMode ?? "auto",
+	onStateChange: (next) => store.setUpdateState(next),
+});
 const { server, port } = startServer({
 	port: 0,
 	hostname: "127.0.0.1",
@@ -93,6 +101,10 @@ const { server, port } = startServer({
 	revealPath: (targetPath: string) => {
 		Utils.showItemInFolder(targetPath);
 	},
+	openExternal: (url: string) => {
+		Utils.openExternal(url);
+	},
+	updateController: updater,
 	toggleWindowMaximize: () => {
 		if (!mainWindow) return;
 		if (mainWindow.isMaximized()) {
@@ -120,6 +132,7 @@ let serverStopped = false;
 const stopDesktopServer = () => {
 	if (serverStopped) return;
 	serverStopped = true;
+	updater.dispose();
 	try {
 		server.stop();
 	} catch {}
@@ -127,6 +140,10 @@ const stopDesktopServer = () => {
 		store.close();
 	} catch {}
 };
+
+void updater.init().catch((error) => {
+	console.error("Failed to initialize updater", error);
+});
 
 app.on("before-quit", stopDesktopServer);
 mainWindow.on("close", stopDesktopServer);

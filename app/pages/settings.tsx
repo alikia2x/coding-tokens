@@ -1,11 +1,13 @@
 import {
 	type AppLocale,
+	type AutoUpdateMode,
 	SESSION_DETAIL_LEVELS,
 	type SessionContentWidth,
 } from "@shared/types";
 import { cn } from "cn";
 import {
 	Activity,
+	ArrowDownToLine,
 	ArrowUpRight,
 	Eye,
 	Keyboard,
@@ -20,8 +22,8 @@ import {
 	Sun,
 	X,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { Link } from "react-router";
+import { type ReactNode, useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { PricingCatalogDialog } from "~/components/pricing/pricing-catalog-dialog";
 import { Button } from "~/components/ui/button";
@@ -40,6 +42,7 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
+import { api } from "~/lib/api";
 import { formatDateTime, formatNumber, formatRelativeTime } from "~/lib/format";
 import {
 	SUPPORTED_LOCALES,
@@ -48,7 +51,10 @@ import {
 	useT,
 } from "~/lib/i18n";
 import {
+	useApplyUpdate,
 	useCancelRefresh,
+	useCheckForUpdate,
+	useDownloadUpdate,
 	usePricing,
 	useRefreshData,
 	useStatus,
@@ -64,12 +70,24 @@ type SettingsSectionId =
 	| "display"
 	| "shortcuts"
 	| "sync"
-	| "explore";
+	| "explore"
+	| "updates";
+
+const SETTINGS_SECTION_IDS = new Set<SettingsSectionId>([
+	"appearance",
+	"workspace",
+	"display",
+	"shortcuts",
+	"sync",
+	"explore",
+	"updates",
+]);
 
 interface SettingEntry {
 	id: string;
 	label: string;
 	description?: string;
+	descriptionClassName?: string;
 	keywords?: string;
 	control: ReactNode;
 }
@@ -82,10 +100,29 @@ export function SettingsPage() {
 	const pricingStatus = pricing.data?.status;
 	const refresh = useRefreshData();
 	const cancelRefresh = useCancelRefresh();
+	const checkForUpdate = useCheckForUpdate();
+	const downloadUpdate = useDownloadUpdate();
+	const applyUpdate = useApplyUpdate();
 	const [pricingOpen, setPricingOpen] = useState(false);
-	const [activeNav, setActiveNav] = useState<SettingsSectionId>("appearance");
+	const [searchParams, setSearchParams] = useSearchParams();
+	const sectionParam = searchParams.get("section");
+	const initialSection: SettingsSectionId =
+		sectionParam && SETTINGS_SECTION_IDS.has(sectionParam as SettingsSectionId)
+			? (sectionParam as SettingsSectionId)
+			: "appearance";
+	const [activeNav, setActiveNav] = useState<SettingsSectionId>(initialSection);
 	const [searchQuery, setSearchQuery] = useState("");
 	const t = useT();
+
+	useEffect(() => {
+		if (
+			sectionParam &&
+			SETTINGS_SECTION_IDS.has(sectionParam as SettingsSectionId)
+		) {
+			setActiveNav(sectionParam as SettingsSectionId);
+			setSearchQuery("");
+		}
+	}, [sectionParam]);
 
 	const navItems: Array<{
 		id: SettingsSectionId;
@@ -124,6 +161,11 @@ export function SettingsPage() {
 			label: t("settings.exploreAndPricing"),
 			icon: <Sliders className="size-4" />,
 		},
+		{
+			id: "updates",
+			label: t("updates.section"),
+			icon: <ArrowDownToLine className="size-4" />,
+		},
 	];
 
 	const concurrencyValue =
@@ -134,6 +176,40 @@ export function SettingsPage() {
 
 	const isIndexing = Boolean(status.data?.indexing);
 	const canCancel = Boolean(status.data?.indexing && status.data?.canCancel);
+	const updateState = status.data?.update;
+	const appVersion =
+		updateState?.currentVersion ?? status.data?.appVersion ?? "0.0.0";
+	const updateStage = updateState?.stage ?? "disabled";
+	const releaseUrl =
+		updateState?.releaseUrl ??
+		"https://github.com/alikia2x/coding-tokens/releases/latest";
+	const updateError =
+		(applyUpdate.isError ? applyUpdate.error.message : null) ??
+		(downloadUpdate.isError ? downloadUpdate.error.message : null) ??
+		(checkForUpdate.isError ? checkForUpdate.error.message : null) ??
+		(updateStage === "error" ? updateState?.error : null);
+
+	const formatVersionTag = (version: string | null | undefined) =>
+		version ? `v${version.replace(/^v/iu, "")}` : "";
+
+	const updateDescription = (() => {
+		if (updateError) return updateError;
+		if (!updateState?.supported) return undefined;
+		switch (updateStage) {
+			case "available":
+				return t("updates.availableVersion", {
+					version: formatVersionTag(updateState.latestVersion),
+				});
+			case "ready":
+				return t("updates.readyVersion", {
+					version: formatVersionTag(updateState.latestVersion),
+				});
+			case "up-to-date":
+				return t("updates.upToDate");
+			default:
+				return undefined;
+		}
+	})();
 
 	const settingSections: Record<
 		Exclude<SettingsSectionId, "shortcuts">,
@@ -697,6 +773,118 @@ export function SettingsPage() {
 				),
 			},
 		],
+		updates: [
+			{
+				id: "app-version",
+				label: t("updates.version"),
+				description: updateDescription,
+				descriptionClassName: updateError ? "text-destructive" : undefined,
+				keywords: `version update ${appVersion}`,
+				control: (
+					<div className="flex flex-wrap items-center justify-end gap-2.5">
+						<span className="inline-flex items-center rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[11.5px] text-foreground/85 tabular">
+							v{appVersion}
+						</span>
+						{updateState?.supported ? (
+							updateStage === "ready" ? (
+								<Button
+									size="sm"
+									disabled={applyUpdate.isPending}
+									onClick={() => applyUpdate.mutate()}
+								>
+									{t("updates.restart")}
+								</Button>
+							) : updateStage === "available" ? (
+								<Button
+									variant="subtle"
+									size="sm"
+									disabled={downloadUpdate.isPending}
+									onClick={() => downloadUpdate.mutate()}
+								>
+									{t("updates.download")}
+								</Button>
+							) : (
+								<Button
+									variant="subtle"
+									size="sm"
+									disabled={
+										updateStage === "checking" ||
+										updateStage === "downloading" ||
+										updateStage === "applying" ||
+										checkForUpdate.isPending
+									}
+									onClick={() => checkForUpdate.mutate()}
+								>
+									{updateStage === "checking" ||
+									updateStage === "downloading" ||
+									updateStage === "applying" ? (
+										<RotateCw className="size-3.5 animate-spin" />
+									) : null}
+									<span>
+										{updateStage === "checking"
+											? t("updates.checking")
+											: updateStage === "downloading"
+												? updateState.progress != null
+													? t("updates.downloadingProgress", {
+															progress: Math.round(updateState.progress),
+														})
+													: t("updates.downloading")
+												: updateStage === "applying"
+													? t("updates.installing")
+													: t("updates.checkNow")}
+									</span>
+								</Button>
+							)
+						) : null}
+					</div>
+				),
+			},
+			{
+				id: "auto-update",
+				label: t("updates.autoUpdate"),
+				control: (
+					<Select
+						value={settings.autoUpdateMode ?? "auto"}
+						onValueChange={(value) =>
+							update({ autoUpdateMode: value as AutoUpdateMode })
+						}
+					>
+						<SelectTrigger size="sm" className="w-[172px] text-[12px]">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent align="end">
+							<SelectItem value="auto">{t("updates.modeAuto")}</SelectItem>
+							<SelectItem value="notify">{t("updates.modeNotify")}</SelectItem>
+							<SelectItem value="off">{t("updates.modeOff")}</SelectItem>
+						</SelectContent>
+					</Select>
+				),
+			},
+			{
+				id: "release-history",
+				label: t("updates.releases"),
+				control: status.data?.desktopPlatform ? (
+					<Button
+						variant="subtle"
+						size="sm"
+						onClick={() => void api.openReleasePage().catch(() => {})}
+					>
+						<span>{t("updates.openReleases")}</span>
+						<ArrowUpRight className="size-3.5" />
+					</Button>
+				) : (
+					<a
+						href={releaseUrl}
+						target="_blank"
+						rel="noreferrer"
+						className="inline-flex select-none items-center gap-1 rounded-lg px-2.5 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+					>
+						<span>{t("updates.openReleases")}</span>
+						<ArrowUpRight className="size-3.5" />
+					</a>
+				),
+			},
+		],
 	};
 
 	const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -844,6 +1032,11 @@ export function SettingsPage() {
 								onClick={() => {
 									setActiveNav(item.id);
 									if (searchQuery) setSearchQuery("");
+									if (sectionParam && sectionParam !== item.id) {
+										const next = new URLSearchParams(searchParams);
+										next.delete("section");
+										setSearchParams(next, { replace: true });
+									}
 								}}
 								className={cn(
 									"flex h-8.5 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors",
@@ -886,6 +1079,7 @@ export function SettingsPage() {
 														key={entry.id}
 														label={entry.label}
 														description={entry.description}
+														descriptionClassName={entry.descriptionClassName}
 													>
 														{entry.control}
 													</SettingRow>
@@ -941,6 +1135,10 @@ export function SettingsPage() {
 										<p className="mt-1 text-[12.5px] text-muted-foreground">
 											{t("settings.subtitle")}
 										</p>
+									) : activeMeta?.subtitle ? (
+										<p className="mt-1 text-[12.5px] text-muted-foreground">
+											{activeMeta.subtitle}
+										</p>
 									) : null}
 								</header>
 								<div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-card/40 px-4">
@@ -949,6 +1147,7 @@ export function SettingsPage() {
 											key={entry.id}
 											label={entry.label}
 											description={entry.description}
+											descriptionClassName={entry.descriptionClassName}
 										>
 											{entry.control}
 										</SettingRow>
@@ -984,10 +1183,12 @@ function ShortcutKeycaps({ tokens }: { tokens: string[] }) {
 function SettingRow({
 	label,
 	description,
+	descriptionClassName,
 	children,
 }: {
 	label: string;
 	description?: string;
+	descriptionClassName?: string;
 	children: ReactNode;
 }) {
 	return (
@@ -995,7 +1196,12 @@ function SettingRow({
 			<div className="min-w-0 flex-1 select-none">
 				<div className="text-[13px] font-medium text-foreground">{label}</div>
 				{description ? (
-					<div className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+					<div
+						className={cn(
+							"mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground",
+							descriptionClassName,
+						)}
+					>
 						{description}
 					</div>
 				) : null}

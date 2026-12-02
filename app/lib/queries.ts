@@ -1,5 +1,6 @@
 import type {
 	AppSettings,
+	AppUpdateState,
 	CustomModelPriceRule,
 	DetailItem,
 	ExploreBucket,
@@ -708,5 +709,43 @@ export function useDeletePricingRule() {
 			queryClient.setQueryData(queryKeys.pricing, data);
 			await invalidatePricingDependents(queryClient);
 		},
+	});
+}
+
+function applyUpdateStateToStatusCache(
+	queryClient: ReturnType<typeof useQueryClient>,
+	updateState: AppUpdateState,
+) {
+	queryClient.setQueryData<StatusPayload>(queryKeys.status, (prev) => {
+		if (!prev) return prev;
+		return {
+			...prev,
+			appVersion: updateState.currentVersion,
+			update: updateState,
+		};
+	});
+}
+
+export function useCheckForUpdate() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: api.checkForUpdate,
+		onSuccess: (next) => applyUpdateStateToStatusCache(queryClient, next),
+	});
+}
+
+export function useDownloadUpdate() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: api.downloadUpdate,
+		onSuccess: (next) => applyUpdateStateToStatusCache(queryClient, next),
+	});
+}
+
+export function useApplyUpdate() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: api.applyUpdate,
+		onSuccess: (next) => applyUpdateStateToStatusCache(queryClient, next),
 	});
 }

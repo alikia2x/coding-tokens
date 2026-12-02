@@ -447,6 +447,34 @@ export interface StatusProgress {
 	activeWorkers?: number;
 }
 
+export type AutoUpdateMode = "auto" | "notify" | "off";
+
+export type AppUpdateStage =
+	| "idle"
+	| "checking"
+	| "up-to-date"
+	| "available"
+	| "downloading"
+	| "ready"
+	| "applying"
+	| "error"
+	| "disabled";
+
+export interface AppUpdateState {
+	supported: boolean;
+	channel: string;
+	currentVersion: string;
+	latestVersion: string | null;
+	stage: AppUpdateStage;
+	message: string | null;
+	error: string | null;
+	progress: number | null;
+	bytesDownloaded: number | null;
+	totalBytes: number | null;
+	checkedAt: number | null;
+	releaseUrl: string;
+}
+
 export interface StatusPayload {
 	ready: boolean;
 	indexing: boolean;
@@ -458,8 +486,10 @@ export interface StatusPayload {
 	indexedAt: number | null;
 	durationMs: number | null;
 	error: string | null;
+	appVersion?: string;
 	desktopPlatform?: string;
 	canPickDirectory?: boolean;
+	update?: AppUpdateState;
 	totals: { sessions: number; records: number };
 	harnesses: HarnessInfo[];
 	warnings: string[];
@@ -887,6 +917,7 @@ export interface AppSettings {
 	singleExportIncludeTimestamps: boolean;
 	singleExportIncludeTokenStats: boolean;
 	liveTrackingEnabled?: boolean;
+	autoUpdateMode?: AutoUpdateMode;
 	syncConcurrency?: number | "auto";
 	defaultSessionSidebarOpen?: boolean;
 	inspectorDefaultMode?: "side" | "inline";
@@ -923,6 +954,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	singleExportIncludeTimestamps: true,
 	singleExportIncludeTokenStats: false,
 	liveTrackingEnabled: true,
+	autoUpdateMode: "auto",
 	syncConcurrency: "auto",
 	defaultSessionSidebarOpen: true,
 	inspectorDefaultMode: "side",

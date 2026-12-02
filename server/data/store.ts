@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type {
+	AppUpdateState,
 	CustomModelPriceRule,
 	HarnessInfo,
 	HarnessName,
@@ -25,6 +26,7 @@ import {
 	DEFAULT_SETTINGS,
 	HARNESS_NAMES,
 } from "@shared/types";
+import pkg from "../../package.json";
 import { defaultPlatformPathService } from "../../src/platform/paths";
 import {
 	applyPricingToRecords,
@@ -74,6 +76,17 @@ export interface SessionEntry {
 	meta: SessionMeta;
 	records: UsageRecord[];
 }
+
+export interface DesktopUpdateBridge {
+	getState: () => AppUpdateState;
+	checkForUpdate: () => Promise<AppUpdateState>;
+	downloadUpdate: () => Promise<AppUpdateState>;
+	applyUpdate: () => Promise<AppUpdateState>;
+	onSettingsChange?: (settings: AppSettings) => void;
+}
+
+const DEFAULT_RELEASE_PAGE_URL =
+	"https://github.com/alikia2x/coding-tokens/releases/latest";
 
 export type StoreStreamEvent =
 	| { event: "sync:status"; data: StatusPayload }
@@ -152,6 +165,9 @@ export class DataStore {
 	private skipAutoPricingRefresh = false;
 	private pickDirectory?: () => Promise<string | null>;
 	private revealPath?: (targetPath: string) => void | Promise<void>;
+	private openExternal?: (url: string) => void | Promise<void>;
+	private updateController?: DesktopUpdateBridge;
+	private updateState: AppUpdateState | null = null;
 	private pricingManager = new PricingCatalogManager();
 	private pricingLoaded = false;
 	private pricingVersion = 0;
@@ -210,6 +226,8 @@ export class DataStore {
 			skipAutoPricingRefresh?: boolean;
 			pickDirectory?: () => Promise<string | null>;
 			revealPath?: (targetPath: string) => void | Promise<void>;
+			openExternal?: (url: string) => void | Promise<void>;
+			updateController?: DesktopUpdateBridge;
 		} = {},
 	): void {
 		if (options.dbPath && options.dbPath !== this.dbPath) {
@@ -264,6 +282,13 @@ export class DataStore {
 		}
 		if (options.revealPath !== undefined) {
 			this.revealPath = options.revealPath;
+		}
+		if (options.openExternal !== undefined) {
+			this.openExternal = options.openExternal;
+		}
+		if (options.updateController !== undefined) {
+			this.updateController = options.updateController;
+			this.updateState = options.updateController.getState();
 		}
 	}
 
@@ -356,6 +381,67 @@ export class DataStore {
 		return this.dbPath;
 	}
 
+	setUpdateState(next: AppUpdateState): void {
+		const prevStage = this.updateState?.stage;
+		this.updateState = { ...next };
+		this.broadcastStatus(prevStage !== next.stage);
+	}
+
+	getUpdateState(): AppUpdateState {
+		if (this.updateState) return { ...this.updateState };
+		if (this.updateController) return this.updateController.getState();
+		return {
+			supported: false,
+			channel: this.desktopPlatform ? "dev" : "web",
+			currentVersion: pkg.version,
+			latestVersion: null,
+			stage: "disabled",
+			message: null,
+			error: null,
+			progress: null,
+			bytesDownloaded: null,
+			totalBytes: null,
+			checkedAt: null,
+			releaseUrl: DEFAULT_RELEASE_PAGE_URL,
+		};
+	}
+
+	hasUpdateController(): boolean {
+		return Boolean(this.updateController);
+	}
+
+	async checkForUpdate(): Promise<AppUpdateState> {
+		if (!this.updateController) return this.getUpdateState();
+		const next = await this.updateController.checkForUpdate();
+		this.setUpdateState(next);
+		return next;
+	}
+
+	async downloadUpdate(): Promise<AppUpdateState> {
+		if (!this.updateController) return this.getUpdateState();
+		const next = await this.updateController.downloadUpdate();
+		this.setUpdateState(next);
+		return next;
+	}
+
+	async applyUpdate(): Promise<AppUpdateState> {
+		if (!this.updateController) {
+			throw new Error("Updates are only supported in the desktop app");
+		}
+		const next = await this.updateController.applyUpdate();
+		this.setUpdateState(next);
+		return next;
+	}
+
+	async openReleasePage(): Promise<{ ok: boolean; supported: boolean }> {
+		const url = this.getUpdateState().releaseUrl;
+		if (this.openExternal) {
+			await this.openExternal(url);
+			return { ok: true, supported: true };
+		}
+		return { ok: false, supported: false };
+	}
+
 	private ensurePricingLoaded(existingDb?: StoreDatabase): void {
 		if (this.pricingLoaded) return;
 		const db = existingDb ?? this.getDb();
@@ -383,6 +469,7 @@ export class DataStore {
 		const current = this.readSettingsFromDb(db);
 		const next = { ...current, ...partial };
 		writeSetting(db, "app_settings", JSON.stringify(next));
+		this.updateController?.onSettingsChange?.(next);
 		return next;
 	}
 
@@ -549,10 +636,14 @@ export class DataStore {
 			indexedAt: this.indexedAt,
 			durationMs: this.durationMs,
 			error: this.error,
+			appVersion: this.updateState?.currentVersion || pkg.version,
 			...(this.desktopPlatform
 				? { desktopPlatform: this.desktopPlatform }
 				: {}),
 			canPickDirectory: Boolean(this.pickDirectory),
+			...(this.updateState || this.updateController || this.desktopPlatform
+				? { update: this.getUpdateState() }
+				: {}),
 			totals: {
 				sessions: this.recordsBySession.size,
 				records: recordCount,

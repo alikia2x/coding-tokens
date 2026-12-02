@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Automatic desktop updates via Electrobun (`desktop/updater.ts`) with startup and periodic background checks, automatic background downloads by default, and one-click restart-to-install handoff.
+- Configurable update preferences (`autoUpdateMode`: auto-download, notify only, or off), live download progress over `/api/events`, and an Updates section in Settings plus sidebar status indicators.
+- Retained `stable-*-update.json` manifests and `stable-*.tar.zst` bundles in the GitHub Release workflow so packaged desktop builds can self-update from `releases/latest/download`.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added

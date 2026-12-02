@@ -1,11 +1,13 @@
 import type { StatusPayload } from "@shared/types";
 import { cn } from "cn";
 import {
+	ArrowDownToLine,
 	Blocks,
 	Compass,
 	FolderKanban,
 	LayoutGrid,
 	MessagesSquare,
+	RotateCw,
 	Settings,
 	Shapes,
 } from "lucide-react";
@@ -15,8 +17,10 @@ import { CommandSearch } from "~/components/command-search";
 import { LanguageToggle } from "~/components/language-toggle";
 import { RefreshButton } from "~/components/refresh-button";
 import { ThemeToggle } from "~/components/theme-toggle";
+import { Button } from "~/components/ui/button";
 import { useResolvedRange } from "~/lib/hooks";
 import { type TranslationKey, useT } from "~/lib/i18n";
+import { useApplyUpdate } from "~/lib/queries";
 import { rangeQueryString } from "~/lib/time-range";
 
 export interface RailNavItem {
@@ -67,8 +71,9 @@ export const primaryNavItems: RailNavItem[] = [
 	},
 ];
 
-function navHref(to: string, rangeQuery: string): string {
-	return rangeQuery ? `${to}?${rangeQuery}` : to;
+function navHref(to: string, rangeQuery: string, extraQuery?: string): string {
+	const parts = [rangeQuery, extraQuery].filter(Boolean);
+	return parts.length > 0 ? `${to}?${parts.join("&")}` : to;
 }
 
 export function AppRail({
@@ -82,6 +87,21 @@ export function AppRail({
 	const range = useResolvedRange();
 	const rangeQuery = rangeQueryString(range);
 	const pricingError = status.pricing?.lastError;
+	const updateState = status.update;
+	const applyUpdate = useApplyUpdate();
+	const hasUpdateAttention = Boolean(
+		updateState?.supported &&
+			(updateState.stage === "available" || updateState.stage === "ready"),
+	);
+	const updateSettingsHref = navHref(
+		"/settings",
+		rangeQuery,
+		"section=updates",
+	);
+
+	const updateVersionTag = updateState?.latestVersion
+		? `v${updateState.latestVersion.replace(/^v/iu, "")}`
+		: "";
 
 	return (
 		<aside
@@ -101,6 +121,7 @@ export function AppRail({
 						const Icon = item.icon;
 						const showPricingDot =
 							item.to === "/models" && Boolean(pricingError);
+
 						return (
 							<NavLink
 								key={item.to}
@@ -130,6 +151,55 @@ export function AppRail({
 				</nav>
 
 				<div className="flex flex-col gap-1 px-2.5 pt-3">
+					{updateState?.supported && updateState.stage === "ready" ? (
+						<div className="mb-1 flex flex-col gap-1.5 rounded-lg border border-border bg-card/85 p-2 shadow-2xs">
+							<NavLink
+								to={updateSettingsHref}
+								className="flex items-center gap-1.5 text-[11.5px] font-medium text-foreground hover:underline"
+							>
+								<ArrowDownToLine className="size-3.5 shrink-0 text-primary" />
+								<span className="truncate">
+									{t("updates.readyVersion", {
+										version: updateVersionTag,
+									})}
+								</span>
+							</NavLink>
+							<Button
+								size="sm"
+								className="h-7 w-full text-[11.5px]"
+								disabled={applyUpdate.isPending}
+								onClick={() => applyUpdate.mutate()}
+							>
+								{t("updates.restart")}
+							</Button>
+						</div>
+					) : updateState?.supported && updateState.stage === "downloading" ? (
+						<NavLink
+							to={updateSettingsHref}
+							className="mb-1 flex items-center gap-2 rounded-lg border border-border-subtle bg-card/60 px-2.5 py-1.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+						>
+							<RotateCw className="size-3.5 shrink-0 animate-spin" />
+							<span className="truncate tabular">
+								{updateState.progress != null
+									? t("updates.downloadingProgress", {
+											progress: Math.round(updateState.progress),
+										})
+									: t("updates.downloading")}
+							</span>
+						</NavLink>
+					) : updateState?.supported && updateState.stage === "available" ? (
+						<NavLink
+							to={updateSettingsHref}
+							className="mb-1 flex items-center gap-2 rounded-lg border border-border-subtle bg-card/60 px-2.5 py-1.5 text-[11.5px] font-medium text-foreground transition-colors hover:bg-hover"
+						>
+							<span className="size-1.5 shrink-0 rounded-full bg-primary" />
+							<span className="truncate">
+								{t("updates.availableVersion", {
+									version: updateVersionTag,
+								})}
+							</span>
+						</NavLink>
+					) : null}
 					<CommandSearch variant="icon" tooltipSide="right" expanded />
 					<RefreshButton status={status} tooltipSide="right" expanded />
 					<LanguageToggle
@@ -158,6 +228,9 @@ export function AppRail({
 					>
 						<Settings className="size-4 shrink-0" />
 						<span className="min-w-0 flex-1 truncate">{t("nav.settings")}</span>
+						{hasUpdateAttention ? (
+							<span className="size-1.5 shrink-0 rounded-full bg-primary" />
+						) : null}
 					</NavLink>
 				</div>
 			</div>
@@ -170,6 +243,10 @@ export function AppMobileNav({ status }: { status: StatusPayload }) {
 	const range = useResolvedRange();
 	const rangeQuery = rangeQueryString(range);
 	const pricingError = status.pricing?.lastError;
+	const hasUpdateAttention = Boolean(
+		status.update?.supported &&
+			(status.update.stage === "available" || status.update.stage === "ready"),
+	);
 
 	return (
 		<nav
@@ -179,6 +256,7 @@ export function AppMobileNav({ status }: { status: StatusPayload }) {
 			{primaryNavItems.map((item) => {
 				const Icon = item.icon;
 				const showPricingDot = item.to === "/models" && Boolean(pricingError);
+
 				return (
 					<NavLink
 						key={item.to}
@@ -206,7 +284,7 @@ export function AppMobileNav({ status }: { status: StatusPayload }) {
 				aria-label={t("nav.settings")}
 				className={({ isActive }) =>
 					cn(
-						"flex size-9 items-center justify-center rounded-lg transition-colors",
+						"relative flex size-9 items-center justify-center rounded-lg transition-colors",
 						isActive
 							? "bg-rail-active text-foreground shadow-2xs"
 							: "text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -214,6 +292,9 @@ export function AppMobileNav({ status }: { status: StatusPayload }) {
 				}
 			>
 				<Settings className="size-[17px]" />
+				{hasUpdateAttention ? (
+					<span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
+				) : null}
 			</NavLink>
 		</nav>
 	);

@@ -12,9 +12,13 @@ function flag(name: string, fallback = false): boolean {
 	return value === "1" || value === "true" || value === "yes";
 }
 
+const DEFAULT_RELEASES_BASE_URL =
+	"https://github.com/alikia2x/coding-tokens/releases/latest/download";
+
 // Signing is opt-in so local prototype builds stay unsigned.
 const codesign = flag("CODESIGN");
-const releaseBaseUrl = process.env.RELEASES_BASE_URL?.trim();
+const releaseBaseUrl =
+	process.env.RELEASES_BASE_URL?.trim() || DEFAULT_RELEASES_BASE_URL;
 
 const config = {
 	app: {

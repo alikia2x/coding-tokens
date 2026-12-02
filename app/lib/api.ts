@@ -1,5 +1,6 @@
 import type {
 	AppSettings,
+	AppUpdateState,
 	BatchExportOrganization,
 	BatchSessionExportResult,
 	CustomModelPriceRule,
@@ -370,6 +371,16 @@ export const api = {
 		),
 	toggleWindowMaximize: (): Promise<{ ok: boolean; supported: boolean }> =>
 		sendJson("/api/window/toggle-maximize", "POST", {}),
+	updateStatus: (requestOptions?: RequestOptions) =>
+		getJson<AppUpdateState>("/api/update", requestOptions),
+	checkForUpdate: (): Promise<AppUpdateState> =>
+		sendJson("/api/update/check", "POST", {}),
+	downloadUpdate: (): Promise<AppUpdateState> =>
+		sendJson("/api/update/download", "POST", {}),
+	applyUpdate: (): Promise<AppUpdateState> =>
+		sendJson("/api/update/apply", "POST", {}),
+	openReleasePage: (): Promise<{ ok: boolean; supported: boolean }> =>
+		sendJson("/api/update/releases", "POST", {}),
 	exportSession: (
 		harness: string,
 		sessionId: string,
