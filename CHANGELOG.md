@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
 ### Added
 
 - Automatic desktop updates via Electrobun (`desktop/updater.ts`) with startup and periodic background checks, automatic background downloads by default, and one-click restart-to-install handoff.
