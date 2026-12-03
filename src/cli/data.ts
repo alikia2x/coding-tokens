@@ -1,6 +1,6 @@
+import { resolveDatabasePath } from "../../server/data/database";
 import { store } from "../../server/data/store";
 import { defaultPlatformPathService } from "../platform/paths";
-import { resolveDatabasePath } from "../services/storage";
 import { CLI_NAME, CliUsageError } from "./args";
 import { createSpinner, type Style } from "./terminal";
 

@@ -32,11 +32,12 @@ import {
 import type { SessionDiscoveryItem } from "../types";
 
 export interface ClineFamilyConfig {
-	harness: "cline" | "roo";
+	harness: "cline" | "roo" | "kilo";
 	label: string;
 	includeMode: boolean;
 	includeKiloNeighbors: boolean;
 	fallbackHomeDirs: string[];
+	subtractCacheFromInput?: boolean;
 }
 
 export const CLINE_FAMILY_CONFIG: ClineFamilyConfig = {
@@ -51,8 +52,17 @@ export const ROO_FAMILY_CONFIG: ClineFamilyConfig = {
 	harness: "roo",
 	label: "Roo Code",
 	includeMode: true,
-	includeKiloNeighbors: true,
-	fallbackHomeDirs: [".roo", ".kilo"],
+	includeKiloNeighbors: false,
+	fallbackHomeDirs: [".roo"],
+};
+
+export const KILO_LEGACY_CONFIG: ClineFamilyConfig = {
+	harness: "kilo",
+	label: "Kilo",
+	includeMode: true,
+	includeKiloNeighbors: false,
+	fallbackHomeDirs: [],
+	subtractCacheFromInput: true,
 };
 
 export interface ClineFamilyTaskHistoryItem {
@@ -122,6 +132,32 @@ function applyClineSubagentMeta(
 	return rec;
 }
 
+function extractEnvModelFromApiHistory(apiHistoryPath: string): {
+	modelId: string | null;
+	cwd: string | null;
+} {
+	if (!existsSync(apiHistoryPath)) return { modelId: null, cwd: null };
+	try {
+		const raw = readFileSync(apiHistoryPath, "utf8");
+		let modelId: string | null = null;
+		let cwd: string | null = null;
+		const modelMatch =
+			/#\s*Current\s+Mode[\s\S]*?<model>\s*([^<>\s][^<>]*?)\s*<\/model>/iu.exec(
+				raw,
+			) ?? /<model>\s*([^<>\s][^<>]*?)\s*<\/model>/iu.exec(raw);
+		if (modelMatch?.[1]) {
+			modelId = modelMatch[1].trim();
+		}
+		const cwdMatch = /Current Workspace Directory \(([^)]+)\)/u.exec(raw);
+		if (cwdMatch?.[1]) {
+			cwd = normalizedCwd(cwdMatch[1].trim());
+		}
+		return { modelId, cwd };
+	} catch {
+		return { modelId: null, cwd: null };
+	}
+}
+
 function safeJsonParse(raw: string): unknown {
 	return JSON.parse(raw) as unknown;
 }
@@ -131,7 +167,10 @@ export function getClineFamilyRoots(
 	paths: PlatformPathService,
 ): string[] {
 	const resolved = paths.resolveHarnessPaths(config.harness);
-	const candidates = [...resolved];
+	const candidates =
+		config.harness === "kilo"
+			? resolved.filter((r) => r.includes("kilocode.kilo-code"))
+			: [...resolved];
 
 	if (config.includeKiloNeighbors) {
 		for (const r of resolved) {
@@ -322,6 +361,11 @@ export async function discoverClineFamilySessions(
 						// Ignore malformed task_metadata.json during discovery.
 					}
 				}
+				if (!cwd && config.harness === "kilo") {
+					cwd = extractEnvModelFromApiHistory(
+						path.join(taskFolder, "api_conversation_history.json"),
+					).cwd;
+				}
 
 				itemsMap.set(taskId, {
 					sessionId: taskId,
@@ -420,6 +464,13 @@ export function readClineFamilyUsageSync(
 				}
 			: {};
 		const metaPath = path.join(taskDir, "task_metadata.json");
+		const apiHistoryPath = path.join(taskDir, "api_conversation_history.json");
+		let fallbackHistoryModel: string | null = null;
+		if (config.harness === "kilo" && existsSync(apiHistoryPath)) {
+			const envInfo = extractEnvModelFromApiHistory(apiHistoryPath);
+			fallbackHistoryModel = envInfo.modelId;
+			taskCwd = taskCwd ?? envInfo.cwd;
+		}
 
 		if (existsSync(metaPath)) {
 			try {
@@ -490,15 +541,27 @@ export function readClineFamilyUsageSync(
 
 							const modelInfo = objectOrEmpty(m.modelInfo);
 							const modelId =
-								textOrNull(modelInfo.modelId) ?? summary?.modelId ?? "unknown";
-							const providerId = textOrNull(modelInfo.providerId);
+								textOrNull(modelInfo.modelId) ??
+								summary?.modelId ??
+								fallbackHistoryModel ??
+								"unknown";
+							const providerId =
+								textOrNull(modelInfo.providerId) ??
+								textOrNull(details.apiProtocol);
 							const pricingModel =
-								providerId && modelId ? `${providerId}/${modelId}` : undefined;
+								modelId.includes("/") || !providerId
+									? modelId !== "unknown"
+										? modelId
+										: undefined
+									: `${providerId}/${modelId}`;
 
-							const inTokens = numberOrZero(details.tokensIn);
+							const rawInTokens = numberOrZero(details.tokensIn);
 							const outTokens = numberOrZero(details.tokensOut);
 							const cReads = numberOrZero(details.cacheReads);
 							const cWrites = numberOrZero(details.cacheWrites);
+							const inTokens = config.subtractCacheFromInput
+								? Math.max(0, rawInTokens - cReads - cWrites)
+								: rawInTokens;
 							const cost = finiteCostOrNull(details.cost);
 							const turnId = msgMode
 								? `${reqIndex}:${msgMode}`
@@ -544,6 +607,12 @@ export function readClineFamilyUsageSync(
 
 		if (!granularFound && summary) {
 			const turnId = summary.mode ? `1:${summary.mode}` : "1";
+			const summaryInput = config.subtractCacheFromInput
+				? Math.max(
+						0,
+						summary.tokensIn - summary.cacheReads - summary.cacheWrites,
+					)
+				: summary.tokensIn;
 			const fallbackRec = usageRecord(
 				{
 					harness: config.harness,
@@ -555,7 +624,7 @@ export function readClineFamilyUsageSync(
 					timestamp: summary.ts,
 				},
 				{
-					input: summary.tokensIn,
+					input: summaryInput,
 					output: summary.tokensOut,
 					cacheRead: summary.cacheReads,
 					cacheWrite: summary.cacheWrites,
@@ -607,6 +676,12 @@ export function readClineFamilyUsageSync(
 		for (const [taskId, summary] of historySummaryMap.entries()) {
 			if (processedTaskIds.has(taskId)) continue;
 			const turnId = summary.mode ? `1:${summary.mode}` : "1";
+			const summaryInput = config.subtractCacheFromInput
+				? Math.max(
+						0,
+						summary.tokensIn - summary.cacheReads - summary.cacheWrites,
+					)
+				: summary.tokensIn;
 			const rec = usageRecord(
 				{
 					harness: config.harness,
@@ -618,7 +693,7 @@ export function readClineFamilyUsageSync(
 					timestamp: summary.ts,
 				},
 				{
-					input: summary.tokensIn,
+					input: summaryInput,
 					output: summary.tokensOut,
 					cacheRead: summary.cacheReads,
 					cacheWrite: summary.cacheWrites,

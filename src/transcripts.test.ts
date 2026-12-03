@@ -7,7 +7,8 @@ import {
 	protoConcat,
 	protoVarint,
 } from "../tests/fixtures/helpers/protobuf-builder";
-import { readCodex } from "./sources/codex";
+import { defaultPlatformPathService } from "./platform/paths";
+import { readCodexUsageSync } from "./providers/codex/usage";
 import {
 	cleanUserMessage,
 	codexSessionFiles,
@@ -137,7 +138,7 @@ describe("Codex rollout segments", () => {
 			);
 			expect(session?.startedAt).toBe(Date.parse("2026-01-01T10:00:00.000Z"));
 
-			const usage = readCodex();
+			const usage = readCodexUsageSync(defaultPlatformPathService);
 			expect(usage.records).toHaveLength(2);
 			expect(usage.messages.get(SESSION_ID)).toBe(2);
 		});
@@ -279,7 +280,7 @@ describe("Codex rollout segments", () => {
 				],
 			);
 
-			const usage = readCodex();
+			const usage = readCodexUsageSync(defaultPlatformPathService);
 			const forkRecords = usage.records.filter(
 				(record) => record.sessionId === FORK_ID,
 			);

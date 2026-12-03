@@ -1,4 +1,10 @@
+import { parseArgs } from "node:util";
 import pkg from "../../package.json";
+import {
+	KNOWN_HARNESS_NAMES,
+	QUOTA_PROVIDER_IDS,
+	type QuotaProviderId,
+} from "../../shared/types";
 import { defaultPlatformPathService } from "../platform/paths";
 import { defaultHarnessRegistry } from "../providers/registry";
 
@@ -32,6 +38,9 @@ export const RANGE_PRESET_NAMES = [
 	"all",
 ] as const;
 
+export const QUOTA_OUTPUT_FORMATS = ["table", "json"] as const;
+export type QuotaOutputFormat = (typeof QUOTA_OUTPUT_FORMATS)[number];
+
 export const HARNESS_ENV_VARS: Record<string, string[]> = {
 	codex: ["CODEX_HOME"],
 	dsh: ["DSH_HOME"],
@@ -42,6 +51,26 @@ export const HARNESS_ENV_VARS: Record<string, string[]> = {
 	aider: ["AIDER_HOME"],
 	openhands: ["OPENHANDS_DIR", "OPENHANDS_CONVERSATIONS_DIR"],
 	goose: ["GOOSE_PATH_ROOT"],
+	gemini: ["GEMINI_CLI_HOME"],
+	qwen: ["QWEN_HOME"],
+	kimi: ["KIMI_SHARE_DIR", "KIMI_CODE_HOME"],
+	vibe: ["VIBE_HOME"],
+	zed: ["ZED_DATA_DIR"],
+	crush: ["CRUSH_DATA_DIR"],
+	hermes: ["HERMES_HOME"],
+	pi: ["PI_CODING_AGENT_DIR"],
+	kilo: ["KILO_DATA_DIR"],
+	openclaw: ["OPENCLAW_HOME"],
+	codebuff: ["CODEBUFF_DATA_DIR", "FREEBUFF_DATA_DIR"],
+	forge: ["FORGE_DIR"],
+	gptme: ["GPTME_LOGS_HOME"],
+	iflow: ["IFLOW_HOME"],
+	mux: ["MUX_HOME"],
+	factory: ["FACTORY_HOME"],
+	amp: ["AMP_THREADS_DIR", "AMP_DATA_DIR"],
+	kiro: ["KIRO_HOME"],
+	junie: ["JUNIE_HOME"],
+	augment: ["AUGMENT_HOME"],
 };
 
 export class CliUsageError extends Error {
@@ -60,7 +89,12 @@ export class CliUsageError extends Error {
 }
 
 export function allHarnessIds(): string[] {
-	return defaultHarnessRegistry.getAll().map((p) => p.metadata.id);
+	return Array.from(
+		new Set([
+			...defaultHarnessRegistry.getAll().map((p) => p.metadata.id),
+			...KNOWN_HARNESS_NAMES,
+		]),
+	);
 }
 
 export function getHarnessLabel(id: string): string {
@@ -384,4 +418,62 @@ export function resolveProjectPaths(
 			defaultPlatformPathService.expandPath(project),
 		),
 	);
+}
+
+export interface ParsedQuotasArgs {
+	providers?: QuotaProviderId[];
+	refresh: boolean;
+	all: boolean;
+	format: QuotaOutputFormat;
+	dbPath?: string;
+	noColor: boolean;
+	quiet: boolean;
+	help: boolean;
+}
+
+export function parseQuotasArgs(args: string[]): ParsedQuotasArgs {
+	let values: ReturnType<typeof parseArgs>["values"];
+	try {
+		({ values } = parseArgs({
+			args,
+			allowPositionals: false,
+			options: {
+				provider: { type: "string" },
+				refresh: { type: "boolean" },
+				all: { type: "boolean" },
+				format: { type: "string", short: "f" },
+				db: { type: "string" },
+				"no-color": { type: "boolean" },
+				quiet: { type: "boolean", short: "q" },
+				help: { type: "boolean", short: "h" },
+			},
+		}));
+	} catch (error) {
+		throw new CliUsageError(
+			error instanceof Error ? error.message : String(error),
+			{ hint: `Run "${CLI_NAME} quotas --help" for valid options` },
+		);
+	}
+
+	const formatRaw = (values.format as string | undefined) ?? "table";
+	if (formatRaw !== "table" && formatRaw !== "json") {
+		throw new CliUsageError("--format accepts table or json");
+	}
+
+	const providers = parseList(
+		values.provider as string | undefined,
+		QUOTA_PROVIDER_IDS,
+		"--provider",
+	);
+
+	return {
+		providers,
+		refresh: Boolean(values.refresh),
+		all: Boolean(values.all),
+		format: formatRaw,
+		dbPath: values.db as string | undefined,
+		noColor: Boolean(values["no-color"]),
+		quiet: Boolean(values.quiet),
+		help: Boolean(values.help),
+	};
 }

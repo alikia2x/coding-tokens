@@ -37,6 +37,11 @@ const config = {
 		},
 		copy: {
 			dist: "views/mainview",
+			"assets/tray-iconTemplate.png": "views/mainview/tray-iconTemplate.png",
+			"assets/tray-iconTemplate@2x.png":
+				"views/mainview/tray-iconTemplate@2x.png",
+			"assets/tray-icon.png": "views/mainview/tray-icon.png",
+			"assets/tray-providers": "views/mainview/tray-providers",
 		},
 		watchIgnore: ["dist/**"],
 		mac: {
@@ -54,6 +59,9 @@ const config = {
 			bundleCEF: false,
 			icon: "assets/icon.ico",
 		},
+	},
+	runtime: {
+		exitOnLastWindowClosed: false,
 	},
 	...(releaseBaseUrl
 		? {

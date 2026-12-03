@@ -1,0 +1,11 @@
+{
+	"session_id": "vibe-leg2-1",
+	"start_time": "2026-03-20T08:00:00.000Z",
+	"environment": { "working_directory": "/Users/dev/vibe-leg2" },
+	"config": { "active_model": "mistral-medium-latest" },
+	"stats": {
+		"session_prompt_tokens": 600,
+		"session_completion_tokens": 140,
+		"session_cached_tokens": 100
+	}
+}

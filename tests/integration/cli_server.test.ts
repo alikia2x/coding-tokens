@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { store } from "../../server/data/store";
 import { startServer } from "../../server/start";
+import { KNOWN_HARNESS_NAMES } from "../../shared/types";
 import { MockOsEnvProvider } from "../../src/platform/env";
 import { DefaultPlatformPathService } from "../../src/platform/paths";
 import {
@@ -12,23 +13,7 @@ import {
 	getProvider,
 } from "../../src/providers/registry";
 
-const EXPECTED_15_HARNESSES = [
-	"codex",
-	"dsh",
-	"opencode",
-	"commandcode",
-	"antigravity",
-	"claude",
-	"cline",
-	"roo",
-	"continue",
-	"cursor",
-	"windsurf",
-	"copilot",
-	"aider",
-	"goose",
-	"openhands",
-] as const;
+const EXPECTED_HARNESSES = KNOWN_HARNESS_NAMES;
 
 describe("Milestone 4: CLI and Server Full Integration", () => {
 	const suiteTmp = path.join(
@@ -114,18 +99,18 @@ describe("Milestone 4: CLI and Server Full Integration", () => {
 	// 1. Registry Wiring Verification
 	// =========================================================================
 	describe("1. HarnessRegistry Wiring", () => {
-		test("exposes all 15 harnesses in default registry", () => {
+		test("exposes all built-in harnesses in default registry", () => {
 			const all = defaultHarnessRegistry.getAll();
-			expect(all.length).toBe(15);
+			expect(all.length).toBe(EXPECTED_HARNESSES.length);
 			const ids = all.map((p) => p.metadata.id);
-			for (const expectedId of EXPECTED_15_HARNESSES) {
+			for (const expectedId of EXPECTED_HARNESSES) {
 				expect(ids).toContain(expectedId);
 			}
 		});
 
-		test("getAllProviders helper returns all 15 providers with valid metadata", () => {
+		test("getAllProviders helper returns all built-in providers with valid metadata", () => {
 			const providers = getAllProviders();
-			expect(providers.length).toBe(15);
+			expect(providers.length).toBe(EXPECTED_HARNESSES.length);
 			for (const p of providers) {
 				expect(p.metadata.id).toBeDefined();
 				expect(p.metadata.displayName).toBeDefined();
@@ -137,7 +122,7 @@ describe("Milestone 4: CLI and Server Full Integration", () => {
 		});
 
 		test("getProvider retrieves each harness individually", () => {
-			for (const id of EXPECTED_15_HARNESSES) {
+			for (const id of EXPECTED_HARNESSES) {
 				const provider = getProvider(id);
 				expect(provider).toBeDefined();
 				expect(provider?.metadata.id).toBe(id);
@@ -245,7 +230,7 @@ describe("Milestone 4: CLI and Server Full Integration", () => {
 			store.close();
 		});
 
-		test("GET /api/harnesses returns metadata, labels, and colors for all 15 harnesses", async () => {
+		test("GET /api/harnesses returns metadata, labels, and colors for all built-in harnesses", async () => {
 			const res = await fetch(`${baseUrl}/api/harnesses`);
 			expect(res.status).toBe(200);
 			const data = (await res.json()) as {
@@ -259,9 +244,9 @@ describe("Milestone 4: CLI and Server Full Integration", () => {
 				}>;
 			};
 
-			expect(data.rows.length).toBe(15);
+			expect(data.rows.length).toBe(EXPECTED_HARNESSES.length);
 			const returnedHarnesses = data.rows.map((r) => r.harness);
-			for (const id of EXPECTED_15_HARNESSES) {
+			for (const id of EXPECTED_HARNESSES) {
 				expect(returnedHarnesses).toContain(id);
 				const row = data.rows.find((r) => r.harness === id);
 				expect(row).toBeDefined();

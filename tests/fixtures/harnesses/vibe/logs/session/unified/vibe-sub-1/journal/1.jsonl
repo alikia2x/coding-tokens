@@ -1,0 +1,3 @@
+{"seq":1,"type":"append_entry","timestamp":"2026-04-01T12:01:00.000Z","payload":{"entry":{"id":"vsu-1","kind":"message","role":"user","text":"Find callers"}}}
+{"seq":2,"type":"action_result","timestamp":"2026-04-01T12:01:02.000Z","payload":{"result":{"type":"completion_succeeded","result":{"model":"devstral-small-2505","usage":{"input_tokens":250,"output_tokens":60,"cached_input_tokens":50}}}}}
+{"seq":3,"type":"append_entry","timestamp":"2026-04-01T12:01:03.000Z","payload":{"entry":{"id":"vsa-1","kind":"message","role":"assistant","text":"Found 2 callers."}}}

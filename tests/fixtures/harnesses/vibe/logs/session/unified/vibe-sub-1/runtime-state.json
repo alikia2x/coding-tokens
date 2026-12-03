@@ -1,0 +1,9 @@
+{
+	"identity": {
+		"kind": "subagent",
+		"session_id": "vibe-sub-1",
+		"parent_session_id": "vibe-uni-1",
+		"agent_name": "explorer",
+		"agent_type": "task"
+	}
+}

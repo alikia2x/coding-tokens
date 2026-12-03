@@ -1,0 +1,2 @@
+{"role":"user","content":"Check fallback context session","timestamp":1775040100.0}
+{"role":"assistant","content":"Context fallback reply","usage":{"input_other":90,"output":30,"input_cache_read":10,"input_cache_creation":0},"model":"kimi-k2-0905-preview","timestamp":1775040102.0}

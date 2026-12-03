@@ -71,6 +71,26 @@ export function readTranscriptSources(
 
 const MAX_SESSION_SEARCH_CHARS = 200_000;
 
+export function extractSearchText(session: TranscriptSession): string {
+	const parts: string[] = [];
+	let total = 0;
+	for (const item of session.items) {
+		if (
+			item.kind !== "message" ||
+			(item.role !== "user" && item.role !== "assistant") ||
+			!item.text
+		) {
+			continue;
+		}
+		const cleaned = item.text.replaceAll(/\s+/gu, " ").trim();
+		if (!cleaned) continue;
+		parts.push(cleaned);
+		total += cleaned.length + 1;
+		if (total >= MAX_SESSION_SEARCH_CHARS) break;
+	}
+	return parts.join("\n").slice(0, MAX_SESSION_SEARCH_CHARS);
+}
+
 export function extractHarnessSearchTexts(
 	harness: HarnessName,
 	paths: PlatformPathService = defaultPlatformPathService,
@@ -79,23 +99,8 @@ export function extractHarnessSearchTexts(
 	const texts = new Map<string, string>();
 	if (!result) return texts;
 	for (const session of result.sessions) {
-		const parts: string[] = [];
-		let total = 0;
-		for (const item of session.items) {
-			if (
-				item.kind !== "message" ||
-				(item.role !== "user" && item.role !== "assistant") ||
-				!item.text
-			)
-				continue;
-			const cleaned = item.text.replaceAll(/\s+/gu, " ").trim();
-			if (!cleaned) continue;
-			parts.push(cleaned);
-			total += cleaned.length + 1;
-			if (total >= MAX_SESSION_SEARCH_CHARS) break;
-		}
-		if (!parts.length) continue;
-		const joined = parts.join("\n").slice(0, MAX_SESSION_SEARCH_CHARS);
+		const joined = extractSearchText(session);
+		if (!joined) continue;
 		const prev = texts.get(session.sessionId);
 		texts.set(
 			session.sessionId,

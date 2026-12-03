@@ -4,6 +4,7 @@ import type {
 	BatchExportOrganization,
 	BatchSessionExportResult,
 	CustomModelPriceRule,
+	DesktopPopoverAction,
 	ExploreBucket,
 	ExploreDimension,
 	ExploreMetric,
@@ -18,6 +19,10 @@ import type {
 	PricingFetchAttempt,
 	PricingPayload,
 	ProjectReportPayload,
+	QuotaHistoryPayload,
+	QuotaProviderConfig,
+	QuotaProviderId,
+	QuotaStatusPayload,
 	SearchPayload,
 	SessionDetailLevel,
 	SessionDetailPayload,
@@ -586,4 +591,102 @@ export const api = {
 			`/api/sessions/search${queryString({ ...rangeQuery(range), q: query })}`,
 			requestOptions,
 		),
+	quotas: (requestOptions?: RequestOptions) =>
+		getJson<QuotaStatusPayload>("/api/quotas", requestOptions),
+	refreshQuotas: (
+		providerIds?: QuotaProviderId[],
+		requestOptions?: RequestOptions,
+	) =>
+		sendJson<QuotaStatusPayload>(
+			"/api/quotas/refresh",
+			"POST",
+			providerIds && providerIds.length > 0 ? { providerIds } : {},
+			"Could not refresh quotas",
+			requestOptions,
+		),
+	quotaHistory: (
+		params: {
+			providerId?: QuotaProviderId;
+			accountKey?: string;
+			windowId?: string;
+			from?: number;
+			until?: number;
+		},
+		requestOptions?: RequestOptions,
+	) =>
+		getJson<QuotaHistoryPayload>(
+			`/api/quotas/history${queryString({
+				providerId: params.providerId,
+				accountKey: params.accountKey,
+				windowId: params.windowId,
+				from: params.from,
+				until: params.until,
+			})}`,
+			requestOptions,
+		),
+	updateQuotaConfig: (
+		patch: {
+			providerId: QuotaProviderId;
+			enabled?: boolean;
+			region?: string;
+			apiKey?: string | null;
+		},
+		requestOptions?: RequestOptions,
+	) =>
+		sendJson<QuotaProviderConfig>(
+			"/api/quotas/config",
+			"POST",
+			patch,
+			"Could not update quota provider configuration",
+			requestOptions,
+		),
+	desktopPopoverAction: (
+		action: DesktopPopoverAction,
+		requestOptions?: RequestOptions,
+	) =>
+		sendJson<{ ok: boolean }>(
+			"/api/desktop/popover-action",
+			"POST",
+			action,
+			"Failed to perform tray action",
+			requestOptions,
+		),
 };
+
+export function fetchQuotas(
+	requestOptions?: RequestOptions,
+): Promise<QuotaStatusPayload> {
+	return api.quotas(requestOptions);
+}
+
+export function refreshQuotas(
+	providerIds?: QuotaProviderId[],
+	requestOptions?: RequestOptions,
+): Promise<QuotaStatusPayload> {
+	return api.refreshQuotas(providerIds, requestOptions);
+}
+
+export function fetchQuotaHistory(
+	params: {
+		providerId?: QuotaProviderId;
+		accountKey?: string;
+		windowId?: string;
+		from?: number;
+		until?: number;
+	},
+	requestOptions?: RequestOptions,
+): Promise<QuotaHistoryPayload> {
+	return api.quotaHistory(params, requestOptions);
+}
+
+export function updateQuotaConfig(
+	patch: {
+		providerId: QuotaProviderId;
+		enabled?: boolean;
+		region?: string;
+		apiKey?: string | null;
+	},
+	requestOptions?: RequestOptions,
+): Promise<QuotaProviderConfig> {
+	return api.updateQuotaConfig(patch, requestOptions);
+}

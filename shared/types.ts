@@ -30,6 +30,27 @@ export const KNOWN_HARNESS_NAMES = [
 	"windsurf",
 	"goose",
 	"openhands",
+	"gemini",
+	"qwen",
+	"kimi",
+	"vibe",
+	"zed",
+	"crush",
+	"hermes",
+	"pi",
+	"omp",
+	"kilo",
+	"openclaw",
+	"codebuff",
+	"forge",
+	"gptme",
+	"iflow",
+	"mux",
+	"factory",
+	"amp",
+	"kiro",
+	"junie",
+	"augment",
 ] as const;
 
 export type KnownHarnessName = (typeof KNOWN_HARNESS_NAMES)[number];
@@ -882,6 +903,241 @@ export interface SessionStats {
 	metrics?: GenerationMetrics;
 }
 
+export const QUOTA_PROVIDER_IDS = [
+	"claude",
+	"codex",
+	"gemini",
+	"copilot",
+	"cursor",
+	"antigravity",
+	"kiro",
+	"amp",
+	"kimi",
+	"zai",
+	"minimax",
+	"opencode-go",
+	"kilo",
+	"factory",
+	"devin",
+	"windsurf",
+	"jetbrains",
+	"zed",
+	"commandcode",
+	"mimo",
+	"zenmux",
+	"ollama-cloud",
+	"volcengine",
+	"alibaba",
+	"qwencloud",
+	"openrouter",
+	"grok",
+	"augment",
+	"warp",
+] as const;
+
+export type QuotaProviderId = (typeof QUOTA_PROVIDER_IDS)[number];
+
+export type QuotaCredentialStatus =
+	| "valid"
+	| "missing"
+	| "expired"
+	| "refresh_pending"
+	| "discontinued"
+	| "parse_error";
+
+export type QuotaFetchStatus =
+	| "ok"
+	| "not_configured"
+	| "rate_limited"
+	| "unavailable"
+	| "error";
+
+export type QuotaAuthSource =
+	| "credential_file"
+	| "keychain"
+	| "env_var"
+	| "cli_probe"
+	| "local_rpc"
+	| "local_db"
+	| "manual_config"
+	| "none";
+
+export interface QuotaWindow {
+	id: string;
+	label: string;
+	usedPercent: number | null;
+	remainingPercent: number | null;
+	windowMinutes: number | null;
+	resetsAt: number | null;
+	resetDescription: string | null;
+	usedAmount: number | null;
+	limitAmount: number | null;
+	unit: string | null;
+	isPrimary: boolean;
+	paceExpectedPercent: number | null;
+}
+
+export interface QuotaExtraUsage {
+	enabled: boolean;
+	usedAmount: number | null;
+	limitAmount: number | null;
+	remainingAmount: number | null;
+	currency: string | null;
+	unit: string | null;
+	label: string | null;
+}
+
+export interface QuotaResetCredit {
+	id: string;
+	expiresAt: number | null;
+	grantedAt: number | null;
+	resetType: string | null;
+}
+
+export interface QuotaSessionEquivalent {
+	estimatedSessionsLeft: number;
+	windowsUntilReset: number;
+	medianWeeklyBurnPerSession: number;
+	sampleCount: number;
+}
+
+export type QuotaPaceStage =
+	| "on_track"
+	| "slightly_ahead"
+	| "ahead"
+	| "far_ahead"
+	| "slightly_behind"
+	| "behind"
+	| "far_behind";
+
+export interface QuotaPaceDetail {
+	expectedUsedPercent: number;
+	actualUsedPercent: number;
+	deltaPercent: number;
+	stage: QuotaPaceStage;
+	willLastToReset: boolean;
+	etaSeconds: number | null;
+	speedMultiplierToReset: number | null;
+	showsHeadroomHint: boolean;
+}
+
+export interface QuotaDailyTarget {
+	amount: number;
+	unit: string;
+	dayCount: number;
+}
+
+export interface QuotaProviderSnapshot {
+	providerId: QuotaProviderId;
+	accountKey: string;
+	displayName: string;
+	harnessId: HarnessName | null;
+	credentialStatus: QuotaCredentialStatus;
+	fetchStatus: QuotaFetchStatus;
+	authSource: QuotaAuthSource;
+	planName: string | null;
+	accountLabel: string | null;
+	windows: QuotaWindow[];
+	extraUsage: QuotaExtraUsage | null;
+	resetCreditsCount: number | null;
+	resetCredits?: QuotaResetCredit[];
+	sessionEquivalent?: QuotaSessionEquivalent | null;
+	errorCode: string | null;
+	errorMessage: string | null;
+	fetchedAt: number;
+	lastValidAt: number | null;
+	stale: boolean;
+}
+
+export interface QuotaProviderSettingEntry {
+	enabled?: boolean;
+	region?: string;
+	apiKey?: string | null;
+}
+
+export interface QuotaProviderConfig {
+	providerId: QuotaProviderId;
+	enabled: boolean;
+	region?: string;
+	hasManualKey: boolean;
+	maskedKey?: string | null;
+}
+
+export interface QuotaStatusPayload {
+	providers: QuotaProviderSnapshot[];
+	configs: QuotaProviderConfig[];
+	refreshing: boolean;
+	lastRefreshedAt: number | null;
+	nextRefreshAt: number | null;
+}
+
+export interface QuotaHistoryPoint {
+	capturedAt: number;
+	windowId: string;
+	usedPercent: number;
+	resetsAt: number | null;
+	planName: string | null;
+}
+
+export interface QuotaHistorySeries {
+	providerId: QuotaProviderId;
+	windowId: string;
+	windowLabel: string;
+	points: QuotaHistoryPoint[];
+}
+
+export interface QuotaHistoryPayload {
+	from: number;
+	until: number;
+	series: QuotaHistorySeries[];
+}
+
+export type TrayDisplayMode =
+	| "current_selection"
+	| "auto"
+	| "lowest_remaining"
+	| "primary_provider"
+	| "icon_only";
+
+export type TrayIconStyle = "brand_with_text" | "meter" | "meter_with_text";
+export type TrayTextMode =
+	| "percent"
+	| "reset_time"
+	| "both"
+	| "pace"
+	| "icon_only";
+export type TrayResetTimeStyle = "countdown" | "clock";
+export type TrayMergedSource =
+	| "current_selection"
+	| "auto"
+	| "lowest_remaining"
+	| "primary_provider";
+
+export type DesktopPopoverActionType =
+	| "open-quotas"
+	| "open-tray-settings"
+	| "toggle-window"
+	| "select-provider"
+	| "resize"
+	| "hide"
+	| "quit";
+
+export interface DesktopPopoverAction {
+	type: DesktopPopoverActionType;
+	providerId?: QuotaProviderId;
+	height?: number;
+}
+
+export type StoreStreamEvent =
+	| { event: "sync:status"; data: StatusPayload }
+	| { event: "sync:batch"; data: SyncBatchEvent }
+	| { event: "sync:done"; data: SyncDoneEvent }
+	| { event: "sync:cancelled"; data: { generation: number } }
+	| { event: "sync:error"; data: { generation: number; error: string } }
+	| { event: "quota:updated"; data: QuotaStatusPayload }
+	| { event: "settings:updated"; data: AppSettings }
+	| { event: "desktop:navigate"; data: { path: string } };
+
 export type AppLocale =
 	| "en"
 	| "zh-CN"
@@ -929,6 +1185,24 @@ export interface AppSettings {
 	defaultShowSystem?: boolean;
 	defaultShowOther?: boolean;
 	defaultShowRawIo?: boolean;
+	quotaAutoRefreshMinutes?: number;
+	quotaHistoryRetentionDays?: number;
+	closeToTray?: boolean;
+	showTrayWindowTitle?: boolean;
+	trayDisplayMode?: TrayDisplayMode;
+	trayPrimaryProvider?: QuotaProviderId | null;
+	trayMergeIcons?: boolean;
+	trayIconStyle?: TrayIconStyle;
+	trayTextMode?: TrayTextMode;
+	trayMergedSource?: TrayMergedSource;
+	trayShowUsed?: boolean;
+	trayResetTimeStyle?: TrayResetTimeStyle;
+	trayShowWindowLabel?: boolean;
+	trayProviderWindows?: Partial<Record<QuotaProviderId, string>>;
+	traySelectedProvider?: QuotaProviderId | null;
+	quotaProviderConfigs?: Partial<
+		Record<QuotaProviderId, QuotaProviderSettingEntry>
+	>;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -966,4 +1240,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	defaultShowSystem: false,
 	defaultShowOther: false,
 	defaultShowRawIo: false,
+	quotaAutoRefreshMinutes: 5,
+	quotaHistoryRetentionDays: 90,
+	closeToTray: true,
+	showTrayWindowTitle: true,
+	trayDisplayMode: "auto",
+	trayPrimaryProvider: null,
+	trayMergeIcons: true,
+	trayIconStyle: "brand_with_text",
+	trayTextMode: "percent",
+	trayMergedSource: "current_selection",
+	trayShowUsed: false,
+	trayResetTimeStyle: "countdown",
+	trayShowWindowLabel: true,
+	trayProviderWindows: {},
+	traySelectedProvider: null,
 };

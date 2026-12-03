@@ -1,0 +1,25 @@
+export {
+	KiroIcon,
+	OllamaIcon,
+	OpenCodeGoIcon,
+	OpenRouterIcon,
+	QwenCloudIcon,
+	VolcengineIcon,
+	WarpIcon,
+	WindsurfIcon,
+	ZedIcon,
+	ZenMuxIcon,
+} from "./cloud-tool-icons";
+export {
+	AmpIcon,
+	AntigravityIcon,
+	AugmentIcon,
+	CommandCodeIcon,
+	CopilotIcon,
+	CursorIcon,
+	DevinIcon,
+	FactoryIcon,
+	JetBrainsIcon,
+	KiloIcon,
+	type ProviderIconProps,
+} from "./ide-agent-icons";

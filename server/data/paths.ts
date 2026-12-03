@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { defaultPlatformPathService } from "../../src/platform/paths";
-import { getOpenCodeDbPaths } from "../../src/providers/opencode/discovery";
-import { defaultHarnessRegistry } from "../../src/providers/registry";
 import {
 	antigravityRoots,
 	existingAntigravityRoots,
-} from "../../src/sources/antigravity";
+} from "../../src/providers/antigravity/discovery";
+import { getOpenCodeDbPaths } from "../../src/providers/opencode/discovery";
+import { defaultHarnessRegistry } from "../../src/providers/registry";
 
 export { antigravityRoots, existingAntigravityRoots };
 

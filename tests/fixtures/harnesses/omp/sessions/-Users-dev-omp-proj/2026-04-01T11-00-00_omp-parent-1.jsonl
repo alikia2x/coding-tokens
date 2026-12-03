@@ -1,0 +1,4 @@
+{"type":"title","title":"OMP Parent Task"}
+{"type":"session","version":3,"id":"omp-parent-1","timestamp":"2026-04-01T11:00:00.000Z","cwd":"/Users/dev/omp-proj"}
+{"type":"message","id":"omp-u-1","timestamp":"2026-04-01T11:00:01.000Z","message":{"role":"user","content":"Find all providers"}}
+{"type":"message","id":"omp-a-1","timestamp":"2026-04-01T11:00:03.000Z","message":{"role":"assistant","responseId":"resp-omp-1","model":"claude-sonnet-4-5","provider":"anthropic","content":[{"type":"toolCall","id":"omp-tc-1","name":"find","arguments":{"pattern":"*.ts"}},{"type":"text","text":"Spawned explore subagent."}],"usage":{"input":300,"output":80,"cacheRead":50,"cacheWrite":0}}}

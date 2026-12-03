@@ -9,6 +9,8 @@ import type {
 	ExploreMode,
 	ExplorePayload,
 	LiveSessionDeltaEvent,
+	QuotaProviderId,
+	QuotaStatusPayload,
 	SessionDetailPayload,
 	SessionSummary,
 	SessionsPayload,
@@ -54,6 +56,22 @@ export const queryKeys = {
 	sessionsSearch: (from: number | null, until: number | null, query: string) =>
 		["sessionsSearch", from, until, query] as const,
 	explore: (key: string) => ["explore", key] as const,
+	quotas: ["quotas"] as const,
+	quotaHistory: (params: {
+		providerId?: QuotaProviderId;
+		accountKey?: string;
+		windowId?: string;
+		from?: number;
+		until?: number;
+	}) =>
+		[
+			"quotaHistory",
+			params.providerId ?? "all",
+			params.accountKey ?? "",
+			params.windowId ?? "",
+			params.from ?? null,
+			params.until ?? null,
+		] as const,
 };
 
 export function useStatus() {
@@ -235,9 +253,14 @@ function mergeSessionBatchIntoList(
 	);
 }
 
-export function useSyncStream(enabled: boolean): void {
+export function useSyncStream(
+	enabled: boolean,
+	onDesktopNavigate?: (path: string) => void,
+): void {
 	const queryClient = useQueryClient();
 	const lastInvalidateRef = useRef(0);
+	const onDesktopNavigateRef = useRef(onDesktopNavigate);
+	onDesktopNavigateRef.current = onDesktopNavigate;
 
 	useEffect(() => {
 		if (!enabled || typeof EventSource === "undefined") return;
@@ -323,11 +346,47 @@ export function useSyncStream(enabled: boolean): void {
 			onTerminal();
 		};
 
+		const onQuotaUpdated = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const payload = JSON.parse(event.data) as QuotaStatusPayload;
+				queryClient.setQueryData(queryKeys.quotas, payload);
+				void queryClient.invalidateQueries({ queryKey: ["quotaHistory"] });
+			} catch {}
+		};
+
+		const onSettingsUpdated = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const payload = JSON.parse(event.data) as AppSettings;
+				queryClient.setQueryData(queryKeys.settings, payload);
+			} catch {}
+		};
+
+		const onDesktopNavigate = (event: MessageEvent<string>) => {
+			if (closed) return;
+			try {
+				const payload = JSON.parse(event.data) as { path?: string };
+				if (typeof payload.path === "string" && payload.path.startsWith("/")) {
+					onDesktopNavigateRef.current?.(payload.path);
+				}
+			} catch {}
+		};
+
 		source.addEventListener("sync:status", onStatus as EventListener);
 		source.addEventListener("sync:batch", onBatch as EventListener);
 		source.addEventListener("sync:done", onDone as EventListener);
 		source.addEventListener("sync:cancelled", onTerminal);
 		source.addEventListener("sync:error", onTerminal);
+		source.addEventListener("quota:updated", onQuotaUpdated as EventListener);
+		source.addEventListener(
+			"settings:updated",
+			onSettingsUpdated as EventListener,
+		);
+		source.addEventListener(
+			"desktop:navigate",
+			onDesktopNavigate as EventListener,
+		);
 
 		return () => {
 			closed = true;
@@ -747,5 +806,60 @@ export function useApplyUpdate() {
 	return useMutation({
 		mutationFn: api.applyUpdate,
 		onSuccess: (next) => applyUpdateStateToStatusCache(queryClient, next),
+	});
+}
+
+export function useQuotas() {
+	return useQuery({
+		queryKey: queryKeys.quotas,
+		queryFn: ({ signal }) => api.quotas({ signal }),
+		staleTime: 30_000,
+		refetchInterval: (query) => (query.state.data?.refreshing ? 1500 : false),
+	});
+}
+
+export function useRefreshQuotas() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (providerIds?: QuotaProviderId[]) =>
+			api.refreshQuotas(providerIds),
+		onSuccess: async (payload) => {
+			queryClient.setQueryData(queryKeys.quotas, payload);
+			await queryClient.invalidateQueries({ queryKey: ["quotaHistory"] });
+		},
+	});
+}
+
+export function useQuotaHistory(
+	params: {
+		providerId?: QuotaProviderId;
+		accountKey?: string;
+		windowId?: string;
+		from?: number;
+		until?: number;
+	},
+	enabled = true,
+) {
+	return useQuery({
+		queryKey: queryKeys.quotaHistory(params),
+		queryFn: ({ signal }) => api.quotaHistory(params, { signal }),
+		enabled,
+		placeholderData: keepPreviousData,
+		staleTime: 60_000,
+	});
+}
+
+export function useUpdateQuotaConfig() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (patch: {
+			providerId: QuotaProviderId;
+			enabled?: boolean;
+			region?: string;
+			apiKey?: string | null;
+		}) => api.updateQuotaConfig(patch),
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: queryKeys.quotas });
+		},
 	});
 }

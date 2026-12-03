@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import {
+	allHarnessIds,
 	CLI_NAME,
 	CLI_VERSION,
 	CliUsageError,
@@ -9,6 +10,7 @@ import { runCompletionCommand } from "./cli/commands/completion";
 import { runDoctorCommand, runHarnessesCommand } from "./cli/commands/doctor";
 import { runExportCommand, runLegacyExport } from "./cli/commands/export";
 import { runPricingCommand } from "./cli/commands/pricing";
+import { runQuotasCommand } from "./cli/commands/quotas";
 import { runReportCommand } from "./cli/commands/report";
 import { runSessionsCommand, runShowCommand } from "./cli/commands/sessions";
 import { runModelsCommand, runProjectsCommand } from "./cli/commands/views";
@@ -23,14 +25,16 @@ const KNOWN_COMMANDS = [
 	"projects",
 	"export",
 	"harnesses",
+	"quotas",
 	"pricing",
 	"doctor",
 	"completion",
 ] as const;
 
 function printTopLevelHelp(): void {
+	const harnessCount = allHarnessIds().length;
 	console.log(`Coding Tokens v${CLI_VERSION}
-Track local token usage, model spend, and transcripts across 15 coding harnesses.
+Track local token usage, model spend, and transcripts across ${harnessCount} coding harnesses.
 
 Usage: ${CLI_NAME} [command] [options]
 
@@ -39,6 +43,7 @@ Analytics & Reporting:
   models                 Compare usage, cache efficiency, and pricing by model
   projects               Compare sessions, tokens, and cost by project
   harnesses              Show detected coding harnesses and local data paths
+  quotas                 Inspect subscription and coding-plan quotas
 
 Sessions & Search:
   sessions [query]       List sessions or run boolean / full-text search
@@ -48,7 +53,7 @@ Sessions & Search:
 Export & Maintenance:
   export                 Export conversations as Markdown folders or a ZIP archive
   pricing [subaction]    Inspect models.dev catalog and manage custom price rules
-  doctor                 Diagnose local database, pricing, and all 15 harness paths
+  doctor                 Diagnose local database, pricing, and all ${harnessCount} harness paths
   completion <shell>     Generate autocompletion script for zsh, bash, or fish
 
 Common Options:
@@ -102,6 +107,9 @@ async function dispatch(args: string[]): Promise<void> {
 				return;
 			case "harnesses":
 				await runHarnessesCommand(rest);
+				return;
+			case "quotas":
+				await runQuotasCommand(rest);
 				return;
 			case "pricing":
 				await runPricingCommand(rest);

@@ -12,8 +12,10 @@ import type {
 	HarnessProvider,
 	SessionDiscoveryItem,
 } from "../../src/providers/types";
-import { extractSearchText } from "../../src/services/transcripts";
-import { extractHarnessSearchTexts } from "../../src/transcripts";
+import {
+	extractHarnessSearchTexts,
+	extractSearchText,
+} from "../../src/transcripts";
 import type { TranscriptSession } from "../../src/types";
 import { buildCatalogFromBatch, type SessionMeta } from "./catalog";
 import { appendAll, sessionKey } from "./totals";

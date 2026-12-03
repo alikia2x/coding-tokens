@@ -1,0 +1,15 @@
+[
+	{
+		"id": "vu-1",
+		"kind": "message",
+		"role": "user",
+		"content": "Inspect server.ts",
+		"timestamp": "2026-04-01T12:00:00.000Z"
+	},
+	{
+		"id": "vr-1",
+		"kind": "reasoning",
+		"text": "Reading server.ts first.",
+		"timestamp": "2026-04-01T12:00:01.000Z"
+	}
+]

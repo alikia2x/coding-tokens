@@ -3,6 +3,7 @@ import type {
 	DetailItem,
 	HarnessName,
 	LinkedSessionSummary,
+	QuotaProviderId,
 	ToolOperation,
 } from "@shared/types";
 import { create } from "zustand";
@@ -10,6 +11,13 @@ import type {
 	UsageBucketUnit,
 	UsageMetric,
 } from "~/components/charts/usage-chart";
+import {
+	normalizeQuotaFilterTab,
+	type QuotaFilterTab,
+	type QuotaHistoryRange,
+} from "~/components/quota-format";
+
+export type { QuotaFilterTab, QuotaHistoryRange };
 
 export type SessionSortKey =
 	| "recent"
@@ -97,6 +105,12 @@ export interface ModelsSlice {
 	sort: { key: ModelSortKey; direction: SortDirection };
 }
 
+export interface QuotasSlice {
+	filter: QuotaFilterTab;
+	historyProvider: QuotaProviderId | "all";
+	historyRange: QuotaHistoryRange;
+}
+
 export interface HarnessesSlice {
 	query: string;
 	open: string[];
@@ -170,6 +184,7 @@ export interface AppState {
 	projectsPage: ProjectsSlice;
 	modelsPage: ModelsSlice;
 	harnessesPage: HarnessesSlice;
+	quotasPage: QuotasSlice;
 	sessionDetail: SessionDetailSlice;
 	sessionWorkspace: SessionWorkspaceSlice;
 	setScrollOffset: (path: string, offset: number) => void;
@@ -218,6 +233,9 @@ export interface AppState {
 		direction: SortDirection;
 	}) => void;
 	toggleHarnessOpen: (harness: string) => void;
+	setQuotasFilter: (filter: QuotaFilterTab) => void;
+	setQuotasHistoryProvider: (provider: QuotaProviderId | "all") => void;
+	setQuotasHistoryRange: (range: QuotaHistoryRange) => void;
 	setSessionTurnLimit: (sessionKey: string, limit: number) => void;
 	toggleSessionFilter: (key: keyof SessionDetailFilters) => void;
 	setSessionFilter: (key: keyof SessionDetailFilters, value: boolean) => void;
@@ -295,6 +313,12 @@ const DEFAULT_HARNESSES: HarnessesSlice = {
 	sort: { key: "cost", direction: "desc" },
 };
 
+const DEFAULT_QUOTAS: QuotasSlice = {
+	filter: "all",
+	historyProvider: "all",
+	historyRange: "7d",
+};
+
 const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
 	showTools: true,
 	showReasoning: true,
@@ -343,6 +367,7 @@ export const useAppStore = create<AppState>((set) => ({
 	projectsPage: { ...DEFAULT_PROJECTS },
 	modelsPage: { ...DEFAULT_MODELS },
 	harnessesPage: { ...DEFAULT_HARNESSES },
+	quotasPage: { ...DEFAULT_QUOTAS },
 	sessionDetail: { ...DEFAULT_SESSION_DETAIL },
 	sessionWorkspace: { ...DEFAULT_SESSION_WORKSPACE },
 
@@ -508,6 +533,24 @@ export const useAppStore = create<AppState>((set) => ({
 				harnessesPage: { ...state.harnessesPage, open: next },
 			};
 		}),
+
+	setQuotasFilter: (filter) =>
+		set((state) => ({
+			quotasPage: {
+				...state.quotasPage,
+				filter: normalizeQuotaFilterTab(filter),
+			},
+		})),
+
+	setQuotasHistoryProvider: (historyProvider) =>
+		set((state) => ({
+			quotasPage: { ...state.quotasPage, historyProvider },
+		})),
+
+	setQuotasHistoryRange: (historyRange) =>
+		set((state) => ({
+			quotasPage: { ...state.quotasPage, historyRange },
+		})),
 
 	setSessionTurnLimit: (sessionKey, limit) =>
 		set((state) => ({
@@ -751,6 +794,7 @@ export const useAppStore = create<AppState>((set) => ({
 			projectsPage: { ...DEFAULT_PROJECTS },
 			modelsPage: { ...DEFAULT_MODELS },
 			harnessesPage: { ...DEFAULT_HARNESSES },
+			quotasPage: { ...DEFAULT_QUOTAS },
 			sessionDetail: {
 				turnLimits: {},
 				filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },

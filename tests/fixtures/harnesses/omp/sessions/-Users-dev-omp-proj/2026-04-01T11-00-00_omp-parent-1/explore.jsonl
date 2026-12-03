@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"omp-sub-explore","timestamp":"2026-04-01T11:00:04.000Z","cwd":"/Users/dev/omp-proj","title":"Explore providers"}
+{"type":"session_init","agent":"explore","timestamp":"2026-04-01T11:00:04.050Z"}
+{"type":"message","id":"omp-su-1","timestamp":"2026-04-01T11:00:04.100Z","message":{"role":"user","content":"List files in src/providers"}}
+{"type":"message","id":"omp-sa-1","timestamp":"2026-04-01T11:00:06.000Z","message":{"role":"assistant","responseId":"resp-omp-sub-1","model":"claude-haiku-4-5","provider":"anthropic","content":[{"type":"toolCall","id":"omp-stc-1","name":"ls","arguments":{"path":"src/providers"}},{"type":"text","text":"Listed providers."}],"usage":{"input":120,"output":35,"cacheRead":20,"cacheWrite":0}}}

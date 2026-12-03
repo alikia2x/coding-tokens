@@ -16,6 +16,11 @@ import {
 	openSafeReadonlyDatabase,
 	openSafeReadonlyDatabaseAsync,
 } from "../../src/platform/sqlite";
+import { applyPricingToRecords } from "../../src/pricing/engine";
+import {
+	calculateTokensCost,
+	lookupFallbackRates,
+} from "../../src/pricing/modelsdev";
 import { ClaudeProvider } from "../../src/providers/claude";
 import { decodeClaudeProjectPath } from "../../src/providers/claude/discovery";
 import { readClaudeUsageSync } from "../../src/providers/claude/usage";
@@ -26,7 +31,6 @@ import {
 	protoText,
 } from "../../src/providers/windsurf/proto";
 import { parseWindsurfPbFile } from "../../src/providers/windsurf/usage";
-import { DefaultPricingService } from "../../src/services/pricing";
 import type { UsageRecord } from "../../src/types";
 import { hasTokenUsage, parseJsonl } from "../../src/util";
 import {
@@ -699,20 +703,29 @@ describe("Feature 26: Adversarial Hardening (Tier 5)", () => {
 	// Domain 6: Zero-Token and Unpriced Model Fallback Calculations
 	// =========================================================================
 	describe("6. Zero-Token and Unpriced Model Fallback Calculations", () => {
-		const pricingHome = path.join(tmpDir, "pricing-home");
-		const pricingService = new DefaultPricingService({
-			paths: new DefaultPlatformPathService(
-				new MockOsEnvProvider({ platform: "darwin", home: pricingHome }),
-			),
-			fetchFn: (async () => {
-				throw new Error("Offline test");
-			}) as unknown as typeof fetch,
-		});
-
-		beforeAll(async () => {
-			mkdirSync(pricingHome, { recursive: true });
-			await pricingService.init();
-		});
+		function calculateFallbackCost(
+			model: string,
+			inputTokens: number,
+			outputTokens: number,
+			cacheReadTokens = 0,
+			cacheWriteTokens = 0,
+			reasoningTokens = 0,
+		): number | null {
+			const rates = lookupFallbackRates(model);
+			if (!rates) return null;
+			return Number(
+				calculateTokensCost(
+					{
+						inputTokens,
+						outputTokens,
+						cacheReadTokens,
+						cacheWriteTokens,
+						reasoningTokens,
+					},
+					rates,
+				).toFixed(8),
+			);
+		}
 
 		test("F26-PRICING-01: hasTokenUsage rejects zero-token and negative-token records", () => {
 			const zeroRecord: UsageRecord = {
@@ -746,32 +759,25 @@ describe("Feature 26: Adversarial Hardening (Tier 5)", () => {
 		});
 
 		test("F26-PRICING-02: calculateCost returns 0.00000000 for zero tokens on known model", () => {
-			const cost = pricingService.calculateCost(
-				"claude-3-5-sonnet",
-				0,
-				0,
-				0,
-				0,
-				0,
-			);
+			const cost = calculateFallbackCost("claude-3-5-sonnet", 0, 0, 0, 0, 0);
 			expect(cost).toBe(0);
 		});
 
 		test("F26-PRICING-03: calculateCost returns null for unrecognized unpriced model", () => {
-			const cost = pricingService.calculateCost(
+			const cost = calculateFallbackCost(
 				"completely-unknown-custom-llm-v9999",
 				1000,
 				500,
 			);
 			expect(cost).toBeNull();
 
-			const emptyCost = pricingService.calculateCost("", 1000, 500);
+			const emptyCost = calculateFallbackCost("", 1000, 500);
 			expect(emptyCost).toBeNull();
 		});
 
 		test("F26-PRICING-04: calculateCost handles reasoning subtraction clamp when reasoning > output", () => {
 			// If reasoningTokens exceeds outputTokens, netOutput should clamp to 0 and not produce negative total
-			const cost = pricingService.calculateCost(
+			const cost = calculateFallbackCost(
 				"deepseek-reasoner",
 				1000, // input
 				500, // output
@@ -786,7 +792,7 @@ describe("Feature 26: Adversarial Hardening (Tier 5)", () => {
 		test("F26-PRICING-05: Fallback rate deduction when reasoning and cache tiers are missing", () => {
 			// For models without explicit reasoning rate, rates.reasoning falls back to rates.output
 			// and cacheRead / cacheWrite fall back to rates.input
-			const costWithTiers = pricingService.calculateCost(
+			const costWithTiers = calculateFallbackCost(
 				"gpt-4o",
 				1000,
 				500,
@@ -798,7 +804,7 @@ describe("Feature 26: Adversarial Hardening (Tier 5)", () => {
 			expect(costWithTiers).toBeCloseTo(0.008, 6);
 		});
 
-		test("F26-PRICING-06: enrichRecords processes mixed batch (priced, unpriced, zero-token) safely", async () => {
+		test("F26-PRICING-06: enrichRecords processes mixed batch (priced, unpriced, zero-token) safely", () => {
 			const now = Date.now();
 			const mixedRecords: UsageRecord[] = [
 				{
@@ -863,35 +869,33 @@ describe("Feature 26: Adversarial Hardening (Tier 5)", () => {
 				},
 			];
 
-			const enriched = await pricingService.enrichRecords(mixedRecords);
-			expect(enriched.length).toBe(4);
+			applyPricingToRecords(mixedRecords, { catalog: null, rules: {} });
+			expect(mixedRecords.length).toBe(4);
 
 			// Record 1: priced, receives costUsd and costEstimated
-			expect(enriched[0]?.costUsd).toBeGreaterThan(0);
-			expect(enriched[0]?.costEstimated).toBe(true);
+			expect(mixedRecords[0]?.costUsd).toBeGreaterThan(0);
+			expect(mixedRecords[0]?.costEstimated).toBe(true);
 
 			// Record 2: unpriced, remains null without bogus estimation flag
-			expect(enriched[1]?.costUsd).toBeNull();
-			expect(enriched[1]?.costEstimated).toBe(false);
+			expect(mixedRecords[1]?.costUsd).toBeNull();
+			expect(mixedRecords[1]?.costEstimated).toBe(false);
 
 			// Record 3: zero tokens, receives costUsd = 0 or remains 0
-			expect(enriched[2]?.costUsd).toBe(0);
+			expect(mixedRecords[2]?.costUsd).toBe(0);
 
 			// Record 4: pre-existing cost remains immutable
-			expect(enriched[3]?.costUsd).toBe(0.05);
-			expect(enriched[3]?.costEstimated).toBe(false);
+			expect(mixedRecords[3]?.costUsd).toBe(0.05);
+			expect(mixedRecords[3]?.costEstimated).toBe(false);
 		});
 
 		test("F26-PRICING-07: Static fallback rate matching is resilient to casing, prefixes, and date suffixes", () => {
-			const r1 = pricingService.getModelRates(
-				"Anthropic/Claude-3-5-Sonnet-20241022",
-			);
+			const r1 = lookupFallbackRates("Anthropic/Claude-3-5-Sonnet-20241022");
 			expect(r1).toMatchObject({ input: 3, output: 15 });
 
-			const r2 = pricingService.getModelRates("GPT-4O-MINI-2024-07-18");
+			const r2 = lookupFallbackRates("GPT-4O-MINI-2024-07-18");
 			expect(r2).toMatchObject({ input: 2.5, output: 10 });
 
-			const r3 = pricingService.getModelRates("deepseek/deepseek-chat");
+			const r3 = lookupFallbackRates("deepseek/deepseek-chat");
 			expect(r3).toMatchObject({ input: 0.14, output: 0.28 });
 		});
 	});

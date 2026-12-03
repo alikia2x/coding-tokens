@@ -1,0 +1,2 @@
+{"id":"mux-u-1","role":"user","parts":[{"type":"text","text":"Run unit tests"}],"metadata":{"timestamp":1775062800000}}
+{"id":"mux-a-1","role":"assistant","parts":[{"type":"reasoning","text":"Need to run bun test"},{"type":"dynamic-tool","toolCallId":"mux-tc-1","toolName":"bash","input":{"script":"bun test"},"output":"5 passed","state":"output-available"},{"type":"text","text":"All 5 tests passed."}],"metadata":{"model":"anthropic:claude-opus-4-6","timestamp":1775062810000,"usage":{"inputTokens":9999,"outputTokens":9999}}}

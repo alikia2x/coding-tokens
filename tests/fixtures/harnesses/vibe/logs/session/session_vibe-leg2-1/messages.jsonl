@@ -1,0 +1,4 @@
+{"role":"user","content":"Legacy 2.x fix","timestamp":"2026-03-20T08:00:00.000Z"}
+{"role":"assistant","reasoning_content":"Thinking about bug","content":"Let me run grep.","tool_calls":[{"id":"v2-call-1","function":{"name":"grep","arguments":"{\"pattern\":\"bug\"}"}}],"timestamp":"2026-03-20T08:00:02.000Z"}
+{"role":"tool","tool_call_id":"v2-call-1","content":"index.ts:3: bug","timestamp":"2026-03-20T08:00:03.000Z"}
+{"role":"assistant","content":"Fixed bug in index.ts.","timestamp":"2026-03-20T08:00:05.000Z"}

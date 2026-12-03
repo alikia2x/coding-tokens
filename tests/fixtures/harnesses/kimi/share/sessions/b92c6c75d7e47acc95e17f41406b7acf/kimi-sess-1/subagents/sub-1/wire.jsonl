@@ -1,0 +1,8 @@
+{"type":"metadata","protocol_version":"1.2"}
+{"timestamp":1775040010.0,"message":{"type":"TurnBegin","payload":{"user_input":"Subagent search"}}}
+{"timestamp":1775040011.0,"message":{"type":"StepBegin","payload":{"n":1}}}
+{"timestamp":1775040012.0,"message":{"type":"ToolCall","payload":{"id":"k-sub-call","function":{"name":"Grep","arguments":"{\"pattern\":\"port\"}"}}}}
+{"timestamp":1775040013.0,"message":{"type":"ToolResult","payload":{"tool_call_id":"k-sub-call","return_value":{"is_error":false,"output":"config.ts:1"}}}}
+{"timestamp":1775040014.0,"message":{"type":"StatusUpdate","payload":{"token_usage":{"input_other":150,"output":45,"input_cache_read":0,"input_cache_creation":0},"model":"kimi-k2.5"}}}
+{"timestamp":1775040015.0,"message":{"type":"ContentPart","payload":{"type":"text","text":"Found match in config.ts."}}}
+{"timestamp":1775040016.0,"message":{"type":"TurnEnd","payload":{}}}

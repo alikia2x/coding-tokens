@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { KNOWN_HARNESS_NAMES } from "../../../shared/types";
 import { MockOsEnvProvider } from "../../../src/platform/env";
 import { DefaultPlatformPathService } from "../../../src/platform/paths";
 import {
@@ -75,45 +76,15 @@ describe("Providers: HarnessRegistry & Dynamic Registration (Feature 6)", () => 
 
 	// --- Tier 1: Happy-Path Operations ---
 
-	test("F6-T1-01: DefaultHarnessRegistry pre-registers 15 harnesses", () => {
+	test("F6-T1-01: DefaultHarnessRegistry pre-registers all built-in harnesses", () => {
 		const registry = new DefaultHarnessRegistry();
 		const all = registry.getAll();
 		const ids = all.map((p) => p.metadata.id).sort();
 
-		expect(ids).toEqual(
-			[
-				"aider",
-				"antigravity",
-				"claude",
-				"cline",
-				"codex",
-				"commandcode",
-				"continue",
-				"copilot",
-				"cursor",
-				"dsh",
-				"goose",
-				"opencode",
-				"openhands",
-				"roo",
-				"windsurf",
-			].sort(),
-		);
-		expect(registry.has("codex")).toBe(true);
-		expect(registry.has("dsh")).toBe(true);
-		expect(registry.has("opencode")).toBe(true);
-		expect(registry.has("commandcode")).toBe(true);
-		expect(registry.has("antigravity")).toBe(true);
-		expect(registry.has("claude")).toBe(true);
-		expect(registry.has("cline")).toBe(true);
-		expect(registry.has("roo")).toBe(true);
-		expect(registry.has("continue")).toBe(true);
-		expect(registry.has("cursor")).toBe(true);
-		expect(registry.has("copilot")).toBe(true);
-		expect(registry.has("aider")).toBe(true);
-		expect(registry.has("windsurf")).toBe(true);
-		expect(registry.has("goose")).toBe(true);
-		expect(registry.has("openhands")).toBe(true);
+		expect(ids).toEqual([...KNOWN_HARNESS_NAMES].sort());
+		for (const id of KNOWN_HARNESS_NAMES) {
+			expect(registry.has(id)).toBe(true);
+		}
 	});
 
 	test("F6-T1-02: Case-insensitive provider lookup with get() and has()", () => {
@@ -143,7 +114,7 @@ describe("Providers: HarnessRegistry & Dynamic Registration (Feature 6)", () => 
 		expect(registry.get("custom-tool")?.metadata.displayName).toBe(
 			"Custom Tool",
 		);
-		expect(registry.getAll()).toHaveLength(16);
+		expect(registry.getAll()).toHaveLength(KNOWN_HARNESS_NAMES.length + 1);
 	});
 
 	test("F6-T1-04: Provider unregistration returns true for existing and false for missing", () => {
@@ -152,7 +123,7 @@ describe("Providers: HarnessRegistry & Dynamic Registration (Feature 6)", () => 
 		expect(registry.unregister("codex")).toBe(true);
 		expect(registry.has("codex")).toBe(false);
 		expect(registry.get("codex")).toBeUndefined();
-		expect(registry.getAll()).toHaveLength(14);
+		expect(registry.getAll()).toHaveLength(KNOWN_HARNESS_NAMES.length - 1);
 
 		// Case-insensitive unregister
 		expect(registry.unregister("DSH")).toBe(true);
@@ -171,7 +142,7 @@ describe("Providers: HarnessRegistry & Dynamic Registration (Feature 6)", () => 
 		expect(registry.has("codex")).toBe(false);
 
 		registry.reset();
-		expect(registry.getAll()).toHaveLength(15);
+		expect(registry.getAll()).toHaveLength(KNOWN_HARNESS_NAMES.length);
 		expect(registry.has("codex")).toBe(true);
 		expect(registry.has("antigravity")).toBe(true);
 	});
@@ -202,8 +173,8 @@ describe("Providers: HarnessRegistry & Dynamic Registration (Feature 6)", () => 
 		expect(getDefaultHarnessRegistry()).toBe(defaultHarnessRegistry);
 		expect(getHarness("CODEX")?.metadata.displayName).toBe("Codex");
 		expect(getProvider("CODEX")?.metadata.displayName).toBe("Codex");
-		expect(getAllHarnesses()).toHaveLength(15);
-		expect(getAllProviders()).toHaveLength(15);
+		expect(getAllHarnesses()).toHaveLength(KNOWN_HARNESS_NAMES.length);
+		expect(getAllProviders()).toHaveLength(KNOWN_HARNESS_NAMES.length);
 
 		const custom = createMockProvider("helper-test", "Helper Test", true);
 		registerHarness(custom);
@@ -353,30 +324,12 @@ describe("Providers: HarnessRegistry & Dynamic Registration (Feature 6)", () => 
 		// Reset
 		registry.reset();
 
-		expect(registry.getAll()).toHaveLength(15);
+		expect(registry.getAll()).toHaveLength(KNOWN_HARNESS_NAMES.length);
 		const ids = registry
 			.getAll()
 			.map((p) => p.metadata.id)
 			.sort();
-		expect(ids).toEqual(
-			[
-				"aider",
-				"antigravity",
-				"claude",
-				"cline",
-				"codex",
-				"commandcode",
-				"continue",
-				"copilot",
-				"cursor",
-				"dsh",
-				"goose",
-				"opencode",
-				"openhands",
-				"roo",
-				"windsurf",
-			].sort(),
-		);
+		expect(ids).toEqual([...KNOWN_HARNESS_NAMES].sort());
 		expect(registry.has("tool-a")).toBe(false);
 		expect(registry.has("tool-b")).toBe(false);
 		expect(registry.has("tool-c")).toBe(false);

@@ -1,6 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { Route, Routes, useLocation, useNavigationType } from "react-router";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+	useNavigationType,
+} from "react-router";
 import { AppShell } from "~/components/app-shell";
 import { KeyboardShortcutsDialog } from "~/components/keyboard-shortcuts-dialog";
 import { LoadingScreen } from "~/components/loading-screen";
@@ -25,9 +31,11 @@ import { ModelsPage } from "~/pages/models";
 import { NotFoundPage } from "~/pages/not-found";
 import { OverviewPage } from "~/pages/overview";
 import { ProjectsPage } from "~/pages/projects";
+import { QuotasPage } from "~/pages/quotas";
 import { SessionDetailPage, SessionIdRedirect } from "~/pages/session-detail";
 import { SessionsPage } from "~/pages/sessions";
 import { SettingsPage } from "~/pages/settings";
+import { TrayPopoverPage } from "~/pages/tray-popover";
 
 function isAbortError(error: unknown): boolean {
 	return (
@@ -36,10 +44,43 @@ function isAbortError(error: unknown): boolean {
 	);
 }
 
+function TrayPopoverShell() {
+	useSyncStream(true);
+	return (
+		<TooltipProvider>
+			<TrayPopoverPage />
+		</TooltipProvider>
+	);
+}
+
 export function App() {
+	const location = useLocation();
+	const isTrayPopoverRoute = location.pathname === "/tray-popover";
+	const { settings, loaded: settingsLoaded } = useSettings();
+	const { setMode } = useTheme();
+	const applySettingsDefaults = useAppStore(
+		(state) => state.applySettingsDefaults,
+	);
+
+	useEffect(() => {
+		if (!settingsLoaded) return;
+		setMode(settings.theme);
+		setAppLocale(settings.locale);
+		applySettingsDefaults(settings);
+	}, [settingsLoaded, settings, setMode, applySettingsDefaults]);
+
+	if (isTrayPopoverRoute) {
+		return <TrayPopoverShell />;
+	}
+
+	return <MainApp />;
+}
+
+function MainApp() {
 	const status = useStatus();
 	const queryClient = useQueryClient();
 	const location = useLocation();
+	const navigate = useNavigate();
 	const navigationType = useNavigationType();
 	const range = useResolvedRange();
 	const shortcuts = useAppShortcuts();
@@ -48,9 +89,6 @@ export function App() {
 	const { mode, setMode } = useTheme();
 	const refresh = useRefreshData();
 	const mutateRefresh = refresh.mutate;
-	const applySettingsDefaults = useAppStore(
-		(state) => state.applySettingsDefaults,
-	);
 
 	useEffect(() => {
 		const order: ThemeMode[] = ["system", "light", "dark"];
@@ -66,20 +104,20 @@ export function App() {
 	}, [mode, setMode, update]);
 
 	useEffect(() => {
-		if (!settingsLoaded) return;
-		setMode(settings.theme);
-		setAppLocale(settings.locale);
-		applySettingsDefaults(settings);
-	}, [settingsLoaded, settings, setMode, applySettingsDefaults]);
-
-	useEffect(() => {
 		const minutes = settings.autoRefreshMinutes;
 		if (!settingsLoaded || !minutes) return;
 		const timer = window.setInterval(() => mutateRefresh(), minutes * 60_000);
 		return () => window.clearInterval(timer);
 	}, [settingsLoaded, settings.autoRefreshMinutes, mutateRefresh]);
 
-	useSyncStream(Boolean(status.data));
+	const handleDesktopNavigate = useCallback(
+		(path: string) => {
+			navigate(path);
+		},
+		[navigate],
+	);
+
+	useSyncStream(Boolean(status.data), handleDesktopNavigate);
 	usePrefetchTabs(range, Boolean(status.data?.ready));
 
 	const indexedAt = status.data?.indexedAt ?? null;
@@ -218,6 +256,7 @@ export function App() {
 			<Route path="/projects" element={<ProjectsPage />} />
 			<Route path="/models" element={<ModelsPage />} />
 			<Route path="/harnesses" element={<HarnessesPage />} />
+			<Route path="/quotas" element={<QuotasPage />} />
 			<Route path="/settings" element={<SettingsPage />} />
 			<Route path="*" element={<NotFoundPage />} />
 		</Routes>

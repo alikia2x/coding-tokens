@@ -1,0 +1,3 @@
+{"seq":1,"type":"append_entry","timestamp":"2026-04-01T12:00:02.000Z","payload":{"entry":{"id":"ve-1","kind":"effect","detail":{"toolName":"read_file","toolCallId":"vcall-1","input":{"path":"server.ts"}},"state":{"status":"completed","outputText":"export const app = {};"}}}}
+{"seq":2,"type":"action_result","timestamp":"2026-04-01T12:00:03.000Z","payload":{"result":{"type":"completion_succeeded","result":{"model":"devstral-small-2505","usage":{"input_tokens":800,"output_tokens":180,"cached_input_tokens":200,"cache_write_tokens":50,"reasoning_tokens":30}}}}}
+{"seq":3,"type":"append_entry","timestamp":"2026-04-01T12:00:04.000Z","payload":{"entry":{"id":"va-1","kind":"message","role":"assistant","text":"Checked server.ts.","timestamp":"2026-04-01T12:00:04.000Z"}}}

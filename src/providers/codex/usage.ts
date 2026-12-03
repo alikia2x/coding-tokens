@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
-import { cleanUserMessage } from "../../transcripts";
+import { cleanUserMessage } from "../../transcripts/shared";
 import type { SourceResult, UsageRecord } from "../../types";
 import {
 	blankSourceResult,

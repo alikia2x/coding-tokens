@@ -1,0 +1,9 @@
+{"type":"metadata","protocol_version":"1.2"}
+{"timestamp":1775040000.0,"message":{"type":"TurnBegin","payload":{"user_input":"Inspect config.ts"}}}
+{"timestamp":1775040001.0,"message":{"type":"StepBegin","payload":{"n":1}}}
+{"timestamp":1775040002.0,"message":{"type":"ContentPart","payload":{"type":"think","think":"Let me read config.ts"}}}
+{"timestamp":1775040003.0,"message":{"type":"ToolCall","payload":{"id":"k-call-1","function":{"name":"ReadFile","arguments":"{\"path\":\"config.ts\"}"}}}}
+{"timestamp":1775040004.0,"message":{"type":"ToolResult","payload":{"tool_call_id":"k-call-1","return_value":{"is_error":false,"output":"export const port = 3000;"}}}}
+{"timestamp":1775040005.0,"message":{"type":"StatusUpdate","payload":{"token_usage":{"input_other":300,"output":80,"input_cache_read":1200,"input_cache_creation":100},"model":"kimi-k2.5"}}}
+{"timestamp":1775040006.0,"message":{"type":"ContentPart","payload":{"type":"text","text":"Port is configured to 3000."}}}
+{"timestamp":1775040007.0,"message":{"type":"TurnEnd","payload":{}}}

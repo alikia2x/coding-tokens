@@ -1,0 +1,6 @@
+{"type":"metadata","protocol_version":"1.2"}
+{"timestamp":1775040200.0,"message":{"type":"TurnBegin","payload":{"user_input":"Delegate explore agent"}}}
+{"timestamp":1775040201.0,"message":{"type":"StepBegin","payload":{"n":1}}}
+{"timestamp":1775040202.0,"message":{"type":"StatusUpdate","payload":{"token_usage":{"input_other":220,"output":60,"input_cache_read":50,"input_cache_creation":0},"model":"kimi-k2.5"}}}
+{"timestamp":1775040203.0,"message":{"type":"ContentPart","payload":{"type":"text","text":"Delegated to explore."}}}
+{"timestamp":1775040204.0,"message":{"type":"TurnEnd","payload":{}}}

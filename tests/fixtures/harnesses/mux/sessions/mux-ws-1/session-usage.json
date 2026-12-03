@@ -1,0 +1,16 @@
+{
+	"version": 1,
+	"byModel": {
+		"anthropic:claude-opus-4-6": {
+			"input": { "tokens": 500, "cost_usd": 0.0075 },
+			"cached": { "tokens": 1000, "cost_usd": 0.0015 },
+			"cacheCreate": { "tokens": 100, "cost_usd": 0.001875 },
+			"output": { "tokens": 200, "cost_usd": 0.015 },
+			"reasoning": { "tokens": 50, "cost_usd": 0.00375 }
+		}
+	},
+	"lastRequest": {
+		"model": "anthropic:claude-opus-4-6",
+		"timestamp": 1775062810000
+	}
+}

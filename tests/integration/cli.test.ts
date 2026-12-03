@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { KNOWN_HARNESS_NAMES } from "../../shared/types";
 
 describe("CLI Integration Suite (Feature 1)", () => {
 	const suiteTmp = path.join(
@@ -471,7 +472,7 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			const harnessesData = JSON.parse(harnessesRes.stdout) as {
 				rows: unknown[];
 			};
-			expect(harnessesData.rows.length).toBe(15);
+			expect(harnessesData.rows.length).toBe(KNOWN_HARNESS_NAMES.length);
 
 			const doctorRes = await execCli(["doctor", "--format", "json"]);
 			expect(doctorRes.exitCode).toBe(0);
@@ -479,7 +480,7 @@ describe("CLI Integration Suite (Feature 1)", () => {
 				harnesses: unknown[];
 				database: { path: string };
 			};
-			expect(doctorData.harnesses.length).toBe(15);
+			expect(doctorData.harnesses.length).toBe(KNOWN_HARNESS_NAMES.length);
 			expect(typeof doctorData.database.path).toBe("string");
 		});
 

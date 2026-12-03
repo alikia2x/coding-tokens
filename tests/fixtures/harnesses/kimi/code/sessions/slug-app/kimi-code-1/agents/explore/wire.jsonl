@@ -1,0 +1,6 @@
+{"type":"metadata","protocol_version":"1.2"}
+{"timestamp":1775040210.0,"message":{"type":"TurnBegin","payload":{"user_input":"Explore codebase"}}}
+{"timestamp":1775040211.0,"message":{"type":"StepBegin","payload":{"n":1}}}
+{"timestamp":1775040212.0,"message":{"type":"StatusUpdate","payload":{"token_usage":{"input_other":110,"output":25,"input_cache_read":0,"input_cache_creation":0},"model":"kimi-k2.5"}}}
+{"timestamp":1775040213.0,"message":{"type":"ContentPart","payload":{"type":"text","text":"Explored files."}}}
+{"timestamp":1775040214.0,"message":{"type":"TurnEnd","payload":{}}}

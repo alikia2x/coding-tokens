@@ -15,6 +15,7 @@ import {
 	Monitor,
 	Moon,
 	Palette,
+	PanelTop,
 	RotateCw,
 	Search,
 	Sliders,
@@ -26,6 +27,12 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { PricingCatalogDialog } from "~/components/pricing/pricing-catalog-dialog";
+import {
+	getTraySectionTitleKey,
+	MenuBarSettingsPanel,
+	type SettingEntry,
+	useResidentTrayEntries,
+} from "~/components/settings/resident-tray-section";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import {
@@ -68,6 +75,7 @@ type SettingsSectionId =
 	| "appearance"
 	| "workspace"
 	| "display"
+	| "tray"
 	| "shortcuts"
 	| "sync"
 	| "explore"
@@ -77,20 +85,12 @@ const SETTINGS_SECTION_IDS = new Set<SettingsSectionId>([
 	"appearance",
 	"workspace",
 	"display",
+	"tray",
 	"shortcuts",
 	"sync",
 	"explore",
 	"updates",
 ]);
-
-interface SettingEntry {
-	id: string;
-	label: string;
-	description?: string;
-	descriptionClassName?: string;
-	keywords?: string;
-	control: ReactNode;
-}
 
 export function SettingsPage() {
 	const { settings, update, saving } = useSettings();
@@ -124,10 +124,15 @@ export function SettingsPage() {
 		}
 	}, [sectionParam]);
 
+	const desktopPlatform = status.data?.desktopPlatform;
+	const traySectionTitle = t(getTraySectionTitleKey(desktopPlatform));
+	const trayEntries = useResidentTrayEntries({ settings, update, t });
+
 	const navItems: Array<{
 		id: SettingsSectionId;
 		label: string;
 		subtitle?: string;
+		keywords?: string;
 		icon: ReactNode;
 	}> = [
 		{
@@ -144,6 +149,14 @@ export function SettingsPage() {
 			id: "display",
 			label: t("settings.displayDefaults"),
 			icon: <Eye className="size-4" />,
+		},
+		{
+			id: "tray",
+			label: traySectionTitle,
+			subtitle: t("settings.tray.subtitle"),
+			keywords:
+				"tray menu bar resident quota polling 托盘 菜单栏 常驻 轮询 额度",
+			icon: <PanelTop className="size-4" />,
 		},
 		{
 			id: "shortcuts",
@@ -164,6 +177,7 @@ export function SettingsPage() {
 		{
 			id: "updates",
 			label: t("updates.section"),
+			keywords: "updates version auto update 自动更新 版本",
 			icon: <ArrowDownToLine className="size-4" />,
 		},
 	];
@@ -507,6 +521,7 @@ export function SettingsPage() {
 				),
 			},
 		],
+		tray: trayEntries,
 		sync: [
 			{
 				id: "live-tracking",
@@ -842,6 +857,7 @@ export function SettingsPage() {
 			{
 				id: "auto-update",
 				label: t("updates.autoUpdate"),
+				keywords: "auto update mode 自动更新 更新",
 				control: (
 					<Select
 						value={settings.autoUpdateMode ?? "auto"}
@@ -949,7 +965,9 @@ export function SettingsPage() {
 			}
 
 			const entries = settingSections[nav.id];
-			const sectionMatches = nav.label.toLowerCase().includes(normalizedQuery);
+			const sectionMatches =
+				nav.label.toLowerCase().includes(normalizedQuery) ||
+				Boolean(nav.keywords?.toLowerCase().includes(normalizedQuery));
 			const filtered = sectionMatches
 				? entries
 				: entries.filter((entry) => {
@@ -1080,6 +1098,7 @@ export function SettingsPage() {
 														label={entry.label}
 														description={entry.description}
 														descriptionClassName={entry.descriptionClassName}
+														disabled={entry.disabled}
 													>
 														{entry.control}
 													</SettingRow>
@@ -1141,18 +1160,23 @@ export function SettingsPage() {
 										</p>
 									) : null}
 								</header>
-								<div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-card/40 px-4">
-									{settingSections[activeNav].map((entry) => (
-										<SettingRow
-											key={entry.id}
-											label={entry.label}
-											description={entry.description}
-											descriptionClassName={entry.descriptionClassName}
-										>
-											{entry.control}
-										</SettingRow>
-									))}
-								</div>
+								{activeNav === "tray" ? (
+									<MenuBarSettingsPanel />
+								) : (
+									<div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-card/40 px-4">
+										{settingSections[activeNav].map((entry) => (
+											<SettingRow
+												key={entry.id}
+												label={entry.label}
+												description={entry.description}
+												descriptionClassName={entry.descriptionClassName}
+												disabled={entry.disabled}
+											>
+												{entry.control}
+											</SettingRow>
+										))}
+									</div>
+								)}
 							</div>
 						)}
 					</div>
@@ -1184,16 +1208,20 @@ function SettingRow({
 	label,
 	description,
 	descriptionClassName,
+	disabled,
 	children,
 }: {
 	label: string;
 	description?: string;
 	descriptionClassName?: string;
+	disabled?: boolean;
 	children: ReactNode;
 }) {
 	return (
 		<div className="flex flex-wrap items-center justify-between gap-4 py-3.5">
-			<div className="min-w-0 flex-1 select-none">
+			<div
+				className={cn("min-w-0 flex-1 select-none", disabled && "opacity-55")}
+			>
 				<div className="text-[13px] font-medium text-foreground">{label}</div>
 				{description ? (
 					<div

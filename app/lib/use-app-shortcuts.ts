@@ -42,6 +42,7 @@ export function getShortcutGroups(): ShortcutGroup[] {
 				{ id: "nav-projects", keys: [mod, "4"], label: "common.projects" },
 				{ id: "nav-models", keys: [mod, "5"], label: "common.models" },
 				{ id: "nav-harnesses", keys: [mod, "6"], label: "common.harnesses" },
+				{ id: "nav-quotas", keys: [mod, "7"], label: "nav.quotas" },
 				{ id: "nav-settings", keys: [mod, ","], label: "shortcuts.settings" },
 				{ id: "nav-back", keys: [mod, "["], label: "shortcuts.navBack" },
 				{ id: "nav-forward", keys: [mod, "]"], label: "shortcuts.navForward" },
@@ -132,6 +133,7 @@ const routes = [
 	"/projects",
 	"/models",
 	"/harnesses",
+	"/quotas",
 ];
 
 function isSessionDetailPath(pathname: string): boolean {
@@ -262,7 +264,7 @@ export function useAppShortcuts(): {
 				meta &&
 				!event.altKey &&
 				!event.shiftKey &&
-				/^[1-6]$/u.test(event.key)
+				/^[1-7]$/u.test(event.key)
 			) {
 				const index = Number(event.key) - 1;
 				const route = routes[index];

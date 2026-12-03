@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { harnessReportPayload } from "../../../server/data/reports";
 import {
+	allHarnessIds,
 	CLI_NAME,
 	CLI_VERSION,
 	CliUsageError,
@@ -45,7 +46,7 @@ Examples:
 export function printDoctorHelp(): void {
 	console.log(`Usage: ${CLI_NAME} doctor [options]
 
-Inspect local database health, pricing catalog state, and all 15 harness paths.
+Inspect local database health, pricing catalog state, and all ${allHarnessIds().length} harness paths.
 
 Options:
   -f, --format <fmt>     Output format: text or json (default: text)
@@ -154,7 +155,7 @@ export async function runHarnessesCommand(args: string[]): Promise<void> {
 				console.log(style.yellow("No active coding harnesses were detected."));
 				console.log(
 					style.dim(
-						`Run "${CLI_NAME} harnesses --all" or "${CLI_NAME} doctor" to inspect all 15 supported data paths.`,
+						`Run "${CLI_NAME} harnesses --all" or "${CLI_NAME} doctor" to inspect all ${allHarnessIds().length} supported data paths.`,
 					),
 				);
 				printWarnings(payload.warnings, style, quiet);

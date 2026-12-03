@@ -17,33 +17,17 @@ import {
 	tokenColors,
 	unregisterHarness,
 } from "../../../shared/colors";
+import { KNOWN_HARNESS_NAMES } from "../../../shared/types";
 
 describe("Models: Dynamic Harness Registry & Colors (Feature 4)", () => {
 	// =========================================================================
 	// Tier 1: Happy Path Tests
 	// =========================================================================
 
-	test("F4-T1-01: BUILTIN_HARNESS_METADATA completeness for 15 mainstream harnesses", () => {
-		expect(BUILTIN_HARNESS_METADATA.length).toBe(15);
-		const expectedIds = [
-			"codex",
-			"dsh",
-			"opencode",
-			"commandcode",
-			"antigravity",
-			"claude",
-			"cline",
-			"roo",
-			"continue",
-			"cursor",
-			"copilot",
-			"aider",
-			"windsurf",
-			"goose",
-			"openhands",
-		];
+	test("F4-T1-01: BUILTIN_HARNESS_METADATA completeness for all known harnesses", () => {
+		expect(BUILTIN_HARNESS_METADATA.length).toBe(KNOWN_HARNESS_NAMES.length);
 		const ids = BUILTIN_HARNESS_METADATA.map((m) => m.id);
-		for (const id of expectedIds) {
+		for (const id of KNOWN_HARNESS_NAMES) {
 			expect(ids).toContain(id);
 			const meta = BUILTIN_HARNESS_METADATA.find((m) => m.id === id);
 			expect(meta).toBeDefined();
@@ -90,9 +74,9 @@ describe("Models: Dynamic Harness Registry & Colors (Feature 4)", () => {
 		// Unregistering a non-existent harness returns false
 		expect(unregisterHarness("non-existent-agent")).toBe(false);
 
-		// Resetting registry restores original 15 builtins
+		// Resetting registry restores all built-in harnesses
 		resetHarnessRegistry();
-		expect(getAllHarnessMetadata().length).toBe(15);
+		expect(getAllHarnessMetadata().length).toBe(KNOWN_HARNESS_NAMES.length);
 	});
 
 	test("F4-T1-06: Deterministic series color assignment by dimension (colorForSeries & colorForKey)", () => {
@@ -192,8 +176,10 @@ describe("Models: Dynamic Harness Registry & Colors (Feature 4)", () => {
 
 		// Reflection: Object.keys() returns built-in keys
 		const keys = Object.keys(harnessColor);
-		expect(keys.length).toBe(15);
+		expect(keys.length).toBe(KNOWN_HARNESS_NAMES.length);
 		expect(keys).toContain("codex");
 		expect(keys).toContain("antigravity");
+		expect(keys).toContain("zed");
+		expect(keys).toContain("augment");
 	});
 });

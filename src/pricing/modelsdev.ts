@@ -1,6 +1,4 @@
 import {
-	copyFileSync,
-	existsSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
@@ -22,27 +20,7 @@ export const DEFAULT_MODELS_DEV_ENDPOINT = "https://models.dev/api.json";
 function resolveCacheFile(
 	paths: PlatformPathService = defaultPlatformPathService,
 ): string {
-	const newCache = path.join(
-		paths.getCacheDir("coding-tokens"),
-		"models.dev.json",
-	);
-	const legacyCache = path.join(
-		paths.getHomeDir(),
-		"Library",
-		"Caches",
-		"harness-token-usage",
-		"models.dev.json",
-	);
-	if (!existsSync(newCache) && existsSync(legacyCache)) {
-		try {
-			mkdirSync(path.dirname(newCache), { recursive: true });
-			copyFileSync(legacyCache, newCache);
-			return newCache;
-		} catch {
-			return legacyCache;
-		}
-	}
-	return newCache;
+	return path.join(paths.getCacheDir("coding-tokens"), "models.dev.json");
 }
 
 export function getModelsDevCachePath(paths?: PlatformPathService): string {

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { decodeProto } from "../../src/sources/antigravity";
-import { readOpenCode } from "../../src/sources/opencode";
+import { defaultPlatformPathService } from "../../src/platform/paths";
+import { decodeProto } from "../../src/providers/antigravity/proto";
+import { readOpenCodeUsageSync } from "../../src/providers/opencode/usage";
 import {
 	parseJsonl,
 	readJsonlFile,
@@ -621,7 +622,7 @@ describe("Harness Synthetic Fixtures (All 15+ Harnesses)", () => {
 		const prevDb = process.env.OPENCODE_DB;
 		try {
 			process.env.OPENCODE_DB = path.join(opencodeDir, "opencode-legacy.db");
-			const res = readOpenCode();
+			const res = readOpenCodeUsageSync(defaultPlatformPathService);
 			expect(res.warnings.length).toBe(0);
 			expect(res.records.length).toBeGreaterThan(0);
 			expect(res.records[0]?.sessionId).toBe("oc-sess-legacy-1");

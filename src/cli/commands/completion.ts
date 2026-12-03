@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { QUOTA_PROVIDER_IDS } from "@shared/types";
 import {
 	allHarnessIds,
 	CLI_NAME,
@@ -16,6 +17,7 @@ const SUBCOMMANDS = [
 	"projects",
 	"export",
 	"harnesses",
+	"quotas",
 	"pricing",
 	"doctor",
 	"completion",
@@ -34,6 +36,7 @@ Examples:
 
 function zshCompletion(): string {
 	const harnesses = allHarnessIds().join(" ");
+	const quotaProviders = QUOTA_PROVIDER_IDS.join(" ");
 	const details = EXPORT_DETAIL_LEVELS.join(" ");
 	const ranges = RANGE_PRESET_NAMES.join(" ");
 	return `#compdef ${CLI_NAME}
@@ -49,6 +52,7 @@ _${CLI_NAME}() {
     'projects:Compare usage across project directories'
     'export:Export conversations as Markdown or ZIP'
     'harnesses:Show detected harnesses and data paths'
+    'quotas:Inspect subscription and coding-plan quotas'
     'pricing:Manage model pricing catalog and custom rules'
     'doctor:Run local database and environment diagnostics'
     'completion:Generate shell autocompletion script'
@@ -67,6 +71,9 @@ _${CLI_NAME}() {
     args)
       _arguments \\
         '--harness[Filter harnesses]:harnesses:(${harnesses})' \\
+        '--provider[Filter quota providers]:providers:(${quotaProviders})' \\
+        '--refresh[Refresh live quotas]' \\
+        '--all[Include all entries]' \\
         '--range[Time range preset]:range:(${ranges})' \\
         '--detail[Transcript detail level]:detail:(${details})' \\
         '--format[Output format]:format:(table json text markdown)' \\
@@ -84,6 +91,7 @@ compdef _${CLI_NAME} ${CLI_NAME}
 function bashCompletion(): string {
 	const cmds = SUBCOMMANDS.join(" ");
 	const harnesses = allHarnessIds().join(" ");
+	const quotaProviders = QUOTA_PROVIDER_IDS.join(" ");
 	const ranges = RANGE_PRESET_NAMES.join(" ");
 	return `_coding_tokens_completions() {
   local cur prev words cword
@@ -100,6 +108,10 @@ function bashCompletion(): string {
       COMPREPLY=( $(compgen -W "${harnesses}" -- "\${cur}") )
       return 0
       ;;
+    --provider)
+      COMPREPLY=( $(compgen -W "${quotaProviders}" -- "\${cur}") )
+      return 0
+      ;;
     --range|-r)
       COMPREPLY=( $(compgen -W "${ranges}" -- "\${cur}") )
       return 0
@@ -114,7 +126,7 @@ function bashCompletion(): string {
       ;;
   esac
 
-  COMPREPLY=( $(compgen -W "--harness --project --model --range --date --since --until --format --sort --limit --no-color --quiet --help" -- "\${cur}") )
+  COMPREPLY=( $(compgen -W "--harness --provider --refresh --all --project --model --range --date --since --until --format --sort --limit --no-color --quiet --help" -- "\${cur}") )
 }
 
 complete -F _coding_tokens_completions ${CLI_NAME}
@@ -128,6 +140,9 @@ function fishCompletion(): string {
 			(cmd) => `complete -c ${CLI_NAME} -n "__fish_use_subcommand" -a "${cmd}"`,
 		),
 		`complete -c ${CLI_NAME} -l harness -a "${allHarnessIds().join(" ")}"`,
+		`complete -c ${CLI_NAME} -l provider -a "${QUOTA_PROVIDER_IDS.join(" ")}"`,
+		`complete -c ${CLI_NAME} -l refresh -d "Refresh live quotas"`,
+		`complete -c ${CLI_NAME} -l all -d "Include all entries"`,
 		`complete -c ${CLI_NAME} -s r -l range -a "${RANGE_PRESET_NAMES.join(" ")}"`,
 		`complete -c ${CLI_NAME} -s f -l format -a "table json text markdown"`,
 		`complete -c ${CLI_NAME} -l detail -a "${EXPORT_DETAIL_LEVELS.join(" ")}"`,

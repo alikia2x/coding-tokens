@@ -1,0 +1,45 @@
+[
+	{
+		"id": "cb-u-1",
+		"variant": "user",
+		"content": "Fix auth middleware",
+		"sentAt": "2026-04-01T12:00:00.000Z"
+	},
+	{
+		"id": "cb-a-1",
+		"variant": "ai",
+		"sentAt": "2026-04-01T12:00:05.000Z",
+		"credits": 2.5,
+		"blocks": [
+			{
+				"type": "text",
+				"textType": "reasoning",
+				"text": "Need to inspect auth.ts"
+			},
+			{
+				"type": "tool",
+				"toolName": "read_files",
+				"toolCallId": "cb-tc-1",
+				"input": { "paths": ["auth.ts"] },
+				"output": "export function verify() {}"
+			},
+			{
+				"type": "agent",
+				"agentId": "cb-ag-1",
+				"agentName": "reviewer",
+				"prompt": "Review token check",
+				"blocks": [{ "type": "text", "text": "LGTM" }]
+			},
+			{ "type": "text", "text": "Fixed auth middleware." }
+		],
+		"metadata": {
+			"model": "claude-sonnet-4-5",
+			"usage": {
+				"inputTokens": 450,
+				"outputTokens": 110,
+				"cacheReadInputTokens": 200,
+				"cacheCreationInputTokens": 30
+			}
+		}
+	}
+]

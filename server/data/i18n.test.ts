@@ -49,6 +49,49 @@ describe("i18n resources", () => {
 		}
 	});
 
+	test("all locales contain zero middle dots, semicolons, pipes, or bullets", () => {
+		const forbidden = /[\u00b7;；|•]/u;
+		const violations: string[] = [];
+		for (const { code } of SUPPORTED_LOCALES) {
+			const catalog = LOCALE_RESOURCES[code];
+			for (const [key, value] of Object.entries(catalog)) {
+				if (forbidden.test(value)) {
+					violations.push(`${code}:${key}`);
+				}
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	test("quota and tray copy avoids banned jargon in zh-CN, zh-TW, and en", () => {
+		const bannedZh = /快照|探测|探測|检查|檢查|兜底|基线|基線/u;
+		const bannedEn = /\bsnapshots?\b|\bchecks?\b/iu;
+		const violations: string[] = [];
+
+		for (const code of ["zh-CN", "zh-TW"] as const) {
+			const catalog = LOCALE_RESOURCES[code];
+			for (const [key, value] of Object.entries(catalog)) {
+				if (!key.startsWith("quotas.") && !key.startsWith("settings.tray.")) {
+					continue;
+				}
+				if (bannedZh.test(value)) {
+					violations.push(`${code}:${key}`);
+				}
+			}
+		}
+
+		for (const [key, value] of Object.entries(LOCALE_RESOURCES.en)) {
+			if (!key.startsWith("quotas.") && !key.startsWith("settings.tray.")) {
+				continue;
+			}
+			if (bannedEn.test(value)) {
+				violations.push(`en:${key}`);
+			}
+		}
+
+		expect(violations).toEqual([]);
+	});
+
 	test("normalizeAppLocale resolves regional browser tags accurately", () => {
 		expect(normalizeAppLocale("zh-CN")).toBe("zh-CN");
 		expect(normalizeAppLocale("zh-Hans-CN")).toBe("zh-CN");

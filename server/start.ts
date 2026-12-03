@@ -1,10 +1,12 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
+import type { DesktopPopoverAction } from "@shared/types";
 import { handleApi } from "./api";
 import { type DesktopUpdateBridge, store } from "./data/store";
 
 export interface StartServerOptions {
 	port?: number;
+	fallbackPortZero?: boolean;
 	hostname?: string;
 	staticDir?: string;
 	development?: boolean;
@@ -17,6 +19,7 @@ export interface StartServerOptions {
 	openExternal?: (url: string) => void | Promise<void>;
 	updateController?: DesktopUpdateBridge;
 	toggleWindowMaximize?: () => void;
+	onPopoverAction?: (action: DesktopPopoverAction) => void;
 }
 
 const contentTypes: Record<string, string> = {
@@ -121,28 +124,38 @@ export function startServer(options: StartServerOptions = {}) {
 		openExternal: options.openExternal,
 		updateController: options.updateController,
 	});
-	const apiOptions = options.toggleWindowMaximize
-		? { toggleWindowMaximize: options.toggleWindowMaximize }
-		: undefined;
-	const server = Bun.serve({
-		port,
+	const apiOptions =
+		options.toggleWindowMaximize || options.onPopoverAction
+			? {
+					toggleWindowMaximize: options.toggleWindowMaximize,
+					onPopoverAction: options.onPopoverAction,
+				}
+			: undefined;
+	const serveOptions = {
 		hostname,
 		development: options.development ?? process.env.NODE_ENV !== "production",
-		async fetch(request) {
+		async fetch(request: Request) {
 			const url = new URL(request.url);
 			if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
 				return handleApi(request, url, apiOptions);
 			}
 			return serveStatic(request, url, staticDir);
 		},
-		error(error) {
+		error(error: Error) {
 			console.error(error);
 			return new Response(JSON.stringify({ error: "Internal server error" }), {
 				status: 500,
 				headers: { "Content-Type": "application/json; charset=utf-8" },
 			});
 		},
-	});
+	};
+	let server: ReturnType<typeof Bun.serve>;
+	try {
+		server = Bun.serve({ ...serveOptions, port });
+	} catch (error) {
+		if (!options.fallbackPortZero || port === 0) throw error;
+		server = Bun.serve({ ...serveOptions, port: 0 });
+	}
 	const deferMs = options.deferStartMs ?? 0;
 	setTimeout(() => {
 		void store.start();

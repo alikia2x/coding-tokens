@@ -73,18 +73,37 @@ export function verbForTool(
 	category?: ToolCategory | null,
 ): ToolVerb {
 	const lower = name.toLowerCase();
-	if (/^(?:activate_|use_|load_)?skills?$|_skills?$/u.test(lower)) {
+	if (
+		/^(?:activate_|use_|load_)?skills?$|^skill_manage$|_skills?$/u.test(lower)
+	) {
 		return "skill";
 	}
-	if (/search_web|websearch|web_search/u.test(lower)) return "webSearch";
-	if (/read_url|webfetch|web_fetch|fetch_url/u.test(lower)) return "fetchUrl";
-	if (/open_page/u.test(lower)) return "openPage";
+	if (/^(?:launch|read|write|kill)-process$/u.test(lower)) {
+		return "command";
+	}
 	if (
-		/grep|search_content|ripgrep|codesearch|find_in_page|search/u.test(lower)
+		/search[_-]?web|websearch|web[_-]?search|google_web_search/u.test(lower)
+	) {
+		return "webSearch";
+	}
+	if (
+		/read_url|read_web_page|webfetch|web[_-]?fetch|fetch[_-]?url|fetch_webpage|web_extract|net_fetch|^fetch$/u.test(
+			lower,
+		)
+	) {
+		return "fetchUrl";
+	}
+	if (/open_page|^browser$/u.test(lower)) return "openPage";
+	if (
+		/grep|search_content|ripgrep|codesearch|find_in_page|codebase[_-]retrieval|^finder$|search/u.test(
+			lower,
+		)
 	) {
 		return "search";
 	}
-	if (/find_by_name|glob|find_file/u.test(lower)) return "find";
+	if (/find_by_name|glob|find_file|find_path|^find$/u.test(lower)) {
+		return "find";
+	}
 	if (
 		/list_dir|list_directory|read_directory|list_files|^tree$|^ls$|^list$/u.test(
 			lower,
@@ -93,39 +112,49 @@ export function verbForTool(
 		return "list";
 	}
 	if (
-		/view_file|read_files?|read_image|^read$|view_code|view_outline|view_image/u.test(
+		/view_file|read_files?|read_image|^read$|view_code|view_outline|view_image|fs_read|file_read|read_?file|read_many_files|read_?media_?file|get_file_contents|^view$|^open$/u.test(
 			lower,
 		)
 	) {
 		return "read";
 	}
 	if (
-		/replace_file|multi_replace|replace_in_file|edit|apply_patch|patch/u.test(
+		/replace_file|multi_replace|replace_in_file|^replace$|str_?replace|str-replace-editor|change_file|search_replace|multiedit|edit|apply_patch|patch|delete_path|fs_remove|remove-files/u.test(
 			lower,
 		)
 	) {
 		return "edit";
 	}
-	if (/write_to_file|write_file|^write$|create_file/u.test(lower)) {
+	if (
+		/write_to_file|write_?file|^write$|create_file|fs_write|file_write|^create$|create_new_file|^save$|save-file|^append$|create_directory/u.test(
+			lower,
+		)
+	) {
 		return "write";
 	}
 	if (
-		/run_commands?|exec_command|shell_command|execute_command|bash|shell|terminal|write_stdin|command_status|send_command_input|job_|^run_code$|^execute$|^exec$|^wait$|^sleep$|^js$|background_/u.test(
+		/run_commands?|exec_command|shell_command|execute_command|execute_bash|executecommand|run_terminal_command|bash|powershell|shell|terminal|write_stdin|command_status|send_command_input|job_|code_execution|execute_code|^python$|^ipython$|^run_code$|^execute$|^exec$|^wait$|^sleep$|^js$|background_/u.test(
 			lower,
 		)
 	) {
 		return "command";
 	}
 	if (
-		/subagent|delegate_task|spawn_agent|send_input|close_agent|resume_agent|wait_agent|list_agents|interrupt_agent|followup_task|send_message|new_task|^swarm$|^agent$|^task$|agent_output/u.test(
+		/subagent|delegate_task|spawn_agent|invoke_agent|sessions_spawn|agent_report|workflow_run|send_input|close_agent|resume_agent|wait_agent|list_agents|interrupt_agent|followup_task|send_message|new_task|^swarm$|^agent$|^task$|agent_output/u.test(
 			lower,
 		)
 	) {
 		return "subagent";
 	}
-	if (/todo_write|todowrite|todoread/u.test(lower)) return "todo";
 	if (
-		/ask_user_question|ask_question|ask_followup_question|request_user_input|^question$/u.test(
+		/todo_write|todowrite|todoread|write_todos|settodolist|^todo$|^task_(?:create|update|list)$/u.test(
+			lower,
+		)
+	) {
+		return "todo";
+	}
+	if (
+		/ask_user_question|ask_question|ask_followup_question|request_user_input|^ask_user$|^followup$|^question$/u.test(
 			lower,
 		)
 	) {
@@ -376,7 +405,11 @@ function resolveDynamicVerb(
 	obj: Record<string, unknown> | null,
 ): ToolVerb {
 	const lower = rawName.toLowerCase();
-	if (lower === "str_replace_editor" || lower === "text_editor") {
+	if (
+		lower === "str_replace_editor" ||
+		lower === "str-replace-editor" ||
+		lower === "text_editor"
+	) {
 		if (obj?.command === "view") return "read";
 		if (obj?.command === "create" || obj?.command === "write") return "write";
 		return "edit";
@@ -589,6 +622,8 @@ export function normalizeToolOperations(
 			"file",
 			"DirectoryPath",
 			"dir_path",
+			"directory",
+			"dir",
 			"SearchDirectory",
 			"SearchPath",
 			"File",
@@ -748,6 +783,7 @@ export function normalizeToolOperations(
 				"glob",
 				"regex",
 				"file_pattern",
+				"information_request",
 			]) ?? queriesArr.first;
 		const inPath = pathVal ? shortenDisplayPath(pathVal) : undefined;
 		const includeScope =

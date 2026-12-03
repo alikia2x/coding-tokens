@@ -1,0 +1,2 @@
+{"id":"mux-su-1","role":"user","parts":[{"type":"text","text":"Check diff"}],"metadata":{"timestamp":1775062860000}}
+{"id":"mux-sa-1","role":"assistant","parts":[{"type":"text","text":"Diff looks clean."}],"metadata":{"model":"anthropic:claude-haiku-4-5","timestamp":1775062865000,"usage":{"inputTokens":300,"cachedInputTokens":100,"outputTokens":40,"reasoningTokens":10}}}

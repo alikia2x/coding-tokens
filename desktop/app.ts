@@ -1,14 +1,26 @@
 import path from "node:path";
-import { app, BrowserWindow, Updater, Utils } from "electrobun/main";
+import type { DesktopPopoverAction } from "@shared/types";
+import Electrobun, {
+	BrowserWindow,
+	Screen,
+	Tray,
+	Updater,
+	Utils,
+} from "electrobun/main";
 import {
 	type ApplicationMenuItemConfig,
 	setApplicationMenu,
 } from "electrobun/main/app-menu";
 import { VIEWS_FOLDER } from "electrobun/main/paths";
 import pkg from "../package.json";
+import { resolveDatabasePath } from "../server/data/database";
 import { store } from "../server/data/store";
 import { startServer } from "../server/start";
-import { defaultPlatformPathService } from "../src/platform/paths";
+import { createDesktopTrayController, type TrayAction } from "./tray";
+import {
+	createTrayPopoverController,
+	type TrayPopoverController,
+} from "./tray-popover";
 import { createDesktopUpdater } from "./updater";
 import {
 	attachWindowMinSizeGuard,
@@ -69,12 +81,11 @@ if (isMac) {
 	]);
 }
 
+const DESKTOP_PREFERRED_PORT = 4318;
 const staticDir = path.join(VIEWS_FOLDER, "mainview");
-const userDataDir =
-	Utils?.paths?.userData ??
-	defaultPlatformPathService.getDataDir("coding-tokens");
-const databasePath = path.join(userDataDir, "coding-tokens.sqlite");
+const databasePath = resolveDatabasePath({});
 let mainWindow: BrowserWindow | undefined;
+let popoverController: TrayPopoverController | null = null;
 const updater = createDesktopUpdater({
 	adapter: Updater,
 	fallbackVersion: pkg.version,
@@ -82,7 +93,8 @@ const updater = createDesktopUpdater({
 	onStateChange: (next) => store.setUpdateState(next),
 });
 const { server, port } = startServer({
-	port: 0,
+	port: DESKTOP_PREFERRED_PORT,
+	fallbackPortZero: true,
 	hostname: "127.0.0.1",
 	staticDir,
 	dbPath: databasePath,
@@ -113,6 +125,9 @@ const { server, port } = startServer({
 			mainWindow.maximize();
 		}
 	},
+	onPopoverAction: (action: DesktopPopoverAction) => {
+		handlePopoverAction(action);
+	},
 });
 
 mainWindow = new BrowserWindow({
@@ -128,10 +143,16 @@ mainWindow = new BrowserWindow({
 
 attachWindowMinSizeGuard(mainWindow, DEFAULT_MIN_WINDOW_SIZE);
 
+let isQuitting = false;
+let mainWindowVisible = true;
 let serverStopped = false;
+let unsubscribeEvents: (() => void) | null = null;
+
 const stopDesktopServer = () => {
 	if (serverStopped) return;
 	serverStopped = true;
+	unsubscribeEvents?.();
+	unsubscribeEvents = null;
 	updater.dispose();
 	try {
 		server.stop();
@@ -141,14 +162,207 @@ const stopDesktopServer = () => {
 	} catch {}
 };
 
+const readInitialQuotas = () => {
+	try {
+		return store.quotasStatus();
+	} catch {
+		return null;
+	}
+};
+
+const showMainWindow = () => {
+	if (!mainWindow) return;
+	mainWindow.show();
+	mainWindow.activate();
+	mainWindowVisible = true;
+	trayController.setWindowVisible(true);
+};
+
+const hideMainWindow = () => {
+	if (!mainWindow) return;
+	mainWindow.hide();
+	mainWindowVisible = false;
+	trayController.setWindowVisible(false);
+};
+
+const quitDesktopApp = () => {
+	isQuitting = true;
+	popoverController?.dispose();
+	trayController.remove();
+	stopDesktopServer();
+	Utils.quit();
+};
+
+const navigateMainWindow = (targetPath: string) => {
+	showMainWindow();
+	try {
+		store.emitDesktopNavigate(targetPath);
+	} catch {}
+	try {
+		const escapedPath = JSON.stringify(targetPath);
+		mainWindow?.webview?.executeJavascript(
+			`if (window.location.pathname + window.location.search !== ${escapedPath}) { window.history.pushState(null, "", ${escapedPath}); window.dispatchEvent(new PopStateEvent("popstate")); }`,
+		);
+	} catch {}
+};
+
+const handlePopoverAction = (action: DesktopPopoverAction) => {
+	switch (action.type) {
+		case "open-quotas":
+			popoverController?.hide();
+			navigateMainWindow("/quotas");
+			break;
+		case "open-tray-settings":
+			popoverController?.hide();
+			navigateMainWindow("/settings?section=tray");
+			break;
+		case "toggle-window":
+			popoverController?.hide();
+			if (mainWindowVisible) {
+				hideMainWindow();
+			} else {
+				showMainWindow();
+			}
+			break;
+		case "select-provider":
+			store.writeSettings({
+				traySelectedProvider: action.providerId ?? null,
+			});
+			break;
+		case "resize":
+			if (typeof action.height === "number") {
+				popoverController?.resize(action.height);
+			}
+			break;
+		case "hide":
+			popoverController?.hide();
+			break;
+		case "quit":
+			popoverController?.dispose();
+			quitDesktopApp();
+			break;
+	}
+};
+
+const handleTrayAction = (action: TrayAction) => {
+	switch (action.type) {
+		case "toggle-window":
+			if (mainWindowVisible) {
+				hideMainWindow();
+			} else {
+				showMainWindow();
+			}
+			break;
+		case "open-quotas":
+			navigateMainWindow("/quotas");
+			break;
+		case "open-tray-settings":
+			navigateMainWindow("/settings?section=tray");
+			break;
+		case "refresh-quotas":
+			void store.refreshQuotas().catch((error: unknown) => {
+				console.error("Failed to refresh quotas from tray", error);
+			});
+			break;
+		case "refresh-provider":
+			void store.refreshQuotas([action.providerId]).catch((error: unknown) => {
+				console.error(
+					`Failed to refresh quota for ${action.providerId}`,
+					error,
+				);
+			});
+			break;
+		case "quit":
+			quitDesktopApp();
+			break;
+	}
+};
+
+popoverController = createTrayPopoverController({
+	url: `http://127.0.0.1:${port}/tray-popover`,
+	createWindow: (windowOptions) => new BrowserWindow(windowOptions),
+	getPrimaryDisplay: () => Screen.getPrimaryDisplay(),
+	getAllDisplays: () => Screen.getAllDisplays(),
+	isMac,
+});
+
+const trayController = createDesktopTrayController({
+	createTray: (options) => new Tray(options),
+	platform: process.platform,
+	viewsDir: staticDir,
+	usePopover: true,
+	initialPayload: readInitialQuotas(),
+	initialSettings: store.readSettings(),
+	initialWindowVisible: mainWindowVisible,
+	onAction: handleTrayAction,
+	onTrayClick: ({ providerId, bounds }) => {
+		popoverController?.toggle({
+			providerId,
+			trayBounds: bounds,
+			mainWindowVisible,
+		});
+	},
+});
+
+unsubscribeEvents = store.subscribeEvents((event) => {
+	if (event.event === "quota:updated") {
+		trayController.update({ payload: event.data });
+	} else if (event.event === "settings:updated") {
+		trayController.update({ settings: event.data });
+	}
+});
+
 void updater.init().catch((error) => {
 	console.error("Failed to initialize updater", error);
 });
 
-app.on("before-quit", stopDesktopServer);
-mainWindow.on("close", stopDesktopServer);
-process.on("SIGINT", stopDesktopServer);
-process.on("SIGTERM", stopDesktopServer);
+mainWindow.on("will-close", (event) => {
+	const closeEvent = event as { response?: { allow: boolean } } | undefined;
+	const shouldHideToTray =
+		!isQuitting &&
+		trayController.isAvailable() &&
+		store.readSettings().closeToTray !== false;
+	if (shouldHideToTray) {
+		if (closeEvent) {
+			closeEvent.response = { allow: false };
+		}
+		hideMainWindow();
+		return;
+	}
+	if (closeEvent) {
+		closeEvent.response = { allow: true };
+	}
+});
+
+mainWindow.on("close", () => {
+	mainWindowVisible = false;
+	trayController.setWindowVisible(false);
+	if (
+		isQuitting ||
+		store.readSettings().closeToTray === false ||
+		!trayController.isAvailable()
+	) {
+		quitDesktopApp();
+	}
+});
+
+Electrobun.events.on("reopen", () => {
+	showMainWindow();
+});
+
+Electrobun.events.on("before-quit", (event) => {
+	isQuitting = true;
+	const quitEvent = event as { response?: { allow: boolean } } | undefined;
+	if (quitEvent) {
+		quitEvent.response = { allow: true };
+	}
+	popoverController?.dispose();
+	trayController.remove();
+	stopDesktopServer();
+});
+
+process.on("SIGINT", quitDesktopApp);
+process.on("SIGTERM", quitDesktopApp);
 
 console.log(`Coding Tokens window: http://127.0.0.1:${port}`);
 console.log(`Views: ${staticDir}`);

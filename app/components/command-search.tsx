@@ -58,6 +58,7 @@ const pages: Array<{ path: string; label: TranslationKey }> = [
 	{ path: "/projects", label: "common.projects" },
 	{ path: "/models", label: "common.models" },
 	{ path: "/harnesses", label: "common.harnesses" },
+	{ path: "/quotas", label: "nav.quotas" },
 ];
 
 export function CommandSearch({

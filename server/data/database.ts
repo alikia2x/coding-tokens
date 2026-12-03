@@ -2,14 +2,364 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { HarnessName, SourceStateRow, UsageRecord } from "@shared/types";
+import {
+	defaultPlatformPathService,
+	type PlatformPathService,
+} from "../../src/platform/paths";
 import type { SessionDiscoveryItem } from "../../src/providers/types";
-import { runMigrations } from "../../src/services/storage";
 import type { SessionMeta, SessionSource } from "./catalog";
 import { sessionKey } from "./totals";
 
 export type { SourceStateRow };
 
 export type StoreDatabase = Database;
+
+export interface DatabasePathOptions {
+	dbPath?: string;
+}
+
+export function resolveDatabasePath(
+	options: DatabasePathOptions = {},
+	pathService: PlatformPathService = defaultPlatformPathService,
+): string {
+	if (options.dbPath) {
+		return pathService.normalize(options.dbPath);
+	}
+
+	const envPath =
+		process.env.CODING_TOKENS_DB_PATH ?? process.env.CODING_TOKENS_DB;
+	if (envPath) {
+		return pathService.normalize(pathService.expandPath(envPath));
+	}
+
+	return pathService.normalize(
+		path.join(pathService.getDataDir("coding-tokens"), "coding-tokens.sqlite"),
+	);
+}
+
+interface Migration {
+	version: number;
+	name: string;
+	up: (db: Database) => void;
+}
+
+const MIGRATIONS: Migration[] = [
+	{
+		version: 1,
+		name: "initial_schema",
+		up: (db) => {
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS usage_records (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					message_id TEXT NOT NULL,
+					turn_id TEXT,
+					is_subagent INTEGER NOT NULL DEFAULT 0,
+					cwd TEXT,
+					model TEXT NOT NULL,
+					timestamp INTEGER,
+					input_tokens INTEGER NOT NULL DEFAULT 0,
+					output_tokens INTEGER NOT NULL DEFAULT 0,
+					cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+					cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+					reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+					cost_usd REAL,
+					cost_estimated INTEGER NOT NULL DEFAULT 0,
+					PRIMARY KEY (harness, session_id, message_id)
+				);
+				CREATE INDEX IF NOT EXISTS usage_records_harness_timestamp
+					ON usage_records (harness, timestamp);
+				CREATE TABLE IF NOT EXISTS session_messages (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					messages INTEGER NOT NULL DEFAULT 0,
+					PRIMARY KEY (harness, session_id)
+				);
+				CREATE TABLE IF NOT EXISTS session_texts (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					body TEXT NOT NULL,
+					PRIMARY KEY (harness, session_id)
+				);
+				CREATE TABLE IF NOT EXISTS source_state (
+					harness TEXT PRIMARY KEY,
+					fingerprint TEXT NOT NULL,
+					indexed_at INTEGER NOT NULL,
+					available INTEGER NOT NULL,
+					warnings TEXT NOT NULL DEFAULT '[]'
+				);
+				CREATE TABLE IF NOT EXISTS settings (
+					key TEXT PRIMARY KEY,
+					value TEXT NOT NULL
+				);
+			`);
+		},
+	},
+	{
+		version: 2,
+		name: "fts5_and_performance_indexes",
+		up: (db) => {
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS session_texts (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					body TEXT NOT NULL,
+					PRIMARY KEY (harness, session_id)
+				);
+				CREATE INDEX IF NOT EXISTS usage_records_timestamp
+					ON usage_records (timestamp);
+				CREATE INDEX IF NOT EXISTS usage_records_session
+					ON usage_records (harness, session_id);
+				CREATE INDEX IF NOT EXISTS usage_records_model
+					ON usage_records (model);
+				CREATE VIRTUAL TABLE IF NOT EXISTS fts_session_text USING fts5(
+					harness UNINDEXED,
+					session_id UNINDEXED,
+					body,
+					tokenize = 'unicode61'
+				);
+				DELETE FROM fts_session_text;
+				INSERT INTO fts_session_text (harness, session_id, body)
+				SELECT harness, session_id, body FROM session_texts;
+			`);
+		},
+	},
+	{
+		version: 3,
+		name: "ensure_session_texts_table",
+		up: (db) => {
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS session_texts (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					body TEXT NOT NULL,
+					PRIMARY KEY (harness, session_id)
+				);
+			`);
+		},
+	},
+	{
+		version: 4,
+		name: "session_catalog_and_file_stamps",
+		up: (db) => {
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS session_catalog (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					title TEXT NOT NULL,
+					cwd TEXT,
+					started_at INTEGER,
+					is_subagent INTEGER NOT NULL DEFAULT 0,
+					is_review INTEGER NOT NULL DEFAULT 0,
+					has_transcript INTEGER NOT NULL DEFAULT 0,
+					source_kind TEXT,
+					source_path TEXT,
+					PRIMARY KEY (harness, session_id)
+				);
+				CREATE TABLE IF NOT EXISTS session_file_stamps (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					file_path TEXT NOT NULL,
+					mtime_ms REAL NOT NULL,
+					size_bytes INTEGER NOT NULL,
+					PRIMARY KEY (harness, session_id, file_path)
+				);
+			`);
+		},
+	},
+	{
+		version: 5,
+		name: "preserve_raw_pricing_fields",
+		up: (db) => {
+			const cols = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(usage_records)")
+					.all()
+					.map((row) => row.name),
+			);
+			if (!cols.has("raw_model")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN raw_model TEXT;");
+			}
+			if (!cols.has("raw_cost_usd")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN raw_cost_usd REAL;");
+			}
+			db.exec(`
+				UPDATE usage_records
+				SET raw_model = model,
+					raw_cost_usd = CASE WHEN cost_estimated = 0 THEN cost_usd ELSE NULL END
+				WHERE raw_model IS NULL;
+			`);
+		},
+	},
+	{
+		version: 6,
+		name: "add_is_review_and_pricing_model",
+		up: (db) => {
+			const cols = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(usage_records)")
+					.all()
+					.map((row) => row.name),
+			);
+			if (!cols.has("is_review")) {
+				db.exec(
+					"ALTER TABLE usage_records ADD COLUMN is_review INTEGER NOT NULL DEFAULT 0;",
+				);
+			}
+			if (!cols.has("pricing_model")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN pricing_model TEXT;");
+			}
+		},
+	},
+	{
+		version: 7,
+		name: "reindex_antigravity_and_opencode",
+		up: (db) => {
+			db.exec(
+				"DELETE FROM source_state WHERE harness IN ('antigravity', 'opencode');",
+			);
+			const tables = new Set(
+				db
+					.query<{ name: string }, []>(
+						"SELECT name FROM sqlite_master WHERE type = 'table'",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (tables.has("session_file_stamps")) {
+				db.exec(
+					"DELETE FROM session_file_stamps WHERE harness IN ('antigravity', 'opencode');",
+				);
+			}
+		},
+	},
+	{
+		version: 8,
+		name: "add_subagent_metadata_and_reindex",
+		up: (db) => {
+			const usageCols = new Set(
+				db
+					.query<{ name: string }, []>("PRAGMA table_info(usage_records)")
+					.all()
+					.map((row) => row.name),
+			);
+			if (!usageCols.has("parent_session_id")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN parent_session_id TEXT;");
+			}
+			if (!usageCols.has("subagent_role")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN subagent_role TEXT;");
+			}
+			if (!usageCols.has("subagent_type")) {
+				db.exec("ALTER TABLE usage_records ADD COLUMN subagent_type TEXT;");
+			}
+
+			const tables = new Set(
+				db
+					.query<{ name: string }, []>(
+						"SELECT name FROM sqlite_master WHERE type = 'table'",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (tables.has("session_catalog")) {
+				const catalogCols = new Set(
+					db
+						.query<{ name: string }, []>("PRAGMA table_info(session_catalog)")
+						.all()
+						.map((row) => row.name),
+				);
+				if (!catalogCols.has("parent_session_id")) {
+					db.exec(
+						"ALTER TABLE session_catalog ADD COLUMN parent_session_id TEXT;",
+					);
+				}
+				if (!catalogCols.has("subagent_role")) {
+					db.exec("ALTER TABLE session_catalog ADD COLUMN subagent_role TEXT;");
+				}
+				if (!catalogCols.has("subagent_type")) {
+					db.exec("ALTER TABLE session_catalog ADD COLUMN subagent_type TEXT;");
+				}
+				db.exec(
+					"CREATE INDEX IF NOT EXISTS session_catalog_parent ON session_catalog (harness, parent_session_id);",
+				);
+			}
+
+			db.exec("DELETE FROM source_state;");
+			if (tables.has("session_file_stamps")) {
+				db.exec("DELETE FROM session_file_stamps;");
+			}
+		},
+	},
+	{
+		version: 9,
+		name: "rebuild_subagent_catalog_titles",
+		up: (db) => {
+			db.exec(
+				"DELETE FROM source_state WHERE harness IN ('antigravity', 'codex', 'dsh', 'opencode');",
+			);
+			const tables = new Set(
+				db
+					.query<{ name: string }, []>(
+						"SELECT name FROM sqlite_master WHERE type = 'table'",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (tables.has("session_file_stamps")) {
+				db.exec(
+					"DELETE FROM session_file_stamps WHERE harness IN ('antigravity', 'codex', 'dsh', 'opencode');",
+				);
+			}
+		},
+	},
+	{
+		version: 10,
+		name: "create_quota_snapshots",
+		up: (db) => {
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS quota_snapshots (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					provider_id TEXT NOT NULL,
+					account_key TEXT NOT NULL DEFAULT '',
+					credential_status TEXT NOT NULL,
+					fetch_status TEXT NOT NULL,
+					auth_source TEXT NOT NULL,
+					plan_name TEXT,
+					account_label TEXT,
+					primary_used_percent REAL,
+					secondary_used_percent REAL,
+					primary_resets_at INTEGER,
+					secondary_resets_at INTEGER,
+					windows_json TEXT NOT NULL,
+					extra_usage_json TEXT,
+					reset_credits_count INTEGER,
+					error_code TEXT,
+					error_message TEXT,
+					fetched_at INTEGER NOT NULL
+				);
+				CREATE INDEX IF NOT EXISTS idx_quota_snapshots_provider_time
+					ON quota_snapshots (provider_id, account_key, fetched_at DESC);
+				CREATE INDEX IF NOT EXISTS idx_quota_snapshots_time
+					ON quota_snapshots (fetched_at DESC);
+			`);
+		},
+	},
+];
+
+export function runMigrations(db: Database): void {
+	const currentVersion =
+		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
+			?.user_version ?? 0;
+
+	for (const migration of MIGRATIONS) {
+		if (migration.version > currentVersion) {
+			db.transaction(() => {
+				migration.up(db);
+				db.exec(`PRAGMA user_version = ${migration.version};`);
+			})();
+		}
+	}
+}
 
 const initializedDbPaths = new Set<string>();
 
@@ -72,7 +422,7 @@ export function openStoreDatabase(dbPath: string): StoreDatabase {
 	const userVersion =
 		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
 			?.user_version ?? 0;
-	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 9) {
+	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 10) {
 		db.exec("PRAGMA journal_mode = WAL;");
 		runMigrations(db);
 		ensureUsageRecordColumns(db);

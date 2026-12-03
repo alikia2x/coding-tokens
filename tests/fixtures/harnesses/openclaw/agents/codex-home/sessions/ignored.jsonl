@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"oc-codex-ignored","timestamp":"2026-04-01T14:10:00.000Z"}
+{"type":"message","id":"oc-ci-1","message":{"role":"assistant","model":"gpt-5.4","content":[{"type":"text","text":"Should be ignored"}],"usage":{"input":10000,"output":5000}}}

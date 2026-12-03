@@ -1,0 +1,8 @@
+{
+	"id": "mux-sub-1",
+	"projectPath": "/Users/dev/mux-proj",
+	"parentWorkspaceId": "mux-ws-1",
+	"agentId": "reviewer",
+	"name": "Review diff",
+	"createdAt": "2026-04-01T17:01:00.000Z"
+}

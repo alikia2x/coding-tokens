@@ -1,0 +1,63 @@
+{
+	"sessionId": "gem-chat-1",
+	"projectHash": "proj123",
+	"startTime": "2026-04-01T10:00:00.000Z",
+	"lastUpdated": "2026-04-01T10:01:00.000Z",
+	"messages": [
+		{
+			"id": "m-user-1",
+			"timestamp": "2026-04-01T10:00:00.000Z",
+			"type": "user",
+			"content": "Inspect README.md and summarize it"
+		},
+		{
+			"id": "m-gem-1",
+			"timestamp": "2026-04-01T10:00:10.000Z",
+			"type": "gemini",
+			"model": "gemini-2.5-pro",
+			"thoughts": [
+				{ "subject": "Plan", "description": "Read README.md first." }
+			],
+			"toolCalls": [
+				{
+					"id": "call-read-1",
+					"name": "read_file",
+					"args": { "file_path": "README.md" },
+					"status": "success",
+					"result": "# Coding Tokens\nLocal usage tracker."
+				}
+			],
+			"content": "README describes Coding Tokens.",
+			"tokens": {
+				"input": 1000,
+				"output": 120,
+				"cached": 400,
+				"thoughts": 80,
+				"tool": 50,
+				"total": 1250
+			}
+		},
+		{
+			"id": "m-gem-2",
+			"timestamp": "2026-04-01T10:00:30.000Z",
+			"type": "gemini",
+			"model": "gemini-2.5-pro",
+			"content": "Done summarizing.",
+			"tokens": {
+				"input": 300,
+				"output": 40,
+				"cached": 200,
+				"thoughts": 10,
+				"tool": 0,
+				"total": 550
+			}
+		}
+	],
+	"stats": {
+		"models": {
+			"gemini-2.5-pro": {
+				"tokens": { "prompt": 1300, "candidates": 160 }
+			}
+		}
+	}
+}

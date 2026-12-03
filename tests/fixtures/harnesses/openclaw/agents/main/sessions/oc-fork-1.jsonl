@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"oc-fork-1","timestamp":"2026-04-01T14:05:00.000Z","cwd":"/Users/dev/oc-proj","title":"OpenClaw fork"}
+{"type":"message","id":"oc-a-1","timestamp":"2026-04-01T14:00:03.000Z","message":{"role":"assistant","model":"claude-sonnet-4-5","provider":"anthropic","timestamp":1775052003000,"content":[{"type":"text","text":"Checking deploy.sh."}],"usage":{"input":300,"output":90,"cacheRead":150,"cacheWrite":25,"reasoning":20,"cost":{"total":0.011}}}}
+{"type":"message","id":"oc-u-2","timestamp":"2026-04-01T14:05:01.000Z","message":{"role":"user","content":"Followup question"}}
+{"type":"message","id":"oc-a-2","timestamp":"2026-04-01T14:05:03.000Z","message":{"role":"assistant","model":"claude-sonnet-4-5","provider":"anthropic","timestamp":1775052303000,"content":[{"type":"text","text":"Fork reply."}],"usage":{"input":200,"output":40,"cacheRead":0,"cacheWrite":0}}}

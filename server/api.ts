@@ -15,16 +15,28 @@ import type {
 	AutoUpdateMode,
 	BatchExportOrganization,
 	CustomModelPriceRule,
+	DesktopPopoverAction,
+	DesktopPopoverActionType,
 	ExploreBucket,
 	ExploreBucketSetting,
 	FilePreviewPayload,
 	HarnessName,
+	QuotaProviderId,
 	SessionContentWidth,
 	SessionDetailLevel,
 	SessionsPayload,
 	StatusPayload,
+	TrayDisplayMode,
+	TrayIconStyle,
+	TrayMergedSource,
+	TrayResetTimeStyle,
+	TrayTextMode,
 } from "@shared/types";
-import { HARNESS_NAMES, SESSION_DETAIL_LEVELS } from "@shared/types";
+import {
+	HARNESS_NAMES,
+	QUOTA_PROVIDER_IDS,
+	SESSION_DETAIL_LEVELS,
+} from "@shared/types";
 import { defaultPlatformPathService } from "../src/platform/paths";
 import { defaultHarnessRegistry } from "../src/providers/registry";
 import { explorePayload } from "./data/explore";
@@ -50,11 +62,12 @@ import {
 } from "./data/session-export";
 import { store } from "./data/store";
 import type { RecordFilters } from "./data/totals";
+import { handleQuotasRoute } from "./routes/quotas";
 import type { StartServerOptions } from "./start";
 
 export type ApiHandlerOptions = Pick<
 	StartServerOptions,
-	"toggleWindowMaximize"
+	"toggleWindowMaximize" | "onPopoverAction"
 >;
 
 class ApiValidationError extends Error {
@@ -175,6 +188,45 @@ const inspectorModeSet = new Set(["side", "inline"]);
 const autoUpdateModeSet = new Set<AutoUpdateMode>(["auto", "notify", "off"]);
 const workBlockHeightSet = new Set(["compact", "standard", "tall"]);
 const sessionContentWidthSet = new Set(["narrow", "standard", "wide", "full"]);
+const trayDisplayModeSet = new Set<TrayDisplayMode>([
+	"current_selection",
+	"auto",
+	"lowest_remaining",
+	"primary_provider",
+	"icon_only",
+]);
+const trayIconStyleSet = new Set<TrayIconStyle>([
+	"brand_with_text",
+	"meter",
+	"meter_with_text",
+]);
+const trayTextModeSet = new Set<TrayTextMode>([
+	"percent",
+	"reset_time",
+	"both",
+	"pace",
+	"icon_only",
+]);
+const trayMergedSourceSet = new Set<TrayMergedSource>([
+	"current_selection",
+	"auto",
+	"lowest_remaining",
+	"primary_provider",
+]);
+const trayResetTimeStyleSet = new Set<TrayResetTimeStyle>([
+	"countdown",
+	"clock",
+]);
+const popoverActionTypeSet = new Set<DesktopPopoverActionType>([
+	"open-quotas",
+	"open-tray-settings",
+	"toggle-window",
+	"select-provider",
+	"resize",
+	"hide",
+	"quit",
+]);
+const quotaProviderSet = new Set<string>(QUOTA_PROVIDER_IDS);
 const organizationSet = new Set<BatchExportOrganization>([
 	"flat",
 	"harness",
@@ -383,6 +435,134 @@ function validateSettingsPatch(
 				break;
 			case "defaultShowRawIo":
 				patch.defaultShowRawIo = assertBoolean(value, key);
+				break;
+			case "quotaAutoRefreshMinutes":
+				if (
+					typeof value !== "number" ||
+					!Number.isFinite(value) ||
+					value < 0 ||
+					value > 1440
+				) {
+					throw new ApiValidationError(
+						"quotaAutoRefreshMinutes must be between 0 and 1440",
+					);
+				}
+				patch.quotaAutoRefreshMinutes = value;
+				break;
+			case "quotaHistoryRetentionDays":
+				if (
+					typeof value !== "number" ||
+					!Number.isInteger(value) ||
+					value < 7 ||
+					value > 365
+				) {
+					throw new ApiValidationError(
+						"quotaHistoryRetentionDays must be an integer between 7 and 365",
+					);
+				}
+				patch.quotaHistoryRetentionDays = value;
+				break;
+			case "closeToTray":
+				patch.closeToTray = assertBoolean(value, key);
+				break;
+			case "showTrayWindowTitle":
+				patch.showTrayWindowTitle = assertBoolean(value, key);
+				break;
+			case "trayDisplayMode":
+				patch.trayDisplayMode = assertEnum<TrayDisplayMode>(
+					value,
+					trayDisplayModeSet,
+					key,
+				);
+				break;
+			case "trayPrimaryProvider":
+				if (value === null) {
+					patch.trayPrimaryProvider = null;
+				} else if (typeof value === "string" && quotaProviderSet.has(value)) {
+					patch.trayPrimaryProvider = value as QuotaProviderId;
+				} else {
+					throw new ApiValidationError(
+						"trayPrimaryProvider must be a valid provider ID or null",
+					);
+				}
+				break;
+			case "trayMergeIcons":
+				patch.trayMergeIcons = assertBoolean(value, key);
+				break;
+			case "trayIconStyle":
+				patch.trayIconStyle = assertEnum<TrayIconStyle>(
+					value,
+					trayIconStyleSet,
+					key,
+				);
+				break;
+			case "trayTextMode":
+				patch.trayTextMode = assertEnum<TrayTextMode>(
+					value,
+					trayTextModeSet,
+					key,
+				);
+				break;
+			case "trayMergedSource":
+				patch.trayMergedSource = assertEnum<TrayMergedSource>(
+					value,
+					trayMergedSourceSet,
+					key,
+				);
+				break;
+			case "trayShowUsed":
+				patch.trayShowUsed = assertBoolean(value, key);
+				break;
+			case "trayResetTimeStyle":
+				patch.trayResetTimeStyle = assertEnum<TrayResetTimeStyle>(
+					value,
+					trayResetTimeStyleSet,
+					key,
+				);
+				break;
+			case "trayShowWindowLabel":
+				patch.trayShowWindowLabel = assertBoolean(value, key);
+				break;
+			case "trayProviderWindows": {
+				if (!value || typeof value !== "object" || Array.isArray(value)) {
+					throw new ApiValidationError(
+						"trayProviderWindows must be an object mapping provider IDs to window preferences",
+					);
+				}
+				const cleaned: Partial<Record<QuotaProviderId, string>> = {};
+				for (const [providerKey, winPref] of Object.entries(value)) {
+					if (!quotaProviderSet.has(providerKey)) {
+						throw new ApiValidationError(
+							`Unknown quota provider in trayProviderWindows: ${providerKey}`,
+						);
+					}
+					if (winPref === null || winPref === "") {
+						continue;
+					}
+					if (
+						typeof winPref !== "string" ||
+						!winPref.trim() ||
+						winPref.trim().length > 128
+					) {
+						throw new ApiValidationError(
+							`Invalid window preference for ${providerKey}`,
+						);
+					}
+					cleaned[providerKey as QuotaProviderId] = winPref.trim();
+				}
+				patch.trayProviderWindows = cleaned;
+				break;
+			}
+			case "traySelectedProvider":
+				if (value === null) {
+					patch.traySelectedProvider = null;
+				} else if (typeof value === "string" && quotaProviderSet.has(value)) {
+					patch.traySelectedProvider = value as QuotaProviderId;
+				} else {
+					throw new ApiValidationError(
+						"traySelectedProvider must be a valid provider ID or null",
+					);
+				}
 				break;
 			default:
 				throw new ApiValidationError(`Unknown setting: ${key}`);
@@ -710,6 +890,50 @@ export async function handleApi(
 			});
 		}
 
+		if (
+			resource === "desktop" &&
+			segments.length === 3 &&
+			segments[2] === "popover-action" &&
+			method === "POST"
+		) {
+			const body = await readJsonBody(request);
+			const type = assertEnum<DesktopPopoverActionType>(
+				body.type,
+				popoverActionTypeSet,
+				"type",
+			);
+			const action: DesktopPopoverAction = { type };
+			if (body.providerId !== undefined) {
+				if (
+					typeof body.providerId !== "string" ||
+					!quotaProviderSet.has(body.providerId)
+				) {
+					throw new ApiValidationError(
+						"providerId must be a valid quota provider ID",
+					);
+				}
+				action.providerId = body.providerId as QuotaProviderId;
+			}
+			if (body.height !== undefined) {
+				if (
+					typeof body.height !== "number" ||
+					!Number.isFinite(body.height) ||
+					body.height < 60 ||
+					body.height > 2000
+				) {
+					throw new ApiValidationError(
+						"height must be a finite number between 60 and 2000",
+					);
+				}
+				action.height = Math.round(body.height);
+			}
+			options?.onPopoverAction?.(action);
+			return json({
+				ok: true,
+				supported: Boolean(options?.onPopoverAction),
+			});
+		}
+
 		if (resource === "settings" && method === "GET")
 			return json(store.readSettings());
 
@@ -724,6 +948,19 @@ export async function handleApi(
 				setTimeout(() => void store.start(), 0);
 			}
 			return json(store.status() satisfies StatusPayload);
+		}
+
+		if (resource === "quotas") {
+			const quotaResponse = await handleQuotasRoute(url, request, segments, {
+				json,
+				readJsonBody,
+				numberParam,
+				validationError: (message, status = 400) =>
+					new ApiValidationError(message, status),
+			});
+			if (quotaResponse) {
+				return quotaResponse;
+			}
 		}
 
 		if (resource === "update") {

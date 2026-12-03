@@ -1,0 +1,37 @@
+[
+	{
+		"id": "fb-u-1",
+		"variant": "user",
+		"content": "Explain caching",
+		"sentAt": "2026-04-01T13:00:00.000Z"
+	},
+	{
+		"id": "fb-a-1",
+		"variant": "agent",
+		"sentAt": "2026-04-01T13:00:03.000Z",
+		"content": "Caching saves input tokens.",
+		"metadata": {
+			"runState": {
+				"sessionState": {
+					"mainAgentState": {
+						"messageHistory": [
+							{
+								"role": "assistant",
+								"providerOptions": {
+									"codebuff": {
+										"model": "gpt-4o",
+										"usage": {
+											"promptTokens": 500,
+											"completionTokens": 75,
+											"promptTokensDetails": { "cachedTokens": 200 }
+										}
+									}
+								}
+							}
+						]
+					}
+				}
+			}
+		}
+	}
+]

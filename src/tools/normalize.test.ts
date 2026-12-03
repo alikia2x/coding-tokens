@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { ToolVerb } from "../../shared/types";
 import {
 	extractErrorBadge,
 	normalizeToolOperations,
@@ -1126,5 +1127,95 @@ describe("tool normalization across harnesses", () => {
 			diff: { added: 1, removed: 1 },
 		});
 		expect(gooseEdit?.diff?.unifiedDiff).toContain("+x = 2");
+	});
+
+	test("normalizes tool verbs and targets across all 21 new harnesses", () => {
+		const cases: Array<[string, Record<string, unknown>, ToolVerb, string]> = [
+			["fs_read", { path: "src/app.ts" }, "read", "src/app.ts"],
+			[
+				"fs_write",
+				{ path: "src/out.ts", content: "export const a = 1;" },
+				"write",
+				"src/out.ts",
+			],
+			["fs_patch", { path: "src/app.ts" }, "edit", "src/app.ts"],
+			["get_file_contents", { path: "Main.kt" }, "read", "Main.kt"],
+			[
+				"create_new_file",
+				{ path: "New.kt", content: "fun x() {}" },
+				"write",
+				"New.kt",
+			],
+			[
+				"str-replace-editor",
+				{ command: "view", path: "src/db.ts" },
+				"read",
+				"src/db.ts",
+			],
+			["launch-process", { command: "bun test" }, "command", "bun test"],
+			["read-process", { command: "ps aux" }, "command", "ps aux"],
+			[
+				"codebase-retrieval",
+				{ information_request: "find auth middleware" },
+				"search",
+				"find auth middleware",
+			],
+			["execute_bash", { command: "cargo test" }, "command", "cargo test"],
+			["run_shell_command", { command: "npm test" }, "command", "npm test"],
+			[
+				"code_execution",
+				{ command: "node index.js" },
+				"command",
+				"node index.js",
+			],
+			["invoke_agent", { prompt: "Inspect logs" }, "subagent", "Inspect logs"],
+			["sessions_spawn", { task_name: "Worker" }, "subagent", "Worker"],
+			[
+				"write_todos",
+				{ todos: [{ id: "1", content: "Step 1", status: "pending" }] },
+				"todo",
+				"Step 1",
+			],
+			[
+				"SetTodoList",
+				{ todos: [{ id: "1", content: "Ship", status: "completed" }] },
+				"todo",
+				"Ship",
+			],
+			[
+				"fetch_webpage",
+				{ url: "https://example.org" },
+				"fetchUrl",
+				"https://example.org",
+			],
+			[
+				"SearchWeb",
+				{ query: "kimi web search" },
+				"webSearch",
+				"kimi web search",
+			],
+			[
+				"net_fetch",
+				{ url: "https://forge.dev" },
+				"fetchUrl",
+				"https://forge.dev",
+			],
+			["skill_manage", { name: "testing" }, "skill", "testing"],
+			["ask_user", { question: "Proceed?" }, "question", "Proceed?"],
+			[
+				"followup",
+				{ question: "Any preference?" },
+				"question",
+				"Any preference?",
+			],
+			["find_path", { path: "src", pattern: "*.ts" }, "find", "*.ts"],
+			["file_edit_replace_string", { path: "app.tsx" }, "edit", "app.tsx"],
+		];
+
+		for (const [name, input, expectedVerb, expectedTarget] of cases) {
+			const [op] = normalizeToolOperations({ name, input });
+			expect(op?.verb).toBe(expectedVerb);
+			expect(op?.target).toContain(expectedTarget);
+		}
 	});
 });

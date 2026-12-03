@@ -1,0 +1,6 @@
+{"type":"init","session_id":"gem-headless-1","model":"gemini-2.5-flash","timestamp":"2026-04-02T09:00:00.000Z"}
+{"type":"message","role":"user","content":"Check tests","timestamp":"2026-04-02T09:00:01.000Z"}
+{"type":"tool_use","tool_name":"run_shell_command","tool_id":"sh-1","parameters":{"command":"bun test"},"timestamp":"2026-04-02T09:00:02.000Z"}
+{"type":"tool_result","tool_id":"sh-1","status":"success","output":"10 pass","timestamp":"2026-04-02T09:00:05.000Z"}
+{"type":"message","role":"assistant","content":"All 10 tests pass.","timestamp":"2026-04-02T09:00:06.000Z"}
+{"type":"result","status":"success","timestamp":"2026-04-02T09:00:07.000Z","stats":{"input_tokens":500,"output_tokens":60,"cached":150,"thoughts":20,"tool_tokens":30,"models":{"gemini-2.5-flash":{"tokens":{"input_tokens":500,"output_tokens":60,"cached":150,"thoughts":20,"tool_tokens":30}}}}}

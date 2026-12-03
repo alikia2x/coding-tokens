@@ -1,0 +1,5 @@
+{"role":"system","content":"System prompt should be skipped","timestamp":"2026-04-01T15:00:00.000Z"}
+{"role":"user","content":"Check shell script","timestamp":"2026-04-01T15:00:01.000Z"}
+{"role":"assistant","content":"Running shell check.","timestamp":"2026-04-01T15:00:03.000Z","tool_calls":[{"id":"gp-tc-1","function":{"name":"shell","arguments":{"cmd":"ls -la"}}}],"metadata":{"model":"openrouter/z-ai/glm-5.3-flash@z-ai","cost":0.004,"cost_source":"provider","usage":{"input_tokens":320,"output_tokens":60,"cache_read_tokens":80,"cache_creation_tokens":10}}}
+{"role":"tool","tool_call_id":"gp-tc-1","content":"total 8","timestamp":"2026-04-01T15:00:04.000Z"}
+{"role":"assistant","content":"Done checking.","timestamp":"2026-04-01T15:00:06.000Z","metadata":{"model":"openrouter/z-ai/glm-5.3-flash@z-ai","cost":99.0,"cost_source":"estimated","usage":{"input_tokens":100,"output_tokens":30,"cache_read_tokens":0,"cache_creation_tokens":0}}}

@@ -1,0 +1,17 @@
+{
+	"metadata": {
+		"session_id": "vibe-leg1-1",
+		"start_time": "2026-02-15T10:00:00.000Z",
+		"working_directory": "/Users/dev/vibe-leg1",
+		"model": "codestral-latest",
+		"stats": {
+			"session_prompt_tokens": 400,
+			"session_completion_tokens": 90,
+			"session_cached_tokens": 0
+		}
+	},
+	"messages": [
+		{ "role": "user", "content": "Hello Vibe 1.x" },
+		{ "role": "assistant", "content": "Hi from Vibe 1.x!" }
+	]
+}

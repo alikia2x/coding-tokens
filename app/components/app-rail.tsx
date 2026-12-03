@@ -5,6 +5,7 @@ import {
 	Blocks,
 	Compass,
 	FolderKanban,
+	Gauge,
 	LayoutGrid,
 	MessagesSquare,
 	RotateCw,
@@ -68,6 +69,12 @@ export const primaryNavItems: RailNavItem[] = [
 		label: "common.harnesses",
 		icon: Blocks,
 		shortcut: "6",
+	},
+	{
+		to: "/quotas",
+		label: "nav.quotas",
+		icon: Gauge,
+		shortcut: "7",
 	},
 ];
 

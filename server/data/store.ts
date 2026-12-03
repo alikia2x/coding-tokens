@@ -11,13 +11,21 @@ import type {
 	PricingCatalogSummary,
 	PricingFetchAttempt,
 	PricingPayload,
+	QuotaHistoryPayload,
+	QuotaProviderConfig,
+	QuotaProviderId,
+	QuotaProviderSettingEntry,
+	QuotaStatusPayload,
 	SessionSummary,
 	SourceResult,
 	StatusPayload,
 	StatusProgress,
-	SyncBatchEvent,
-	SyncDoneEvent,
+	StoreStreamEvent,
 	SyncState,
+	TrayIconStyle,
+	TrayMergedSource,
+	TrayResetTimeStyle,
+	TrayTextMode,
 	UsageRecord,
 	UsageTotals,
 } from "@shared/types";
@@ -25,9 +33,13 @@ import {
 	type AppSettings,
 	DEFAULT_SETTINGS,
 	HARNESS_NAMES,
+	QUOTA_PROVIDER_IDS,
 } from "@shared/types";
 import pkg from "../../package.json";
-import { defaultPlatformPathService } from "../../src/platform/paths";
+import {
+	defaultPlatformPathService,
+	type PlatformPathService,
+} from "../../src/platform/paths";
 import {
 	applyPricingToRecords,
 	buildModelPricingMeta,
@@ -39,7 +51,7 @@ import {
 	summarizeActiveModelsPricing,
 } from "../../src/pricing/engine";
 import { defaultHarnessRegistry } from "../../src/providers/registry";
-import { resolveDatabasePath } from "../../src/services/storage";
+import type { ExecFn, FetchFn } from "../../src/quotas/types";
 import type { SessionMeta } from "./catalog";
 import {
 	openStoreDatabase,
@@ -50,6 +62,7 @@ import {
 	readSessionTexts,
 	readSessionTextsByKeys,
 	readSettingRows,
+	resolveDatabasePath,
 	type StoreDatabase,
 	searchSessionTextKeysFts,
 	searchSessionTextsBySubstring,
@@ -57,6 +70,7 @@ import {
 	writeSetting,
 } from "./database";
 import { harnessPaths } from "./paths";
+import { QuotaService } from "./quotas";
 import {
 	runStreamingSync,
 	type StreamingSyncResult,
@@ -88,12 +102,7 @@ export interface DesktopUpdateBridge {
 const DEFAULT_RELEASE_PAGE_URL =
 	"https://github.com/alikia2x/coding-tokens/releases/latest";
 
-export type StoreStreamEvent =
-	| { event: "sync:status"; data: StatusPayload }
-	| { event: "sync:batch"; data: SyncBatchEvent }
-	| { event: "sync:done"; data: SyncDoneEvent }
-	| { event: "sync:cancelled"; data: { generation: number } }
-	| { event: "sync:error"; data: { generation: number; error: string } };
+export type { StoreStreamEvent };
 
 export interface RefreshOptions {
 	harnesses?: HarnessName[];
@@ -101,6 +110,150 @@ export interface RefreshOptions {
 }
 
 const LIVE_RECENCY_WINDOW_MS = 30_000;
+
+const TRAY_ICON_STYLE_SET = new Set<TrayIconStyle>([
+	"brand_with_text",
+	"meter",
+	"meter_with_text",
+]);
+const TRAY_TEXT_MODE_SET = new Set<TrayTextMode>([
+	"percent",
+	"reset_time",
+	"both",
+	"pace",
+	"icon_only",
+]);
+const TRAY_MERGED_SOURCE_SET = new Set<TrayMergedSource>([
+	"current_selection",
+	"auto",
+	"lowest_remaining",
+	"primary_provider",
+]);
+const TRAY_RESET_TIME_STYLE_SET = new Set<TrayResetTimeStyle>([
+	"countdown",
+	"clock",
+]);
+const QUOTA_PROVIDER_ID_SET = new Set<string>(QUOTA_PROVIDER_IDS);
+
+function deriveLegacyTrayIconStyle(raw: Partial<AppSettings>): TrayIconStyle {
+	if (
+		raw.showTrayWindowTitle === false ||
+		raw.trayDisplayMode === "icon_only"
+	) {
+		return "meter";
+	}
+	if (
+		raw.trayDisplayMode === "lowest_remaining" ||
+		raw.trayDisplayMode === "primary_provider"
+	) {
+		return "meter_with_text";
+	}
+	return DEFAULT_SETTINGS.trayIconStyle ?? "brand_with_text";
+}
+
+function deriveLegacyTrayMergedSource(
+	raw: Partial<AppSettings>,
+): TrayMergedSource {
+	if (
+		raw.trayDisplayMode === "lowest_remaining" ||
+		raw.trayDisplayMode === "primary_provider"
+	) {
+		return raw.trayDisplayMode;
+	}
+	return DEFAULT_SETTINGS.trayMergedSource ?? "current_selection";
+}
+
+function sanitizeTrayProviderWindows(
+	raw: unknown,
+): Partial<Record<QuotaProviderId, string>> {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return {};
+	}
+	const out: Partial<Record<QuotaProviderId, string>> = {};
+	for (const [key, value] of Object.entries(raw)) {
+		if (!QUOTA_PROVIDER_ID_SET.has(key)) {
+			continue;
+		}
+		if (typeof value !== "string") {
+			continue;
+		}
+		const trimmed = value.trim();
+		if (trimmed && trimmed.length <= 128) {
+			out[key as QuotaProviderId] = trimmed;
+		}
+	}
+	return out;
+}
+
+export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
+	const merged: AppSettings = { ...DEFAULT_SETTINGS, ...raw };
+
+	const trayMergeIcons =
+		typeof raw.trayMergeIcons === "boolean"
+			? raw.trayMergeIcons
+			: (DEFAULT_SETTINGS.trayMergeIcons ?? true);
+
+	const trayIconStyle: TrayIconStyle =
+		typeof raw.trayIconStyle === "string" &&
+		TRAY_ICON_STYLE_SET.has(raw.trayIconStyle as TrayIconStyle)
+			? (raw.trayIconStyle as TrayIconStyle)
+			: raw.trayIconStyle === undefined
+				? deriveLegacyTrayIconStyle(raw)
+				: (DEFAULT_SETTINGS.trayIconStyle ?? "brand_with_text");
+
+	const trayTextMode: TrayTextMode =
+		typeof raw.trayTextMode === "string" &&
+		TRAY_TEXT_MODE_SET.has(raw.trayTextMode as TrayTextMode)
+			? (raw.trayTextMode as TrayTextMode)
+			: (DEFAULT_SETTINGS.trayTextMode ?? "percent");
+
+	const trayMergedSource: TrayMergedSource =
+		typeof raw.trayMergedSource === "string" &&
+		TRAY_MERGED_SOURCE_SET.has(raw.trayMergedSource as TrayMergedSource)
+			? (raw.trayMergedSource as TrayMergedSource)
+			: raw.trayMergedSource === undefined
+				? deriveLegacyTrayMergedSource(raw)
+				: (DEFAULT_SETTINGS.trayMergedSource ?? "current_selection");
+
+	const trayShowUsed =
+		typeof raw.trayShowUsed === "boolean"
+			? raw.trayShowUsed
+			: (DEFAULT_SETTINGS.trayShowUsed ?? false);
+
+	const trayResetTimeStyle: TrayResetTimeStyle =
+		typeof raw.trayResetTimeStyle === "string" &&
+		TRAY_RESET_TIME_STYLE_SET.has(raw.trayResetTimeStyle as TrayResetTimeStyle)
+			? (raw.trayResetTimeStyle as TrayResetTimeStyle)
+			: (DEFAULT_SETTINGS.trayResetTimeStyle ?? "countdown");
+
+	const trayShowWindowLabel =
+		typeof raw.trayShowWindowLabel === "boolean"
+			? raw.trayShowWindowLabel
+			: (DEFAULT_SETTINGS.trayShowWindowLabel ?? true);
+
+	const trayProviderWindows = sanitizeTrayProviderWindows(
+		raw.trayProviderWindows,
+	);
+
+	const traySelectedProvider: QuotaProviderId | null =
+		typeof raw.traySelectedProvider === "string" &&
+		QUOTA_PROVIDER_ID_SET.has(raw.traySelectedProvider)
+			? (raw.traySelectedProvider as QuotaProviderId)
+			: null;
+
+	return {
+		...merged,
+		trayMergeIcons,
+		trayIconStyle,
+		trayTextMode,
+		trayMergedSource,
+		trayShowUsed,
+		trayResetTimeStyle,
+		trayShowWindowLabel,
+		trayProviderWindows,
+		traySelectedProvider,
+	};
+}
 
 function groupRecordsBySession(
 	records: readonly UsageRecord[],
@@ -178,6 +331,11 @@ export class DataStore {
 		summary: PricingCatalogSummary;
 	} | null = null;
 	private stateEpoch = 0;
+	private quotaService = new QuotaService({
+		getDb: () => this.getDb(),
+		getSettings: () => this.readSettings(),
+		emitEvent: (event) => this.emitStreamEvent(event),
+	});
 
 	private closeDb(): void {
 		if (this.db) {
@@ -215,6 +373,7 @@ export class DataStore {
 		this.refreshQueued = false;
 		this.pendingRefreshOptions = null;
 		this.pricingRefreshInFlight = null;
+		this.quotaService.dispose();
 		this.closeDb();
 	}
 
@@ -224,6 +383,11 @@ export class DataStore {
 			desktopPlatform?: string;
 			useIndexWorker?: boolean;
 			skipAutoPricingRefresh?: boolean;
+			skipAutoQuotaRefresh?: boolean;
+			skipLiveProbes?: boolean;
+			quotaFetchFn?: FetchFn;
+			quotaExecFn?: ExecFn;
+			quotaPlatformPaths?: PlatformPathService;
 			pickDirectory?: () => Promise<string | null>;
 			revealPath?: (targetPath: string) => void | Promise<void>;
 			openExternal?: (url: string) => void | Promise<void>;
@@ -234,6 +398,8 @@ export class DataStore {
 			this.generation += 1;
 			this.activeSyncAbort?.abort();
 			this.activeSyncAbort = null;
+			this.quotaService.resetCache();
+			this.quotaService.revive();
 			this.closeDb();
 			this.dbPath = options.dbPath;
 			this.indexing = false;
@@ -290,6 +456,13 @@ export class DataStore {
 			this.updateController = options.updateController;
 			this.updateState = options.updateController.getState();
 		}
+		this.quotaService.configure({
+			fetchFn: options.quotaFetchFn,
+			execFn: options.quotaExecFn,
+			platformPaths: options.quotaPlatformPaths,
+			skipLiveProbes: options.skipLiveProbes,
+			skipAutoQuotaRefresh: options.skipAutoQuotaRefresh,
+		});
 	}
 
 	subscribeEvents(listener: (event: StoreStreamEvent) => void): () => void {
@@ -452,11 +625,11 @@ export class DataStore {
 	private readSettingsFromDb(db: StoreDatabase): AppSettings {
 		try {
 			const row = readSettingRows(db).app_settings;
-			if (!row) return { ...DEFAULT_SETTINGS };
+			if (!row) return normalizeSettings(DEFAULT_SETTINGS);
 			const parsed = JSON.parse(row) as Partial<AppSettings>;
-			return { ...DEFAULT_SETTINGS, ...parsed };
+			return normalizeSettings(parsed);
 		} catch {
-			return { ...DEFAULT_SETTINGS };
+			return normalizeSettings(DEFAULT_SETTINGS);
 		}
 	}
 
@@ -467,9 +640,25 @@ export class DataStore {
 	writeSettings(partial: Partial<AppSettings>): AppSettings {
 		const db = this.getDb();
 		const current = this.readSettingsFromDb(db);
-		const next = { ...current, ...partial };
+		const merged: Partial<AppSettings> = { ...current, ...partial };
+		if (
+			(partial.trayDisplayMode !== undefined ||
+				partial.showTrayWindowTitle !== undefined) &&
+			partial.trayIconStyle === undefined
+		) {
+			delete merged.trayIconStyle;
+		}
+		if (
+			partial.trayDisplayMode !== undefined &&
+			partial.trayMergedSource === undefined
+		) {
+			delete merged.trayMergedSource;
+		}
+		const next = normalizeSettings(merged);
 		writeSetting(db, "app_settings", JSON.stringify(next));
 		this.updateController?.onSettingsChange?.(next);
+		this.quotaService.onSettingsChange(next);
+		this.emitStreamEvent({ event: "settings:updated", data: next });
 		return next;
 	}
 
@@ -564,6 +753,8 @@ export class DataStore {
 
 	start(): Promise<void> {
 		this.started = true;
+		this.quotaService.revive();
+		this.quotaService.startScheduler();
 		return this.runRefreshLoop();
 	}
 
@@ -1591,6 +1782,37 @@ export class DataStore {
 
 	totalsFor(records: readonly UsageRecord[]): UsageTotals {
 		return summarizeRecords(records);
+	}
+
+	quotasStatus(): QuotaStatusPayload {
+		return this.quotaService.status();
+	}
+
+	refreshQuotas(providerIds?: QuotaProviderId[]): Promise<QuotaStatusPayload> {
+		return this.quotaService.refresh(providerIds);
+	}
+
+	quotaHistory(
+		options: {
+			providerId?: QuotaProviderId;
+			accountKey?: string;
+			windowId?: string;
+			from?: number;
+			until?: number;
+		} = {},
+	): QuotaHistoryPayload {
+		return this.quotaService.history(options);
+	}
+
+	updateQuotaConfig(
+		providerId: QuotaProviderId,
+		patch: QuotaProviderSettingEntry,
+	): QuotaProviderConfig {
+		return this.quotaService.updateConfig(providerId, patch);
+	}
+
+	emitDesktopNavigate(path: string): void {
+		this.emitStreamEvent({ event: "desktop:navigate", data: { path } });
 	}
 }
 

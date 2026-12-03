@@ -1,0 +1,2 @@
+{"id":"mux2-u-1","role":"user","parts":[{"type":"text","text":"Fallback query"}],"metadata":{"timestamp":1775066400000}}
+{"id":"mux2-a-1","role":"assistant","parts":[{"type":"text","text":"Fallback response."}],"metadata":{"model":"openai:gpt-4o","timestamp":1775066405000,"usage":{"inputTokens":500,"cachedInputTokens":150,"outputTokens":80}}}

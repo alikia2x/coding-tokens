@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Subscription quota tracking (`src/quotas/`) with SQLite `quota_snapshots` persistence, a `/quotas` dashboard and historical utilization chart, CodexBar-style pace/reserve/headroom/session-equivalent forecasts, reset credit expiry countdowns, `/api/quotas*` endpoints, and the `coding-tokens quotas` CLI command.
+- Electrobun menu bar and system tray resident mode (`desktop/tray.ts`, `desktop/tray-popover.ts`, `/tray-popover`) with 29 Retina monochrome provider brand icons, per-provider menu bar window selection (such as Antigravity `G W` weekly quota), a CodexBar-style floating popover card with Overview and provider switcher tabs, and Settings menu bar configuration with live preview.
+- Support for 21 additional coding harnesses (Gemini CLI, Qwen Code, Kimi CLI, Mistral Vibe, Zed, Crush, Hermes Agent, Pi, Oh My Pi, Kilo, OpenClaw, Codebuff, ForgeCode, gptme, iFlow CLI, Mux, Factory Droid, Amp, Kiro, Junie, and Augment Code) across discovery, usage accounting, transcripts, and tool normalization.
+
+### Changed
+
+- Unified the Electrobun desktop app database location with the CLI and standalone web server under the standard application data directory (`coding-tokens/coding-tokens.sqlite`) instead of writing per-channel Electrobun user data copies.
+- Bound the desktop app's embedded local server to a stable preferred port (`4318`, falling back to an ephemeral port if occupied) so WebKit does not create a new storage origin on every launch or drop local UI preferences.
+- Removed legacy path migration fallbacks (`~/.cache/coding-tokens` and `harness-token-usage`) along with unused parallel service wrappers (`src/services/`, `server/services/`) and redundant source re-exports (`src/sources/`).
+
 ## [0.9.0] - 2026-12-02
 
 ### Added

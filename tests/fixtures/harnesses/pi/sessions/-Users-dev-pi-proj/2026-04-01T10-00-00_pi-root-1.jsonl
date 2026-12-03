@@ -1,0 +1,6 @@
+{"type":"session","version":3,"id":"pi-root-1","timestamp":"2026-04-01T10:00:00.000Z","cwd":"/Users/dev/pi-proj","title":"Pi root session"}
+{"type":"model_change","id":"mc-1","provider":"anthropic","modelId":"claude-sonnet-4-5","timestamp":"2026-04-01T10:00:01.000Z"}
+{"type":"message","id":"pi-u-1","timestamp":"2026-04-01T10:00:02.000Z","message":{"role":"user","content":"Check src/index.ts","timestamp":1775037602000}}
+{"type":"message","id":"pi-a-1","timestamp":"2026-04-01T10:00:05.000Z","message":{"role":"assistant","responseId":"resp-pi-1","model":"claude-sonnet-4-5","provider":"anthropic","content":[{"type":"thinking","thinking":"Reading file first."},{"type":"toolCall","id":"pi-tc-1","name":"read","arguments":{"path":"src/index.ts"}},{"type":"text","text":"Let me read src/index.ts."}],"usage":{"input":400,"output":120,"cacheRead":200,"cacheWrite":50,"reasoning":40,"totalTokens":770,"cost":{"total":0.015}}}}
+{"type":"message","id":"pi-tr-1","timestamp":"2026-04-01T10:00:06.000Z","message":{"role":"toolResult","toolCallId":"pi-tc-1","content":"export default 42;","isError":false}}
+{"type":"compaction","id":"pi-cmp-1","timestamp":"2026-04-01T10:00:10.000Z","model":"claude-haiku-4-5","provider":"anthropic","usage":{"input":80,"output":20,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.002}}}
