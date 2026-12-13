@@ -29,18 +29,24 @@ private struct Model: Decodable {
 }
 
 private final class Meter: NSView {
+    var isTabIndicator = false
     var fill: CGFloat = 0
     var marker: CGFloat?
     var warning = false
     var accent = NSColor.controlAccentColor
     override func draw(_ dirtyRect: NSRect) {
         NSColor.labelColor.withAlphaComponent(0.12).setFill()
-        let track = NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3)
+        let radius = bounds.height / 2
+        let track = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         track.fill()
         track.addClip()
         accent.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width * fill / 100,
-                                         height: bounds.height), xRadius: 3, yRadius: 3).fill()
+        let filled = NSRect(x: 0, y: 0, width: bounds.width * fill / 100, height: bounds.height)
+        if isTabIndicator {
+            filled.fill()
+        } else {
+            NSBezierPath(roundedRect: filled, xRadius: radius, yRadius: radius).fill()
+        }
         if let marker {
             let x = round(bounds.width * marker / 100)
             NSColor.windowBackgroundColor.setFill()
@@ -139,6 +145,7 @@ private final class QuotaMenu: NSObject {
                 tab.layer?.cornerRadius = 7
                 if let provider, let fill = provider.fill {
                     let bar = Meter()
+                    bar.isTabIndicator = true
                     bar.translatesAutoresizingMaskIntoConstraints = false
                     bar.fill = fill
                     bar.accent = provider.accent

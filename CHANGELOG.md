@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Fix stretched ends on the thin quota bars below macOS menu tabs.
+
 - Simplify quota and menu bar labels in all eight languages.
 
 - Choose which tools appear in the menu bar without disabling quota tracking. The preview follows the selected tools and quota periods.
