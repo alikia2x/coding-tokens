@@ -24,6 +24,7 @@ import type {
 	TrayOptions,
 	WindowOptionsType,
 } from "electrobun/main";
+import { nativeMenuModel } from "../../../desktop/native-menu";
 import {
 	buildProviderTrayMenu,
 	buildTrayMenu,
@@ -2587,4 +2588,31 @@ describe("CodexBar brand icon, per-provider window selection, popover routing, a
 		expect(closeCalls).toBe(1);
 		expect(popover.isVisible()).toBe(false);
 	});
+});
+
+test("native quota menu uses the chosen meter direction and excludes expired reset credits", () => {
+	const now = 1700000000000;
+	const snapshot = makeSnapshot({
+		resetCredits: [-1, 3600000].map((offset) => ({
+			id: String(offset),
+			expiresAt: now + offset,
+			grantedAt: null,
+			resetType: null,
+		})),
+	});
+	const model = nativeMenuModel(
+		makePayload([snapshot], [], true),
+		makeSettings({ locale: "en", trayShowUsed: true }),
+		true,
+		now,
+	);
+	expect(model.providers[0]?.rows[0]).toMatchObject({
+		value: "32% used",
+		fill: 32,
+		reset: "Resets in 1h",
+	});
+	expect(model.providers[0]?.details).toEqual([
+		{ title: "Reset credits", value: "1 available", time: "1h" },
+	]);
+	expect(model.actions.find((item) => item.key === "r")?.disabled).toBe(true);
 });

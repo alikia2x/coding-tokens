@@ -1,3 +1,7 @@
+import {
+	filterVisibleAntigravityWindows,
+	resolveWindowRemainingPercent,
+} from "@shared/quota-display";
 import type { QuotaProviderId } from "@shared/types";
 import { cn } from "cn";
 import { PanelTop, RotateCw, Search, SlidersHorizontal, X } from "lucide-react";
@@ -41,6 +45,11 @@ const AUTO_REFRESH_AGE_MS = 15 * 60_000;
 export function QuotasPage() {
 	const t = useT();
 	const quotas = useQuotas();
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 30000);
+		return () => clearInterval(timer);
+	}, []);
 	const refreshQuotas = useRefreshQuotas();
 	const rawFilter = useAppStore((state) => state.quotasPage.filter);
 	const filter = normalizeQuotaFilterTab(rawFilter);
@@ -98,7 +107,6 @@ export function QuotasPage() {
 	}, [detectedSnapshots]);
 
 	const summaryMetrics = useMemo(() => {
-		const now = Date.now();
 		let lowest: {
 			remaining: number;
 			displayName: string;
@@ -110,13 +118,8 @@ export function QuotasPage() {
 		} | null = null;
 
 		for (const snap of detectedSnapshots) {
-			for (const win of snap.windows) {
-				const rem =
-					win.remainingPercent !== null
-						? Math.max(0, Math.min(100, win.remainingPercent))
-						: win.usedPercent !== null
-							? Math.max(0, Math.min(100, 100 - win.usedPercent))
-							: null;
+			for (const win of filterVisibleAntigravityWindows(snap)) {
+				const rem = resolveWindowRemainingPercent(win);
 				if (rem !== null && (lowest === null || rem < lowest.remaining)) {
 					lowest = {
 						remaining: rem,
@@ -145,7 +148,7 @@ export function QuotasPage() {
 				? formatResetCountdownLocalized(t, soonest.resetsAt, now)
 				: null,
 		};
-	}, [detectedSnapshots, t]);
+	}, [detectedSnapshots, t, now]);
 
 	const filteredSnapshots = useMemo(() => {
 		const filtered = filterQuotaSnapshots(snapshots, configs, filter, query);
@@ -421,7 +424,7 @@ export function QuotasPage() {
 					{activeFiltered.length > 0 ? (
 						<div
 							className={cn(
-								"mt-5 grid items-start gap-4 md:grid-cols-2",
+								"mt-5 grid items-stretch gap-4 md:grid-cols-2",
 								activeFiltered.length >= 3 && "xl:grid-cols-3",
 							)}
 						>
@@ -429,6 +432,7 @@ export function QuotasPage() {
 								<QuotaCard
 									key={`${snapshot.providerId}:${snapshot.accountKey}`}
 									snapshot={snapshot}
+									nowMs={now}
 									pageRefreshedAt={lastRefreshedAt}
 									refreshing={
 										isRefreshing &&

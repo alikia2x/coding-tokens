@@ -1,3 +1,4 @@
+import { filterVisibleAntigravityWindows } from "@shared/quota-display";
 import type {
 	QuotaHistorySeries,
 	QuotaProviderConfig,
@@ -27,7 +28,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { categoricalColors } from "~/lib/chart-colors";
+import { colorForKey } from "~/lib/chart-colors";
 import { useDateLocale } from "~/lib/date-locale";
 import { useT } from "~/lib/i18n";
 import { useQuotaHistory } from "~/lib/queries";
@@ -311,8 +312,22 @@ export function QuotaHistoryChart({
 
 	const { chartData, seriesMeta, domainMin, domainMax, spanMs, axisTicks } =
 		useMemo(() => {
+			const visibleIds = new Set(
+				snapshots.flatMap((s) =>
+					filterVisibleAntigravityWindows(s).map(
+						(w) => `${s.providerId}:${w.id}`,
+					),
+				),
+			);
 			const rawSeries = (history.data?.series ?? []).filter((item) => {
 				if (item.points.length === 0) return false;
+				if (
+					item.providerId === "antigravity" &&
+					!visibleIds.has(`antigravity:${item.windowId}`) &&
+					item.points.every((p) => p.usedPercent === 0) &&
+					visibleIds.size > 0
+				)
+					return false;
 				if (
 					effectiveProvider === "all" &&
 					!enabledProviderIds.has(item.providerId)
@@ -370,7 +385,7 @@ export function QuotaHistoryChart({
 				effectiveProvider !== "all",
 			);
 
-			const meta: SeriesMeta[] = selected.map((item, index) => {
+			const meta: SeriesMeta[] = selected.map((item) => {
 				const providerName =
 					QUOTA_PROVIDER_META[item.providerId]?.displayName ?? item.providerId;
 				const localizedWindow = localizeQuotaWindowLabel(t, {
@@ -385,7 +400,7 @@ export function QuotaHistoryChart({
 				return {
 					key: `${item.providerId}:${item.windowId}`,
 					label,
-					color: categoricalColors[index % categoricalColors.length] as string,
+					color: colorForKey(`${item.providerId}:${item.windowId}`),
 				};
 			});
 
@@ -448,6 +463,14 @@ export function QuotaHistoryChart({
 			t,
 		]);
 
+	const yTicks = useMemo(() => {
+		let min = 100;
+		for (const point of chartData)
+			for (const series of seriesMeta)
+				min = Math.min(min, point[series.key] ?? 100);
+		const step = min >= 90 ? 2.5 : min >= 80 ? 5 : min >= 60 ? 10 : 25;
+		return [100 - 4 * step, 100 - 3 * step, 100 - 2 * step, 100 - step, 100];
+	}, [chartData, seriesMeta]);
 	const useMultiSeriesLine = seriesMeta.length > 1;
 	const useInlineProviderPills =
 		providerOptions.length > 1 && providerOptions.length <= 5;
@@ -577,13 +600,13 @@ export function QuotaHistoryChart({
 										tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 									/>
 									<YAxis
-										domain={[0, 100]}
-										ticks={[0, 25, 50, 75, 100]}
+										domain={[yTicks[0] ?? 0, 100]}
+										ticks={yTicks}
 										axisLine={false}
 										tickLine={false}
 										width={40}
 										tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-										tickFormatter={(value: number) => `${Math.round(value)}%`}
+										tickFormatter={(value: number) => `${value}%`}
 									/>
 									<Tooltip
 										content={
@@ -657,13 +680,13 @@ export function QuotaHistoryChart({
 										tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 									/>
 									<YAxis
-										domain={[0, 100]}
-										ticks={[0, 25, 50, 75, 100]}
+										domain={[yTicks[0] ?? 0, 100]}
+										ticks={yTicks}
 										axisLine={false}
 										tickLine={false}
 										width={40}
 										tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-										tickFormatter={(value: number) => `${Math.round(value)}%`}
+										tickFormatter={(value: number) => `${value}%`}
 									/>
 									<Tooltip
 										content={

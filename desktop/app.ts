@@ -16,6 +16,7 @@ import pkg from "../package.json";
 import { resolveDatabasePath } from "../server/data/database";
 import { store } from "../server/data/store";
 import { startServer } from "../server/start";
+import { loadNativeMenu, nativeMenuModel } from "./native-menu";
 import { createDesktopTrayController, type TrayAction } from "./tray";
 import {
 	createTrayPopoverController,
@@ -286,6 +287,7 @@ popoverController = createTrayPopoverController({
 	isMac,
 });
 
+const nativeMenu = loadNativeMenu(VIEWS_FOLDER);
 const trayController = createDesktopTrayController({
 	createTray: (options) => new Tray(options),
 	platform: process.platform,
@@ -295,7 +297,47 @@ const trayController = createDesktopTrayController({
 	initialSettings: store.readSettings(),
 	initialWindowVisible: mainWindowVisible,
 	onAction: handleTrayAction,
-	onTrayClick: ({ providerId, bounds }) => {
+	onTrayClick: (click) => {
+		const { providerId, bounds } = click;
+		if (nativeMenu) {
+			const settings = store.readSettings();
+			const selected = settings.traySelectedProvider ?? null;
+			const shown = nativeMenu(
+				nativeMenuModel(readInitialQuotas(), settings, mainWindowVisible),
+				click,
+				selected,
+				(command, provider) => {
+					if (!providerId && provider !== selected)
+						store.writeSettings({ traySelectedProvider: provider });
+					switch (command) {
+						case 1:
+							navigateMainWindow("/quotas");
+							break;
+						case 2:
+							handleTrayAction(
+								provider
+									? { type: "refresh-provider", providerId: provider }
+									: { type: "refresh-quotas" },
+							);
+							break;
+						case 3:
+							handleTrayAction({ type: "open-tray-settings" });
+							break;
+						case 4:
+							handleTrayAction({ type: "toggle-window" });
+							break;
+						case 5:
+							void updater.checkForUpdate().catch(console.error);
+							break;
+						case 6:
+							quitDesktopApp();
+							break;
+					}
+				},
+			);
+			if (shown) return;
+		}
+
 		popoverController?.toggle({
 			providerId,
 			trayBounds: bounds,

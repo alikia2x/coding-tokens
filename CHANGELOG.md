@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Use a native macOS menu for quota tabs, reset times, credits and commands. Focus quota charts on the recorded range and hide unused Antigravity lanes.
+
 - Unified the Electrobun desktop app database location with the CLI and standalone web server under the standard application data directory (`coding-tokens/coding-tokens.sqlite`) instead of writing per-channel Electrobun user data copies.
 - Bound the desktop app's embedded local server to a stable preferred port (`4318`, falling back to an ephemeral port if occupied) so WebKit does not create a new storage origin on every launch or drop local UI preferences.
 - Removed legacy path migration fallbacks (`~/.cache/coding-tokens` and `harness-token-usage`) along with unused parallel service wrappers (`src/services/`, `server/services/`) and redundant source re-exports (`src/sources/`).

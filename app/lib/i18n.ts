@@ -2,16 +2,11 @@ import type { AppLocale } from "@shared/types";
 import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
 import { setFormatLocale } from "./format";
-import { de } from "./locales/de";
-import { en, type TranslationKey } from "./locales/en";
-import { es } from "./locales/es";
-import { fr } from "./locales/fr";
-import { ja } from "./locales/ja";
-import { ko } from "./locales/ko";
-import { zhCN } from "./locales/zh-CN";
-import { zhTW } from "./locales/zh-TW";
+import { LOCALE_RESOURCES } from "./locale-resources";
+import type { TranslationKey } from "./locales/en";
 
 export type { TranslationKey };
+export { LOCALE_RESOURCES };
 
 export const SUPPORTED_LOCALES: ReadonlyArray<{
 	code: AppLocale;
@@ -26,20 +21,6 @@ export const SUPPORTED_LOCALES: ReadonlyArray<{
 	{ code: "fr", label: "Français" },
 	{ code: "de", label: "Deutsch" },
 ];
-
-export const LOCALE_RESOURCES: Record<
-	AppLocale,
-	Record<TranslationKey, string>
-> = {
-	en,
-	"zh-CN": zhCN,
-	"zh-TW": zhTW,
-	ja,
-	ko,
-	es,
-	fr,
-	de,
-};
 
 export function isSupportedLocale(value: string): value is AppLocale {
 	return Object.hasOwn(LOCALE_RESOURCES, value);

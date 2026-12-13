@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ElectrobunConfig } from "electrobun";
 
 const pkg = JSON.parse(
@@ -20,6 +22,26 @@ const codesign = flag("CODESIGN");
 const releaseBaseUrl =
 	process.env.RELEASES_BASE_URL?.trim() || DEFAULT_RELEASES_BASE_URL;
 
+const nativeFiles: Record<string, string> = {};
+if (process.platform === "darwin") {
+	const root = path.dirname(fileURLToPath(import.meta.url));
+	mkdirSync(path.join(root, ".cache"), { recursive: true });
+	const output = ".cache/quota-menu.dylib";
+	const arch = process.arch === "arm64" ? "arm64" : "x86_64";
+	execFileSync("xcrun", [
+		"swiftc",
+		"-module-cache-path",
+		path.join(root, ".cache/swift"),
+		"-target",
+		`${arch}-apple-macos12`,
+		"-emit-library",
+		path.join(root, "desktop/QuotaMenu.swift"),
+		"-o",
+		path.join(root, output),
+	]);
+	nativeFiles[output] = "quota-menu.dylib";
+}
+
 const config = {
 	app: {
 		name: "Coding Tokens",
@@ -36,6 +58,7 @@ const config = {
 			},
 		},
 		copy: {
+			...nativeFiles,
 			dist: "views/mainview",
 			"assets/tray-iconTemplate.png": "views/mainview/tray-iconTemplate.png",
 			"assets/tray-iconTemplate@2x.png":
