@@ -21,6 +21,7 @@ const SUBCOMMANDS = [
 	"pricing",
 	"doctor",
 	"completion",
+	"help",
 ] as const;
 
 export function printCompletionHelp(): void {
@@ -56,6 +57,7 @@ _${CLI_NAME}() {
     'pricing:Manage model pricing catalog and custom rules'
     'doctor:Run local database and environment diagnostics'
     'completion:Generate shell autocompletion script'
+    'help:Show command help or query syntax guide'
   )
 
   _arguments -C \\
@@ -77,6 +79,15 @@ _${CLI_NAME}() {
         '--range[Time range preset]:range:(${ranges})' \\
         '--detail[Transcript detail level]:detail:(${details})' \\
         '--format[Output format]:format:(table json text markdown)' \\
+        '--limit[Max rows to display]:number:' \\
+        '--offset[Skip first N rows]:number:' \\
+        '--turns[Turn range N or N..M]:range:' \\
+        '--tail[Show last N turns]:number:' \\
+        '--only[Filter transcript items]:only:(user assistant tools errors reasoning)' \\
+        '--match[Filter items matching keyword]:keyword:' \\
+        '--context[Neighboring items around match]:number:' \\
+        '--max-chars[Character budget limit]:number:' \\
+        '--monthly-price[Monthly subscription price USD]:price:' \\
         '--no-color[Disable colors]' \\
         '--quiet[Suppress warnings and spinners]' \\
         '--help[Show command help]'
@@ -126,7 +137,7 @@ function bashCompletion(): string {
       ;;
   esac
 
-  COMPREPLY=( $(compgen -W "--harness --provider --refresh --all --project --model --range --date --since --until --format --sort --limit --no-color --quiet --help" -- "\${cur}") )
+  COMPREPLY=( $(compgen -W "--harness --provider --refresh --all --project --model --range --date --since --until --format --sort --limit --offset --turns --tail --only --match --context --max-chars --monthly-price --no-color --quiet --help" -- "\${cur}") )
 }
 
 complete -F _coding_tokens_completions ${CLI_NAME}
@@ -146,6 +157,14 @@ function fishCompletion(): string {
 		`complete -c ${CLI_NAME} -s r -l range -a "${RANGE_PRESET_NAMES.join(" ")}"`,
 		`complete -c ${CLI_NAME} -s f -l format -a "table json text markdown"`,
 		`complete -c ${CLI_NAME} -l detail -a "${EXPORT_DETAIL_LEVELS.join(" ")}"`,
+		`complete -c ${CLI_NAME} -l only -a "user assistant tools errors reasoning"`,
+		`complete -c ${CLI_NAME} -l offset -d "Skip first N rows"`,
+		`complete -c ${CLI_NAME} -l turns -d "Turn range (N or N..M)"`,
+		`complete -c ${CLI_NAME} -l tail -d "Last N turns"`,
+		`complete -c ${CLI_NAME} -l match -d "Filter items by keyword"`,
+		`complete -c ${CLI_NAME} -l context -d "Neighbor items around match"`,
+		`complete -c ${CLI_NAME} -l max-chars -d "Maximum output characters"`,
+		`complete -c ${CLI_NAME} -l monthly-price -d "Monthly subscription price USD"`,
 		`complete -c ${CLI_NAME} -l no-color -d "Disable colored output"`,
 		`complete -c ${CLI_NAME} -s q -l quiet -d "Suppress warnings and spinners"`,
 		`complete -c ${CLI_NAME} -s h -l help -d "Show help"`,

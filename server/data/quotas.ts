@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
 	type AppSettings,
 	QUOTA_PROVIDER_IDS,
@@ -7,6 +8,7 @@ import {
 	type QuotaProviderSettingEntry,
 	type QuotaProviderSnapshot,
 	type QuotaStatusPayload,
+	type QuotaValuePayload,
 	type StoreStreamEvent,
 } from "@shared/types";
 import {
@@ -21,12 +23,14 @@ import {
 	defaultQuotaRegistry,
 } from "../../src/quotas/registry";
 import type { ExecFn, FetchFn } from "../../src/quotas/types";
+import { importCodexBar } from "./codexbar";
 import { readSetting, type StoreDatabase, writeSetting } from "./database";
 import {
 	insertQuotaSnapshots,
 	readLatestQuotaSnapshots,
 	readQuotaHistory,
 } from "./quota-db";
+import { computeQuotaValuePayload } from "./quota-value";
 
 const STALE_AFTER_MS = 15 * 60_000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
@@ -67,12 +71,19 @@ export function toPublicQuotaConfig(
 	defaultEnabled: boolean,
 ): QuotaProviderConfig {
 	const maskedKey = maskApiKey(entry?.apiKey);
+	const monthlyPriceUsd =
+		typeof entry?.monthlyPriceUsd === "number" &&
+		Number.isFinite(entry.monthlyPriceUsd) &&
+		entry.monthlyPriceUsd >= 0
+			? Math.round(entry.monthlyPriceUsd * 100) / 100
+			: null;
 	return {
 		providerId,
 		enabled: entry?.enabled ?? defaultEnabled,
 		region: entry?.region,
 		hasManualKey: maskedKey !== null,
 		maskedKey,
+		monthlyPriceUsd,
 	};
 }
 
@@ -210,7 +221,9 @@ export class QuotaService {
 				this.lastRefreshedAt === null ||
 				this.nowFn() - this.lastRefreshedAt >= STALE_AFTER_MS;
 			if (needsImmediateRefresh) {
-				void this.refresh(undefined, { respectCooldown: true });
+				void this.refresh(undefined, { respectCooldown: true }).catch((err) => {
+					console.error("Initial quota refresh failed:", err);
+				});
 			}
 		}
 	}
@@ -247,19 +260,22 @@ export class QuotaService {
 			if (this.disposed) {
 				return;
 			}
-			void this.refresh(undefined, { respectCooldown: true }).finally(() => {
-				if (!this.disposed) {
-					this.onSettingsChange(this.getSettings());
-				}
-			});
+			void this.refresh(undefined, { respectCooldown: true })
+				.catch((err) => {
+					console.error("Scheduled quota refresh failed:", err);
+				})
+				.finally(() => {
+					if (!this.disposed) {
+						this.onSettingsChange(this.getSettings());
+					}
+				});
 		}, intervalMs);
-		if (
-			typeof this.refreshTimer === "object" &&
-			this.refreshTimer !== null &&
-			"unref" in this.refreshTimer &&
-			typeof this.refreshTimer.unref === "function"
-		) {
-			this.refreshTimer.unref();
+		const timerRef: unknown = this.refreshTimer;
+		if (timerRef !== null && typeof timerRef === "object") {
+			const unrefFn = (timerRef as Record<string, unknown>).unref;
+			if (typeof unrefFn === "function") {
+				(unrefFn as () => void).call(timerRef);
+			}
 		}
 	}
 
@@ -355,6 +371,15 @@ export class QuotaService {
 				delete current.apiKey;
 			}
 		}
+		if (patch.monthlyPriceUsd === null) {
+			delete current.monthlyPriceUsd;
+		} else if (
+			typeof patch.monthlyPriceUsd === "number" &&
+			Number.isFinite(patch.monthlyPriceUsd) &&
+			patch.monthlyPriceUsd >= 0
+		) {
+			current.monthlyPriceUsd = Math.round(patch.monthlyPriceUsd * 100) / 100;
+		}
 
 		rawConfigs[providerId] = current;
 		writeSetting(db, QUOTA_CONFIGS_SETTING_KEY, JSON.stringify(rawConfigs));
@@ -362,6 +387,10 @@ export class QuotaService {
 
 		this.emitEvent({ event: "quota:updated", data: this.status() });
 		return toPublicQuotaConfig(providerId, current, adapter.defaultEnabled);
+	}
+
+	listConfigs(): QuotaProviderConfig[] {
+		return this.getPublicConfigs();
 	}
 
 	status(): QuotaStatusPayload {
@@ -502,7 +531,8 @@ export class QuotaService {
 			return existing;
 		}
 
-		const task = (async () => {
+		let task: Promise<QuotaProviderSnapshot> | null = null;
+		task = (async () => {
 			let observedRetryAfterMs: number | null = null;
 			const wrappedFetch: FetchFn = async (input, init) => {
 				const response = await this.fetchFn(input, init);
@@ -699,6 +729,12 @@ export class QuotaService {
 		};
 	}
 
+	importCodexBarHistory() {
+		return importCodexBar(
+			this.getDb(),
+			join(this.platformPaths.getHomeDir(), "Library", "Application Support"),
+		);
+	}
 	history(options: {
 		providerId?: QuotaProviderId;
 		accountKey?: string;
@@ -726,5 +762,24 @@ export class QuotaService {
 			series = series.filter((item) => enabledIds.has(item.providerId));
 		}
 		return { from, until, series };
+	}
+
+	valueAnalytics(
+		options: {
+			providerId?: QuotaProviderId;
+			periodDays?: number;
+			historyDays?: number;
+		} = {},
+	): QuotaValuePayload {
+		this.hydrateFromDb();
+		const db = this.getDb();
+		const configs = this.getPublicConfigs();
+		const snapshots = Array.from(this.snapshots.values());
+		return computeQuotaValuePayload(db, snapshots, configs, {
+			providerId: options.providerId,
+			periodDays: options.periodDays,
+			historyDays: options.historyDays,
+			nowMs: this.nowFn(),
+		});
 	}
 }

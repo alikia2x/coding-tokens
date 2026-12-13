@@ -9,6 +9,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	formatClockResetTime,
+	formatCompactCountdown,
+} from "@shared/quota-display";
+import {
 	type AppLocale,
 	type AppSettings,
 	DEFAULT_SETTINGS,
@@ -24,6 +28,8 @@ import type {
 	TrayOptions,
 	WindowOptionsType,
 } from "electrobun/main";
+import { formatResetLabelLocalized } from "../../../app/components/quota-format";
+import { createLocaleTranslator } from "../../../app/lib/locale-resources";
 import { nativeMenuModel } from "../../../desktop/native-menu";
 import {
 	buildProviderTrayMenu,
@@ -32,10 +38,6 @@ import {
 	buildTrayTitleForProvider,
 	createDesktopTrayController,
 	type DesktopTrayInstance,
-	formatCompactResetCountdown,
-	formatTrayResetClock,
-	formatTrayResetCountdown,
-	formatTrayResetLabel,
 	parseTrayAction,
 	resolveEffectiveTraySettings,
 	selectTrayMeterTarget,
@@ -577,15 +579,25 @@ describe("buildTrayTitle", () => {
 		).toBe("60%");
 
 		// format helpers
-		expect(formatCompactResetCountdown(nowMs + 20_000, nowMs)).toBe("<1m");
-		expect(formatCompactResetCountdown(nowMs - 5_000, nowMs)).toBe("0m");
-		expect(formatTrayResetClock(null, nowMs)).toBeNull();
-		expect(formatTrayResetLabel(in23m, nowMs, "zh-CN", "clock")).toBe(
-			`将于 ${expectedLocalClock(in23m, false)} 重置`,
-		);
-		expect(formatTrayResetLabel(in6d, nowMs, "en", "clock")).toBe(
-			`Resets ${expectedLocalClock(in6d, true)}`,
-		);
+		expect(formatCompactCountdown(nowMs + 20_000, nowMs)).toBe("1m");
+		expect(formatCompactCountdown(nowMs - 5_000, nowMs)).toBeNull();
+		expect(formatClockResetTime(null, nowMs, true)).toBeNull();
+		expect(
+			formatResetLabelLocalized(
+				createLocaleTranslator("zh-CN"),
+				in23m,
+				nowMs,
+				"clock",
+			),
+		).toBe(`将于 ${expectedLocalClock(in23m, false)} 重置`);
+		expect(
+			formatResetLabelLocalized(
+				createLocaleTranslator("en"),
+				in6d,
+				nowMs,
+				"clock",
+			),
+		).toBe(`Resets ${expectedLocalClock(in6d, true)}`);
 	});
 
 	test("extracts both primary and secondary windows for dual-bar meter and formats automatic readout with window label", () => {
@@ -1085,8 +1097,8 @@ describe("buildTrayMenu", () => {
 			expect(subLabels).toContain(
 				"Gemini 5 小时  剩余 68%  1 小时 30 分钟后重置",
 			);
-			expect(subLabels).toContain("Claude 与 GPT 每周  剩余 55%  3 天后重置");
-			expect(subLabels).toContain("额外用量  12.50/50 USD");
+			expect(subLabels).toContain("Claude/GPT 每周  剩余 55%  3 天后重置");
+			expect(subLabels).toContain("额外用量  $12.50 / $50.00");
 			expect(
 				agItem.submenu?.find(
 					(item) => item.type === "normal" && item.label === "立即刷新",
@@ -1103,11 +1115,11 @@ describe("buildTrayMenu", () => {
 		);
 		expect(staleItem?.type).toBe("normal");
 		if (staleItem?.type === "normal") {
-			expect(staleItem.label).toBe("Codex Plus  剩余 40%  待更新");
+			expect(staleItem.label).toBe("Codex Plus  剩余 40%  数据较旧");
 			const subLabels = collectMenuLabels(staleItem.submenu ?? []);
-			expect(subLabels).toContain("触发限流");
+			expect(subLabels).toContain("请求受限");
 			expect(subLabels).toContain(
-				"每周限额  剩余 40%  40/100 credits  45 分钟后重置",
+				"每周限额  剩余 40%  40 / 100 积分  45 分钟后重置",
 			);
 		}
 
@@ -1178,7 +1190,7 @@ describe("buildTrayMenu", () => {
 		);
 		if (codexItem?.type === "normal") {
 			expect(collectMenuLabels(codexItem.submenu ?? [])).toContain(
-				"Credits  18.50 USD left",
+				"Credits  $18.50",
 			);
 		}
 		const ampItem = enMenu.find(
@@ -1186,7 +1198,7 @@ describe("buildTrayMenu", () => {
 		);
 		if (ampItem?.type === "normal") {
 			expect(collectMenuLabels(ampItem.submenu ?? [])).toContain(
-				"Balance  4.25 credits used",
+				"Balance  4.25 credits",
 			);
 		}
 
@@ -1201,7 +1213,7 @@ describe("buildTrayMenu", () => {
 		);
 		if (zhCodex?.type === "normal") {
 			expect(collectMenuLabels(zhCodex.submenu ?? [])).toContain(
-				"Credits  剩余 18.50 USD",
+				"可用积分  $18.50",
 			);
 		}
 		const zhAmp = zhMenu.find(
@@ -1209,7 +1221,7 @@ describe("buildTrayMenu", () => {
 		);
 		if (zhAmp?.type === "normal") {
 			expect(collectMenuLabels(zhAmp.submenu ?? [])).toContain(
-				"Balance  已用 4.25 credits",
+				"Balance  4.25 积分",
 			);
 		}
 	});
@@ -1226,12 +1238,22 @@ describe("buildTrayMenu", () => {
 			"fr",
 		];
 		expect(
-			formatTrayResetCountdown(nowMs + (3 * 60 + 8) * 60_000, nowMs, "zh-CN"),
+			formatResetLabelLocalized(
+				createLocaleTranslator("zh-CN"),
+				nowMs + (3 * 60 + 8) * 60_000,
+				nowMs,
+			),
 		).toBe("3 小时 8 分钟后重置");
 		expect(
-			formatTrayResetCountdown(nowMs + (3 * 60 + 8) * 60_000, nowMs, "en"),
+			formatResetLabelLocalized(
+				createLocaleTranslator("en"),
+				nowMs + (3 * 60 + 8) * 60_000,
+				nowMs,
+			),
 		).toBe("Resets in 3h 8m");
-		expect(formatTrayResetCountdown(null, nowMs, "zh-CN")).toBeNull();
+		expect(
+			formatResetLabelLocalized(createLocaleTranslator("zh-CN"), null, nowMs),
+		).toBeNull();
 
 		for (const locale of locales) {
 			const menu = buildTrayMenu(

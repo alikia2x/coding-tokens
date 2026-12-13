@@ -12,6 +12,7 @@ import { useSearchParams } from "react-router";
 import { formatRangeDates, useDateLocale } from "./date-locale";
 import { type TranslationKey, useT } from "./i18n";
 import { useSettings } from "./settings";
+import { useAppStore } from "./store";
 import {
 	isRangeKey,
 	type PersistedRange,
@@ -142,6 +143,7 @@ export function RangeProvider({ children }: { children: ReactNode }) {
 
 	const setRange = useCallback(
 		(selection: RangeSelection) => {
+			useAppStore.getState().setQuotaViewport(null);
 			const nextStored = {
 				key: selection.key,
 				from: selection.key === "custom" ? (selection.from ?? null) : null,

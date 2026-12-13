@@ -353,7 +353,7 @@ describe("Tray extreme input & copy integrity probes", () => {
 			join(root, "src/cli/commands/quotas.ts"),
 			join(root, "desktop/tray.ts"),
 			join(root, "desktop/tray-icon.ts"),
-			join(root, "desktop/tray-locales.ts"),
+			join(root, "desktop/native-menu.ts"),
 			join(root, "desktop/tray-popover.ts"),
 		];
 

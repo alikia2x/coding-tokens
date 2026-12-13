@@ -8,7 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Import local macOS quota history with `coding-tokens quotas --import-codexbar`. Imported points stay separate from live polling and automatic pruning.
+- Quota multiplier and subscription value analytics correlating quota percentage deltas with local API-priced usage to estimate 5h/weekly/monthly window capacities (USD, tokens, requests, sessions with median and P25–P75 distributions), plan vs. realized multipliers, editable monthly subscription pricing, and persistent historical capacity/multiplier tracking (`/api/quotas/value` and `/quotas` dashboard).
+- Agent-friendly CLI transcript inspection and search controls (`coding-tokens show --turns --tail --only --match --context --max-chars` with subagent lineage display), paginated `sessions` / `search --offset`, dedicated `coding-tokens help query` syntax guide, layered `-h` vs. `--help` output, structured JSON error responses for `--format json`, and quota CLI subcommands (`quotas value`, `quotas config`, `quotas import-codexbar`).
+- Pan and zoom the remaining quota chart with drag, horizontal scrolling and pinch gestures. Keep the viewport across provider and page changes. Follow new samples only at the right edge.
+- Import local macOS quota history from CodexBar in quota settings. Imported points stay separate from live polling and automatic pruning.
 
 - Subscription quota tracking (`src/quotas/`) with SQLite `quota_snapshots` persistence, a `/quotas` dashboard and historical utilization chart, CodexBar-style pace/reserve/headroom/session-equivalent forecasts, reset credit expiry countdowns, `/api/quotas*` endpoints, and the `coding-tokens quotas` CLI command.
 - Electrobun menu bar and system tray resident mode (`desktop/tray.ts`, `desktop/tray-popover.ts`, `/tray-popover`) with 29 Retina monochrome provider brand icons, per-provider menu bar window selection (such as Antigravity `G W` weekly quota), a CodexBar-style floating popover card with Overview and provider switcher tabs, and Settings menu bar configuration with live preview.
@@ -16,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Unified desktop tray and native menu localization onto the shared `app/lib/locales/` catalogs, aligned Antigravity quota pool labels with CodexBar (`Claude/GPT` and `Gemini` with localized cadences), and consolidated duplicated provider metadata and tray setting helpers into `shared/`.
+- Simplified menu bar icon style settings into independent icon shape (Tool logo or Progress bar) and readout text controls, and expanded CodexBar quota history import across all supported providers with resilient parsing and up-to-date status feedback.
 - Retain all valid Antigravity quota windows, show unused quotas and prioritize exhausted windows in automatic mode.
 
 - Fix stretched ends on the thin quota bars below macOS menu tabs.
@@ -33,6 +38,7 @@ All notable changes to this project are documented here. The format follows
 - Unified the Electrobun desktop app database location with the CLI and standalone web server under the standard application data directory (`coding-tokens/coding-tokens.sqlite`) instead of writing per-channel Electrobun user data copies.
 - Bound the desktop app's embedded local server to a stable preferred port (`4318`, falling back to an ephemeral port if occupied) so WebKit does not create a new storage origin on every launch or drop local UI preferences.
 - Removed legacy path migration fallbacks (`~/.cache/coding-tokens` and `harness-token-usage`) along with unused parallel service wrappers (`src/services/`, `server/services/`) and redundant source re-exports (`src/sources/`).
+- Decoupled core CLI and data modules in `src/` and `server/data/` from `bun:sqlite` and Bun-specific process APIs in favor of standard `node:sqlite`, `node:child_process`, and `node:fs`, trimmed unused frontend dependencies, and added optional native CLI compilation via `scriptc` (`bun run build:cli -- --compiler scriptc`).
 
 ## [0.9.0] - 2026-12-02
 

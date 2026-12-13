@@ -111,18 +111,9 @@ export function formatCostAxis(value: number): string {
 	return `$${trimFixed(value, 2)}`;
 }
 
-export function formatCostExact(value: number): string {
-	return preciseCurrencyFormat().format(value);
-}
-
 export function formatPercent(value: number | null, digits = 1): string {
 	if (value === null || !Number.isFinite(value)) return "—";
 	return `${(value * 100).toFixed(digits)}%`;
-}
-
-export function formatIntegerPercent(value: number | null): string {
-	if (value === null || !Number.isFinite(value)) return "—";
-	return `${Math.round(value * 100)}%`;
 }
 
 export function formatDuration(value: number | null): string {
@@ -164,11 +155,6 @@ export function formatThroughput(value: number | null | undefined): string {
 	)
 		return "—";
 	return `${trimFixed(value, 1)} tok/s`;
-}
-
-export function formatDate(value: number | null): string {
-	if (value === null || !Number.isFinite(value)) return "—";
-	return dateFormat().format(new Date(value));
 }
 
 export function formatDateTime(value: number | null): string {
@@ -235,15 +221,6 @@ export function formatRangeLabel(
 	return formatRangeDates(from, until, locale);
 }
 
-export function formatDayLabel(value: number | null): string {
-	if (value === null || !Number.isFinite(value)) return "—";
-	return new Intl.DateTimeFormat(activeLocale, {
-		weekday: "short",
-		month: "short",
-		day: "numeric",
-	}).format(new Date(value));
-}
-
 export function formatDelta(
 	current: number,
 	previous: number | null,
@@ -256,10 +233,6 @@ export function formatDelta(
 		label: `${delta > 0 ? "+" : ""}${(delta * 100).toFixed(1)}%`,
 		direction: delta > 0 ? "up" : "down",
 	};
-}
-
-export function modelLabel(model: string): string {
-	return model === "Unknown model" ? "Unknown model" : model;
 }
 
 export function truncate(value: string, length: number): string {

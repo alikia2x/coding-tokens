@@ -72,6 +72,19 @@ export const queryKeys = {
 			params.from ?? null,
 			params.until ?? null,
 		] as const,
+	quotaValue: (
+		params: {
+			providerId?: QuotaProviderId;
+			periodDays?: number;
+			historyDays?: number;
+		} = {},
+	) =>
+		[
+			"quotaValue",
+			params.providerId ?? "all",
+			params.periodDays ?? 30,
+			params.historyDays ?? 90,
+		] as const,
 };
 
 export function useStatus() {
@@ -818,6 +831,18 @@ export function useQuotas() {
 	});
 }
 
+export function useImportCodexBarHistory() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: api.importCodexBarHistory,
+		onSuccess: async () => {
+			await Promise.all([
+				client.invalidateQueries({ queryKey: ["quotaHistory"] }),
+				client.invalidateQueries({ queryKey: ["quotaValue"] }),
+			]);
+		},
+	});
+}
 export function useRefreshQuotas() {
 	const queryClient = useQueryClient();
 	return useMutation({
@@ -825,8 +850,27 @@ export function useRefreshQuotas() {
 			api.refreshQuotas(providerIds),
 		onSuccess: async (payload) => {
 			queryClient.setQueryData(queryKeys.quotas, payload);
-			await queryClient.invalidateQueries({ queryKey: ["quotaHistory"] });
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["quotaHistory"] }),
+				queryClient.invalidateQueries({ queryKey: ["quotaValue"] }),
+			]);
 		},
+	});
+}
+
+export function useQuotaValue(
+	params: {
+		providerId?: QuotaProviderId;
+		periodDays?: number;
+		historyDays?: number;
+	} = {},
+	enabled = true,
+) {
+	return useQuery({
+		queryKey: queryKeys.quotaValue(params),
+		queryFn: ({ signal }) => api.quotaValue(params, { signal }),
+		enabled,
+		staleTime: 60_000,
 	});
 }
 
@@ -844,7 +888,7 @@ export function useQuotaHistory(
 		queryKey: queryKeys.quotaHistory(params),
 		queryFn: ({ signal }) => api.quotaHistory(params, { signal }),
 		enabled,
-		placeholderData: keepPreviousData,
+
 		staleTime: 60_000,
 	});
 }
@@ -857,9 +901,13 @@ export function useUpdateQuotaConfig() {
 			enabled?: boolean;
 			region?: string;
 			apiKey?: string | null;
+			monthlyPriceUsd?: number | null;
 		}) => api.updateQuotaConfig(patch),
 		onSuccess: async () => {
-			await queryClient.invalidateQueries({ queryKey: queryKeys.quotas });
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: queryKeys.quotas }),
+				queryClient.invalidateQueries({ queryKey: ["quotaValue"] }),
+			]);
 		},
 	});
 }

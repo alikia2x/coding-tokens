@@ -359,7 +359,9 @@ export async function runExportCommand(args: string[]): Promise<void> {
 	);
 	const selectedModels = parseMultiList(values.model as string[] | undefined);
 	const projects = resolveProjectPaths(values.project as string[] | undefined);
-	const sessionInputs = (values.session as string[] | undefined) ?? [];
+	const sessionInputs = Array.isArray(values.session)
+		? values.session.filter((v): v is string => typeof v === "string")
+		: [];
 	const queryText = (values.query as string | undefined)?.trim() ?? "";
 	const includeInternal = Boolean(values["include-internal"]);
 	const asZip = Boolean(values.zip);

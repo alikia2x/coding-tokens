@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { uriToPath } from "../../platform/normalizer";
 import type { PlatformPathService } from "../../platform/paths";
@@ -70,7 +70,7 @@ export function buildCursorWorkspaceMap(
 					new TextDecoder().decode(
 						new Uint8Array(
 							// Synchronous read
-							require("node:fs").readFileSync(wsJsonPath),
+							readFileSync(wsJsonPath),
 						),
 					),
 				);
@@ -234,9 +234,7 @@ export async function discoverCursorSessions(
 				let cwd: string | null = null;
 				if (existsSync(wsJsonPath)) {
 					try {
-						const content = JSON.parse(
-							require("node:fs").readFileSync(wsJsonPath, "utf-8"),
-						);
+						const content = JSON.parse(readFileSync(wsJsonPath, "utf-8"));
 						if (content.folder) cwd = uriToPath(content.folder);
 					} catch {}
 				}

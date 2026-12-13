@@ -1053,6 +1053,7 @@ export interface QuotaProviderSettingEntry {
 	enabled?: boolean;
 	region?: string;
 	apiKey?: string | null;
+	monthlyPriceUsd?: number | null;
 }
 
 export interface QuotaProviderConfig {
@@ -1061,6 +1062,115 @@ export interface QuotaProviderConfig {
 	region?: string;
 	hasManualKey: boolean;
 	maskedKey?: string | null;
+	monthlyPriceUsd?: number | null;
+}
+
+export interface QuotaMetricDistribution {
+	sampleCount: number;
+	mean: number;
+	median: number;
+	p25: number;
+	p75: number;
+	min: number;
+	max: number;
+}
+
+export type QuotaWindowCadence =
+	| "five_hour"
+	| "daily"
+	| "weekly"
+	| "monthly"
+	| "other";
+
+export interface QuotaCapacityObservation {
+	windowId: string;
+	windowLabel: string;
+	windowMinutes: number;
+	poolKey: string;
+	cycleStartMs: number;
+	cycleEndMs: number;
+	resetsAt: number;
+	startPercent: number;
+	endPercent: number;
+	deltaPercent: number;
+	usageUsd: number;
+	tokens: number;
+	requests: number;
+	sessions: number;
+	pricedRecordRatio: number;
+	impliedCapacityUsd: number;
+	impliedCapacityTokens: number;
+	impliedCapacityRequests: number;
+	impliedCapacitySessions: number;
+}
+
+export interface QuotaWindowCapacityEstimate {
+	windowId: string;
+	windowLabel: string;
+	windowMinutes: number;
+	cadence: QuotaWindowCadence;
+	poolKey: string;
+	isSubWindow: boolean;
+	sampleCount: number;
+	totalDeltaPercent: number;
+	estimatedCapacityUsd: number;
+	usdDistribution: QuotaMetricDistribution;
+	tokensDistribution: QuotaMetricDistribution;
+	requestsDistribution: QuotaMetricDistribution;
+	sessionsDistribution: QuotaMetricDistribution;
+	latestObservationAt: number;
+	impliedMonthlyUsd: number | null;
+}
+
+export interface QuotaValueHistoryPoint {
+	timestamp: number;
+	resetsAt: number;
+	windowId: string;
+	windowLabel: string;
+	cadence: QuotaWindowCadence;
+	poolKey: string;
+	deltaPercent: number;
+	impliedCapacityUsd: number;
+	impliedMonthlyUsd: number | null;
+	impliedPlanMultiplier: number | null;
+	tokens: number;
+	requests: number;
+	sessions: number;
+}
+
+export type QuotaValuePriceSource = "user" | "plan_default" | "none";
+export type QuotaValueConfidence = "none" | "low" | "medium" | "high";
+
+export interface QuotaProviderValueReport {
+	providerId: QuotaProviderId;
+	accountKey: string;
+	displayName: string;
+	harnessId: HarnessName | null;
+	planName: string | null;
+	monthlyPriceUsd: number | null;
+	priceSource: QuotaValuePriceSource;
+	inferredMonthlyPriceUsd: number | null;
+	estimatedMonthlyCapacityUsd: number | null;
+	planMultiplier: number | null;
+	bindingCadence: QuotaWindowCadence | null;
+	actualPeriodDays: number;
+	actualUsageUsd: number;
+	actualTokens: number;
+	actualRequests: number;
+	actualSessions: number;
+	realizedMultiplier: number | null;
+	utilizationRatio: number | null;
+	totalObservations: number;
+	confidence: QuotaValueConfidence;
+	windows: QuotaWindowCapacityEstimate[];
+	history: QuotaValueHistoryPoint[];
+}
+
+export interface QuotaValuePayload {
+	generatedAt: number;
+	periodDays: number;
+	historyDays: number;
+	providers: QuotaProviderValueReport[];
 }
 
 export interface QuotaStatusPayload {

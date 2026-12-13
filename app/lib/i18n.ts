@@ -1,3 +1,4 @@
+import { isSupportedLocale, normalizeAppLocale } from "@shared/locale";
 import type { AppLocale } from "@shared/types";
 import i18n from "i18next";
 import { initReactI18next, useTranslation } from "react-i18next";
@@ -6,7 +7,7 @@ import { LOCALE_RESOURCES } from "./locale-resources";
 import type { TranslationKey } from "./locales/en";
 
 export type { TranslationKey };
-export { LOCALE_RESOURCES };
+export { isSupportedLocale, LOCALE_RESOURCES, normalizeAppLocale };
 
 export const SUPPORTED_LOCALES: ReadonlyArray<{
 	code: AppLocale;
@@ -21,31 +22,6 @@ export const SUPPORTED_LOCALES: ReadonlyArray<{
 	{ code: "fr", label: "Français" },
 	{ code: "de", label: "Deutsch" },
 ];
-
-export function isSupportedLocale(value: string): value is AppLocale {
-	return Object.hasOwn(LOCALE_RESOURCES, value);
-}
-
-export function normalizeAppLocale(raw: string | null | undefined): AppLocale {
-	if (!raw) return "en";
-	if (isSupportedLocale(raw)) return raw;
-	const lower = raw.toLowerCase();
-	if (
-		lower.startsWith("zh-tw") ||
-		lower.startsWith("zh-hk") ||
-		lower.startsWith("zh-mo") ||
-		lower.includes("hant")
-	) {
-		return "zh-TW";
-	}
-	if (lower.startsWith("zh")) return "zh-CN";
-	if (lower.startsWith("ja")) return "ja";
-	if (lower.startsWith("ko")) return "ko";
-	if (lower.startsWith("es")) return "es";
-	if (lower.startsWith("fr")) return "fr";
-	if (lower.startsWith("de")) return "de";
-	return "en";
-}
 
 const detect = (): AppLocale => {
 	try {

@@ -301,6 +301,7 @@ const nativeStatusBar = loadNativeMenu(VIEWS_FOLDER, (command, provider) => {
 			handleTrayAction({ type: "toggle-window" });
 			break;
 		case 5:
+			showMainWindow();
 			void updater.checkForUpdate().catch(console.error);
 			break;
 		case 6:
@@ -336,9 +337,8 @@ const trayController = createDesktopTrayController({
 	},
 });
 
-if (nativeStatusBar) {
-	setInterval(() => trayController.update({}), 30000).unref();
-}
+const trayRefreshInterval = setInterval(() => trayController.update({}), 30000);
+trayRefreshInterval.unref();
 
 unsubscribeEvents = store.subscribeEvents((event) => {
 	if (event.event === "quota:updated") {

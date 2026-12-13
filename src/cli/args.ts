@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import pkg from "../../package.json";
+import pkg from "../../package.json" with { type: "json" };
 import {
 	KNOWN_HARNESS_NAMES,
 	QUOTA_PROVIDER_IDS,
@@ -74,15 +74,17 @@ export const HARNESS_ENV_VARS: Record<string, string[]> = {
 };
 
 export class CliUsageError extends Error {
+	readonly code: string;
 	readonly suggestion?: string;
 	readonly hint?: string;
 
 	constructor(
 		message: string,
-		options?: { suggestion?: string; hint?: string },
+		options?: { code?: string; suggestion?: string; hint?: string },
 	) {
 		super(message);
 		this.name = "CliUsageError";
+		this.code = options?.code ?? "usage_error";
 		this.suggestion = options?.suggestion;
 		this.hint = options?.hint;
 	}
@@ -409,6 +411,95 @@ export function parsePositiveInt(
 	return num;
 }
 
+export function parseNonNegativeInt(
+	value: string | undefined,
+	flag: string,
+): number | undefined {
+	if (value === undefined) return undefined;
+	const num = Number(value);
+	if (!Number.isInteger(num) || num < 0) {
+		throw new CliUsageError(`${flag} must be a non-negative integer`);
+	}
+	return num;
+}
+
+export interface TurnRangeSpec {
+	start: number | null;
+	end: number | null;
+}
+
+export function parseTurnRange(
+	value: string | undefined,
+): TurnRangeSpec | undefined {
+	if (value === undefined) return undefined;
+	const raw = value.trim();
+	const singleMatch = /^(\d+)$/u.exec(raw);
+	if (singleMatch) {
+		const turn = Number(singleMatch[1]);
+		if (Number.isInteger(turn) && turn >= 1) {
+			return { start: turn, end: turn };
+		}
+		throw new CliUsageError("--turns must use 1-based turn numbers", {
+			hint: "Example: --turns 1..5 or --turns 3",
+		});
+	}
+
+	const rangeMatch = /^(\d*)\.\.(\d*)$/u.exec(raw);
+	if (!rangeMatch) {
+		throw new CliUsageError(
+			"--turns accepts N, N..M, N.., or ..M (1-based turn numbers)",
+			{
+				hint: "Example: --turns 1..5 or --turns 3",
+			},
+		);
+	}
+
+	const startText = rangeMatch[1] ?? "";
+	const endText = rangeMatch[2] ?? "";
+	if (!startText && !endText) {
+		throw new CliUsageError("--turns range cannot be empty", {
+			hint: "Example: --turns 1..5 or --turns 3",
+		});
+	}
+
+	const start = startText ? Number(startText) : null;
+	const end = endText ? Number(endText) : null;
+	if (
+		(start !== null && (!Number.isInteger(start) || start < 1)) ||
+		(end !== null && (!Number.isInteger(end) || end < 1))
+	) {
+		throw new CliUsageError("--turns must use 1-based turn numbers", {
+			hint: "Example: --turns 1..5 or --turns 3",
+		});
+	}
+	if (start !== null && end !== null && start > end) {
+		throw new CliUsageError(
+			`--turns start (${start}) cannot exceed end (${end})`,
+			{
+				hint: `Did you mean "--turns ${end}..${start}"?`,
+			},
+		);
+	}
+	return { start, end };
+}
+
+export function wantsJsonOutput(args: readonly string[]): boolean {
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i];
+		if (!arg) continue;
+		if (arg === "--") break;
+		if (arg === "--format=json" || arg === "-f=json") {
+			return true;
+		}
+		if (arg === "--format" || arg === "-f") {
+			if (args[i + 1] === "json") {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 export function resolveProjectPaths(
 	projects: string[] | undefined,
 ): string[] | undefined {
@@ -421,7 +512,6 @@ export function resolveProjectPaths(
 }
 
 export interface ParsedQuotasArgs {
-	importCodexBar?: boolean;
 	providers?: QuotaProviderId[];
 	refresh: boolean;
 	all: boolean;
@@ -441,7 +531,6 @@ export function parseQuotasArgs(args: string[]): ParsedQuotasArgs {
 			options: {
 				provider: { type: "string" },
 				refresh: { type: "boolean" },
-				"import-codexbar": { type: "boolean" },
 				all: { type: "boolean" },
 				format: { type: "string", short: "f" },
 				db: { type: "string" },
@@ -468,10 +557,7 @@ export function parseQuotasArgs(args: string[]): ParsedQuotasArgs {
 		"--provider",
 	);
 
-	if (values["import-codexbar"] && values.refresh)
-		throw new CliUsageError("Use --import-codexbar separately from --refresh");
 	return {
-		...(values["import-codexbar"] ? { importCodexBar: true } : {}),
 		providers,
 		refresh: Boolean(values.refresh),
 		all: Boolean(values.all),

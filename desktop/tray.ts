@@ -1,9 +1,13 @@
 import {
+	type EffectiveTraySettings,
 	formatMenuBarReadout,
+	isUnlimitedUnit,
+	resolveEffectiveTraySettings,
 	resolveWindowRemainingPercent,
 	selectAutomaticWindow,
 	selectMenuBarWindow,
 } from "@shared/quota-display";
+import { getQuotaProviderShortLabel } from "@shared/quota-providers";
 import {
 	type AppLocale,
 	type AppSettings,
@@ -13,68 +17,30 @@ import {
 	type QuotaProviderSnapshot,
 	type QuotaStatusPayload,
 	type QuotaWindow,
-	type TrayIconStyle,
-	type TrayMergedSource,
 	type TrayResetTimeStyle,
-	type TrayTextMode,
 } from "@shared/types";
 import type { MenuItemConfig, TrayOptions } from "electrobun/main";
+import {
+	formatExtraUsageValueLocalized,
+	formatResetLabelLocalized,
+	formatWindowAmountLocalized,
+	getQuotaSnapshotState,
+	getQuotaStateMeta,
+	localizeExtraUsageLabel,
+	localizeQuotaWindowLabel,
+	type TranslateFn,
+} from "../app/components/quota-format";
+import { createLocaleTranslator } from "../app/lib/locale-resources";
 import {
 	ensureTrayMeterIconPath,
 	resolveProviderBrandIconPath,
 } from "./tray-icon";
-import {
-	formatTrayResetLabel,
-	getTrayStrings,
-	normalizeTrayLocale,
-	type TrayStrings,
-} from "./tray-locales";
 
-export {
-	formatCompactResetCountdown,
-	formatTrayResetClock,
-	formatTrayResetCountdown,
-	formatTrayResetLabel,
-	normalizeTrayLocale,
-	TRAY_STRINGS,
-	type TrayStrings,
-} from "./tray-locales";
+export { type EffectiveTraySettings, resolveEffectiveTraySettings };
 
 const FORBIDDEN_TRAY_CHARS_RE = /[·;；|•]+/g;
 const MERGED_TRAY_KEY = "__merged__";
 const MAX_MULTI_TRAYS = 6;
-
-const SHORT_TRAY_LABELS: Partial<Record<QuotaProviderId, string>> = {
-	claude: "Claude",
-	codex: "Codex",
-	gemini: "Gemini",
-	copilot: "Copilot",
-	cursor: "Cursor",
-	antigravity: "Antigravity",
-	kiro: "Kiro",
-	amp: "Amp",
-	kimi: "Kimi",
-	zai: "Z.AI",
-	minimax: "MiniMax",
-	"opencode-go": "OpenCode",
-	kilo: "Kilo",
-	factory: "Factory",
-	devin: "Devin",
-	windsurf: "Windsurf",
-	jetbrains: "JetBrains",
-	zed: "Zed",
-	commandcode: "Command",
-	mimo: "MiMo",
-	zenmux: "ZenMux",
-	"ollama-cloud": "Ollama",
-	volcengine: "Volcengine",
-	alibaba: "Alibaba",
-	qwencloud: "Qwen",
-	openrouter: "OpenRouter",
-	grok: "Grok",
-	augment: "Augment",
-	warp: "Warp",
-};
 
 export interface TrayBounds {
 	x: number;
@@ -106,20 +72,6 @@ export type TrayAction =
 	| { type: "refresh-quotas" }
 	| { type: "refresh-provider"; providerId: QuotaProviderId }
 	| { type: "quit" };
-
-export interface EffectiveTraySettings {
-	trayMergeIcons: boolean;
-	trayIconStyle: TrayIconStyle;
-	trayTextMode: TrayTextMode;
-	trayMergedSource: TrayMergedSource;
-	trayShowUsed: boolean;
-	trayResetTimeStyle: TrayResetTimeStyle;
-	trayShowWindowLabel: boolean;
-	trayPrimaryProvider: QuotaProviderId | null;
-	traySelectedProvider: QuotaProviderId | null;
-	trayProviderWindows: Partial<Record<QuotaProviderId, string>>;
-	locale: AppLocale;
-}
 
 export interface TrayMenuDisplayOptions {
 	showUsed?: boolean;
@@ -170,82 +122,11 @@ export interface DesktopTrayController {
 	remove: () => void;
 }
 
-export function resolveEffectiveTraySettings(
-	settings?: Partial<AppSettings> | null,
-): EffectiveTraySettings {
-	const s = settings ?? DEFAULT_SETTINGS;
-	const trayIconStyle: TrayIconStyle =
-		s.trayIconStyle === "brand_with_text" ||
-		s.trayIconStyle === "meter" ||
-		s.trayIconStyle === "meter_with_text"
-			? s.trayIconStyle
-			: s.showTrayWindowTitle === false || s.trayDisplayMode === "icon_only"
-				? "meter"
-				: s.trayDisplayMode === "lowest_remaining" ||
-						s.trayDisplayMode === "primary_provider"
-					? "meter_with_text"
-					: "brand_with_text";
-	const trayMergedSource: TrayMergedSource =
-		s.trayMergedSource === "current_selection" ||
-		s.trayMergedSource === "auto" ||
-		s.trayMergedSource === "lowest_remaining" ||
-		s.trayMergedSource === "primary_provider"
-			? s.trayMergedSource
-			: s.trayDisplayMode === "lowest_remaining" ||
-					s.trayDisplayMode === "primary_provider"
-				? s.trayDisplayMode
-				: "current_selection";
-	const trayMergeIcons =
-		typeof s.trayMergeIcons === "boolean" ? s.trayMergeIcons : true;
-	const trayTextMode: TrayTextMode =
-		s.trayTextMode === "percent" ||
-		s.trayTextMode === "reset_time" ||
-		s.trayTextMode === "both" ||
-		s.trayTextMode === "pace" ||
-		s.trayTextMode === "icon_only"
-			? s.trayTextMode
-			: "percent";
-	const trayShowUsed =
-		typeof s.trayShowUsed === "boolean" ? s.trayShowUsed : false;
-	const trayResetTimeStyle: TrayResetTimeStyle =
-		s.trayResetTimeStyle === "countdown" || s.trayResetTimeStyle === "clock"
-			? s.trayResetTimeStyle
-			: "countdown";
-	const trayShowWindowLabel =
-		typeof s.trayShowWindowLabel === "boolean" ? s.trayShowWindowLabel : true;
-
-	return {
-		trayMergeIcons,
-		trayIconStyle,
-		trayTextMode,
-		trayMergedSource,
-		trayShowUsed,
-		trayResetTimeStyle,
-		trayShowWindowLabel,
-		trayPrimaryProvider: s.trayPrimaryProvider ?? null,
-		traySelectedProvider: s.traySelectedProvider ?? null,
-		trayProviderWindows: s.trayProviderWindows ?? {},
-		locale: normalizeTrayLocale(s.locale),
-	};
-}
-
 export function sanitizeTrayText(value: string): string {
 	return value
 		.replace(FORBIDDEN_TRAY_CHARS_RE, " ")
 		.replace(/\s+/g, " ")
 		.trim();
-}
-
-function isUnlimitedUnit(unit: string | null | undefined): boolean {
-	return typeof unit === "string" && unit.trim().toLowerCase() === "unlimited";
-}
-
-function isFiniteNumber(value: unknown): value is number {
-	return typeof value === "number" && Number.isFinite(value);
-}
-
-function formatAmount(value: number): string {
-	return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
 function resolveRemainingPercent(window: QuotaWindow): number | null {
@@ -294,9 +175,11 @@ function pickSecondaryWindow(
 }
 
 function getShortProviderLabel(snapshot: QuotaProviderSnapshot): string {
-	return (
-		SHORT_TRAY_LABELS[snapshot.providerId] ??
-		sanitizeTrayText(snapshot.displayName || snapshot.providerId)
+	return sanitizeTrayText(
+		getQuotaProviderShortLabel(
+			snapshot.providerId,
+			snapshot.displayName || snapshot.providerId,
+		),
 	);
 }
 
@@ -560,71 +443,66 @@ export function buildTrayTitle(
 
 function resolveAttentionStatus(
 	snapshot: QuotaProviderSnapshot,
-	dict: TrayStrings,
+	t: TranslateFn,
 ): string | null {
-	if (snapshot.credentialStatus === "discontinued") {
-		return dict.states.discontinued;
-	}
-	if (snapshot.credentialStatus === "expired") {
-		return dict.states.expired;
-	}
-	if (snapshot.credentialStatus === "refresh_pending") {
-		return dict.states.refreshPending;
-	}
 	if (snapshot.fetchStatus === "rate_limited") {
-		return dict.states.rateLimited;
+		return t("quotas.state.rateLimited");
 	}
+	const state = getQuotaSnapshotState(snapshot);
 	if (
-		snapshot.credentialStatus === "parse_error" ||
-		snapshot.fetchStatus === "error" ||
-		snapshot.fetchStatus === "unavailable"
+		state === "discontinued" ||
+		state === "expired" ||
+		state === "refresh_pending" ||
+		state === "rate_limited" ||
+		state === "unavailable" ||
+		state === "error"
 	) {
-		return dict.states.unavailable;
+		return t(getQuotaStateMeta(state).labelKey);
 	}
 	return null;
 }
 
 function describeStatusFallback(
 	snapshot: QuotaProviderSnapshot,
-	dict: TrayStrings,
+	t: TranslateFn,
 ): string {
-	const attention = resolveAttentionStatus(snapshot, dict);
+	const attention = resolveAttentionStatus(snapshot, t);
 	if (attention) return attention;
-	if (
-		snapshot.credentialStatus === "missing" ||
-		snapshot.fetchStatus === "not_configured"
-	) {
-		return dict.states.notConfigured;
+	const state = getQuotaSnapshotState(snapshot);
+	if (state === "missing") {
+		return t("quotas.auth.none");
 	}
-	return dict.states.ready;
+	return t(getQuotaStateMeta(state).labelKey);
 }
 
 function resolveSubmenuStatusLabel(
 	snapshot: QuotaProviderSnapshot,
-	dict: TrayStrings,
+	t: TranslateFn,
 ): string | null {
 	if (snapshot.windows.length === 0) {
-		return describeStatusFallback(snapshot, dict);
+		return describeStatusFallback(snapshot, t);
 	}
 	return (
-		resolveAttentionStatus(snapshot, dict) ??
-		(snapshot.stale ? dict.outdated : null)
+		resolveAttentionStatus(snapshot, t) ??
+		(snapshot.stale ? t("quotas.state.stale") : null)
 	);
 }
 
 function formatMenuPercent(
 	remaining: number,
-	dict: TrayStrings,
+	t: TranslateFn,
 	showUsed: boolean,
 ): string {
 	return showUsed
-		? dict.percentUsed(Math.max(0, Math.min(100, 100 - remaining)))
-		: dict.percentLeft(remaining);
+		? t("quotas.percentUsed", {
+				percent: Math.max(0, Math.min(100, 100 - remaining)),
+			})
+		: t("quotas.percentLeft", { percent: remaining });
 }
 
 function buildProviderSummaryLabel(
 	snapshot: QuotaProviderSnapshot,
-	dict: TrayStrings,
+	t: TranslateFn,
 	options: TrayMenuDisplayOptions = {},
 ): string {
 	const name = sanitizeTrayText(snapshot.displayName || snapshot.providerId);
@@ -638,47 +516,40 @@ function buildProviderSummaryLabel(
 	const primary = pickPrimaryWindow(snapshot);
 	const remaining = primary ? resolveRemainingPercent(primary) : null;
 	if (remaining !== null) {
-		const parts = [
-			formatMenuPercent(remaining, dict, options.showUsed === true),
-		];
-		if (snapshot.stale) parts.push(dict.outdated);
+		const parts = [formatMenuPercent(remaining, t, options.showUsed === true)];
+		if (snapshot.stale) parts.push(t("quotas.state.stale"));
 		return [header, ...parts].join("  ");
 	}
 	if (primary && isUnlimitedUnit(primary.unit)) {
-		const parts = [dict.unlimited];
-		if (snapshot.stale) parts.push(dict.outdated);
+		const parts = [t("quotas.unlimited")];
+		if (snapshot.stale) parts.push(t("quotas.state.stale"));
 		return [header, ...parts].join("  ");
 	}
-	return [header, describeStatusFallback(snapshot, dict)].join("  ");
+	return [header, describeStatusFallback(snapshot, t)].join("  ");
 }
 
 function buildWindowLabel(
 	window: QuotaWindow,
 	nowMs: number,
-	locale: AppLocale,
-	dict: TrayStrings,
+	t: TranslateFn,
 	options: TrayMenuDisplayOptions = {},
 ): string {
-	const rawName = sanitizeTrayText(window.label || window.id);
-	const name = dict.windowLabels[rawName] ?? rawName;
+	const name = sanitizeTrayText(localizeQuotaWindowLabel(t, window));
 	const remaining = resolveRemainingPercent(window);
 	const unlimited = isUnlimitedUnit(window.unit);
 	const quotaPart =
 		remaining !== null
-			? formatMenuPercent(remaining, dict, options.showUsed === true)
+			? formatMenuPercent(remaining, t, options.showUsed === true)
 			: unlimited
-				? dict.unlimited
+				? t("quotas.unlimited")
 				: "";
-	const amountPart =
-		!unlimited &&
-		isFiniteNumber(window.usedAmount) &&
-		isFiniteNumber(window.limitAmount)
-			? `${formatAmount(window.usedAmount)}/${formatAmount(window.limitAmount)}${window.unit ? ` ${sanitizeTrayText(window.unit)}` : ""}`
-			: "";
-	const liveReset = formatTrayResetLabel(
+	const amountPart = !unlimited
+		? sanitizeTrayText(formatWindowAmountLocalized(t, window) ?? "")
+		: "";
+	const liveReset = formatResetLabelLocalized(
+		t,
 		window.resetsAt,
 		nowMs,
-		locale,
 		options.resetTimeStyle ?? "countdown",
 	);
 	const resetRaw =
@@ -689,47 +560,16 @@ function buildWindowLabel(
 	return [name, quotaPart, amountPart, resetPart].filter(Boolean).join("  ");
 }
 
-function formatExtraUsageLine(
-	extra: QuotaExtraUsage,
-	dict: TrayStrings,
-): string {
-	const rawLabel = extra.label ? sanitizeTrayText(extra.label) : "";
-	const label =
-		!rawLabel || rawLabel.toLowerCase() === "extra usage"
-			? dict.extraUsage
-			: rawLabel;
-	const unlimited = isUnlimitedUnit(extra.unit);
-	const unit = extra.currency
-		? sanitizeTrayText(extra.currency)
-		: !unlimited && extra.unit
-			? sanitizeTrayText(extra.unit)
-			: "";
-
-	let amount = dict.enabled;
-	if (unlimited) {
-		amount = dict.unlimited;
-	} else if (
-		isFiniteNumber(extra.usedAmount) &&
-		isFiniteNumber(extra.limitAmount)
-	) {
-		amount = `${formatAmount(extra.usedAmount)}/${formatAmount(extra.limitAmount)}${unit ? ` ${unit}` : ""}`;
-	} else if (isFiniteNumber(extra.remainingAmount)) {
-		amount = dict.amountLeft(
-			`${formatAmount(extra.remainingAmount)}${unit ? ` ${unit}` : ""}`,
-		);
-	} else if (isFiniteNumber(extra.usedAmount)) {
-		amount = dict.amountUsed(
-			`${formatAmount(extra.usedAmount)}${unit ? ` ${unit}` : ""}`,
-		);
-	}
-	return `${label}  ${amount}`;
+function formatExtraUsageLine(extra: QuotaExtraUsage, t: TranslateFn): string {
+	const label = sanitizeTrayText(localizeExtraUsageLabel(t, extra));
+	const value = sanitizeTrayText(formatExtraUsageValueLocalized(t, extra));
+	return `${label}  ${value || t("quotas.enabled")}`;
 }
 
 function buildProviderSubmenu(
 	snapshot: QuotaProviderSnapshot,
 	nowMs: number,
-	locale: AppLocale,
-	dict: TrayStrings,
+	t: TranslateFn,
 	options: TrayMenuDisplayOptions = {},
 ): MenuItemConfig[] {
 	const items: MenuItemConfig[] = [];
@@ -744,7 +584,7 @@ function buildProviderSubmenu(
 	for (const window of snapshot.windows) {
 		items.push({
 			type: "normal",
-			label: buildWindowLabel(window, nowMs, locale, dict, options),
+			label: buildWindowLabel(window, nowMs, t, options),
 			enabled: false,
 		});
 	}
@@ -752,12 +592,12 @@ function buildProviderSubmenu(
 	if (snapshot.extraUsage?.enabled) {
 		items.push({
 			type: "normal",
-			label: formatExtraUsageLine(snapshot.extraUsage, dict),
+			label: formatExtraUsageLine(snapshot.extraUsage, t),
 			enabled: false,
 		});
 	}
 
-	const statusLine = resolveSubmenuStatusLabel(snapshot, dict);
+	const statusLine = resolveSubmenuStatusLabel(snapshot, t);
 	if (statusLine) {
 		items.push({ type: "normal", label: statusLine, enabled: false });
 	}
@@ -766,7 +606,7 @@ function buildProviderSubmenu(
 		{ type: "divider" },
 		{
 			type: "normal",
-			label: dict.refreshNow,
+			label: t("quotas.popover.refreshNow"),
 			action: `refresh-provider:${snapshot.providerId}`,
 		},
 	);
@@ -780,12 +620,11 @@ export function buildProviderTrayMenu(
 	locale: AppLocale | string = "en",
 	options: TrayMenuDisplayOptions & { refreshing?: boolean } = {},
 ): MenuItemConfig[] {
-	const resolvedLocale = normalizeTrayLocale(locale);
-	const dict = getTrayStrings(resolvedLocale);
+	const t = createLocaleTranslator(locale);
 	const items: MenuItemConfig[] = [
 		{
 			type: "normal",
-			label: buildProviderSummaryLabel(snapshot, dict, options),
+			label: buildProviderSummaryLabel(snapshot, t, options),
 			enabled: false,
 		},
 	];
@@ -800,7 +639,7 @@ export function buildProviderTrayMenu(
 	for (const window of snapshot.windows) {
 		items.push({
 			type: "normal",
-			label: buildWindowLabel(window, nowMs, resolvedLocale, dict, options),
+			label: buildWindowLabel(window, nowMs, t, options),
 			enabled: false,
 		});
 	}
@@ -808,12 +647,12 @@ export function buildProviderTrayMenu(
 	if (snapshot.extraUsage?.enabled) {
 		items.push({
 			type: "normal",
-			label: formatExtraUsageLine(snapshot.extraUsage, dict),
+			label: formatExtraUsageLine(snapshot.extraUsage, t),
 			enabled: false,
 		});
 	}
 
-	const statusLine = resolveSubmenuStatusLabel(snapshot, dict);
+	const statusLine = resolveSubmenuStatusLabel(snapshot, t);
 	if (statusLine) {
 		items.push({ type: "normal", label: statusLine, enabled: false });
 	}
@@ -822,23 +661,31 @@ export function buildProviderTrayMenu(
 		{ type: "divider" },
 		{
 			type: "normal",
-			label: options.refreshing ? dict.refreshingQuotas : dict.refreshNow,
+			label: options.refreshing
+				? t("quotas.popover.refreshingQuotas")
+				: t("quotas.popover.refreshNow"),
 			enabled: !options.refreshing,
 			action: `refresh-provider:${snapshot.providerId}`,
 		},
-		{ type: "normal", label: dict.openQuotas, action: "open-quotas" },
 		{
 			type: "normal",
-			label: dict.menuBarSettings,
+			label: t("quotas.popover.openQuotas"),
+			action: "open-quotas",
+		},
+		{
+			type: "normal",
+			label: t("quotas.popover.menuBarSettings"),
 			action: "open-tray-settings",
 		},
 		{ type: "divider" },
 		{
 			type: "normal",
-			label: windowVisible ? dict.hideDashboard : dict.showDashboard,
+			label: windowVisible
+				? t("quotas.popover.hideWindow")
+				: t("quotas.popover.showWindow"),
 			action: "toggle-window",
 		},
-		{ type: "normal", label: dict.quitApp, action: "quit" },
+		{ type: "normal", label: t("quotas.popover.quitApp"), action: "quit" },
 	);
 
 	return items;
@@ -862,15 +709,20 @@ export function buildTrayMenu(
 	locale: AppLocale | string = "en",
 	options: TrayMenuDisplayOptions = {},
 ): MenuItemConfig[] {
-	const resolvedLocale = normalizeTrayLocale(locale);
-	const dict = getTrayStrings(resolvedLocale);
+	const t = createLocaleTranslator(locale);
 	const items: MenuItemConfig[] = [
 		{
 			type: "normal",
-			label: windowVisible ? dict.hideDashboard : dict.showDashboard,
+			label: windowVisible
+				? t("quotas.popover.hideWindow")
+				: t("quotas.popover.showWindow"),
 			action: "toggle-window",
 		},
-		{ type: "normal", label: dict.openQuotas, action: "open-quotas" },
+		{
+			type: "normal",
+			label: t("quotas.popover.openQuotas"),
+			action: "open-quotas",
+		},
 		{ type: "divider" },
 	];
 
@@ -900,19 +752,17 @@ export function buildTrayMenu(
 	});
 
 	if (sortedProviders.length === 0) {
-		items.push({ type: "normal", label: dict.noActiveTools, enabled: false });
+		items.push({
+			type: "normal",
+			label: t("quotas.popover.empty"),
+			enabled: false,
+		});
 	} else {
 		for (const snapshot of sortedProviders) {
 			items.push({
 				type: "normal",
-				label: buildProviderSummaryLabel(snapshot, dict, options),
-				submenu: buildProviderSubmenu(
-					snapshot,
-					nowMs,
-					resolvedLocale,
-					dict,
-					options,
-				),
+				label: buildProviderSummaryLabel(snapshot, t, options),
+				submenu: buildProviderSubmenu(snapshot, nowMs, t, options),
 			});
 		}
 	}
@@ -921,16 +771,18 @@ export function buildTrayMenu(
 		{ type: "divider" },
 		{
 			type: "normal",
-			label: payload?.refreshing ? dict.refreshingQuotas : dict.refreshQuotas,
+			label: payload?.refreshing
+				? t("quotas.popover.refreshingQuotas")
+				: t("quotas.popover.refreshQuotas"),
 			enabled: !payload?.refreshing,
 			action: "refresh-quotas",
 		},
 		{
 			type: "normal",
-			label: dict.menuBarSettings,
+			label: t("quotas.popover.menuBarSettings"),
 			action: "open-tray-settings",
 		},
-		{ type: "normal", label: dict.quitApp, action: "quit" },
+		{ type: "normal", label: t("quotas.popover.quitApp"), action: "quit" },
 	);
 	return items;
 }
@@ -1057,16 +909,18 @@ export function createDesktopTrayController(
 						nowMs,
 					),
 					imagePath: resolveIconPathForCandidate(candidate, effective),
-					menu: buildProviderTrayMenu(
-						candidate.snapshot,
-						currentWindowVisible,
-						nowMs,
-						effective.locale,
-						{
-							...displayOptions,
-							refreshing: currentPayload?.refreshing === true,
-						},
-					),
+					menu: usePopover
+						? []
+						: buildProviderTrayMenu(
+								candidate.snapshot,
+								currentWindowVisible,
+								nowMs,
+								effective.locale,
+								{
+									...displayOptions,
+									refreshing: currentPayload?.refreshing === true,
+								},
+							),
 				}));
 			}
 		}
@@ -1081,13 +935,15 @@ export function createDesktopTrayController(
 				key: MERGED_TRAY_KEY,
 				title: buildTrayTitle(currentPayload, currentSettings, nowMs),
 				imagePath: resolveIconPathForCandidate(target, effective),
-				menu: buildTrayMenu(
-					currentPayload,
-					currentWindowVisible,
-					nowMs,
-					effective.locale,
-					displayOptions,
-				),
+				menu: usePopover
+					? []
+					: buildTrayMenu(
+							currentPayload,
+							currentWindowVisible,
+							nowMs,
+							effective.locale,
+							displayOptions,
+						),
 			},
 		];
 	};
@@ -1185,21 +1041,29 @@ export function createDesktopTrayController(
 					`${options.viewsDir}/`,
 				),
 			});
-			const choices = extractMeterCandidates(
-				currentPayload,
-				currentSettings,
-				nowMs,
-			).map((c) => readout(c, c.providerId));
-			choices.push(
-				readout(
-					selectTrayMeterCandidate(
-						currentPayload,
-						{ ...currentSettings, traySelectedProvider: null },
-						nowMs,
+			const choices: NativeTrayReadout[] = [];
+			if (
+				effective.trayMergeIcons &&
+				effective.trayMergedSource === "current_selection"
+			) {
+				for (const c of extractMeterCandidates(
+					currentPayload,
+					currentSettings,
+					nowMs,
+				)) {
+					choices.push(readout(c, c.providerId));
+				}
+				choices.push(
+					readout(
+						selectTrayMeterCandidate(
+							currentPayload,
+							{ ...currentSettings, traySelectedProvider: null },
+							nowMs,
+						),
+						MERGED_TRAY_KEY,
 					),
-					MERGED_TRAY_KEY,
-				),
-			);
+				);
+			}
 			const items = effective.trayMergeIcons
 				? []
 				: selectMultiTrayCandidates(currentPayload, currentSettings, nowMs).map(

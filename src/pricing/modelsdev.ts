@@ -358,10 +358,6 @@ export function loadCachedCatalogWithMeta(paths?: PlatformPathService): {
 	return loadValidatedCache(paths);
 }
 
-export function loadCachedCatalog(paths?: PlatformPathService): Catalog | null {
-	return loadValidatedCache(paths)?.catalog ?? null;
-}
-
 export function catalogStats(catalog: Catalog | null): {
 	modelCount: number;
 	providerCount: number;

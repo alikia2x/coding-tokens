@@ -1,9 +1,11 @@
 import {
+	isUnlimitedUnit,
 	PROVIDER_ACCENT_COLORS,
 	resolveWindowRemainingPercent,
 	resolveWindowUsedPercent,
 	selectMenuBarWindow,
 } from "@shared/quota-display";
+import { getQuotaProviderShortLabel } from "@shared/quota-providers";
 import type {
 	DesktopPopoverAction,
 	QuotaProviderId,
@@ -63,38 +65,6 @@ interface PopoverOpenEventDetail {
 const MAX_OVERVIEW_PROVIDERS = 6;
 const MAX_POPOVER_HEIGHT = 640;
 
-const POPOVER_SHORT_LABELS: Partial<Record<QuotaProviderId, string>> = {
-	claude: "Claude",
-	codex: "Codex",
-	gemini: "Gemini",
-	copilot: "Copilot",
-	cursor: "Cursor",
-	antigravity: "Antigravity",
-	kiro: "Kiro",
-	amp: "Amp",
-	kimi: "Kimi",
-	zai: "Z.AI",
-	minimax: "MiniMax",
-	"opencode-go": "OpenCode",
-	kilo: "Kilo",
-	factory: "Factory",
-	devin: "Devin",
-	windsurf: "Windsurf",
-	jetbrains: "JetBrains",
-	zed: "Zed",
-	commandcode: "Command",
-	mimo: "MiMo",
-	zenmux: "ZenMux",
-	"ollama-cloud": "Ollama",
-	volcengine: "Volcengine",
-	alibaba: "Alibaba",
-	qwencloud: "Qwen",
-	openrouter: "OpenRouter",
-	grok: "Grok",
-	augment: "Augment",
-	warp: "Warp",
-};
-
 function firePopoverAction(action: DesktopPopoverAction): void {
 	void api.desktopPopoverAction(action).catch(() => {});
 }
@@ -106,7 +76,7 @@ function getVisibleWindows(
 	const sorted = sortQuotaWindows(snapshot.windows);
 	const meaningful = sorted.filter((window) => {
 		if (resolveWindowRemainingPercent(window) !== null) return true;
-		if (window.unit?.trim().toLowerCase() === "unlimited") return true;
+		if (isUnlimitedUnit(window.unit)) return true;
 		return formatWindowAmountLocalized(t, window) !== null;
 	});
 	return meaningful.length > 0 ? meaningful : sorted;
@@ -401,8 +371,10 @@ export function TrayPopoverPage() {
 
 					{activeProviders.map((snapshot) => {
 						const isSelected = effectiveTab === snapshot.providerId;
-						const shortName =
-							POPOVER_SHORT_LABELS[snapshot.providerId] ?? snapshot.displayName;
+						const shortName = getQuotaProviderShortLabel(
+							snapshot.providerId,
+							snapshot.displayName,
+						);
 						const selectedWin = selectMenuBarWindow(
 							snapshot,
 							trayProviderWindows?.[snapshot.providerId],

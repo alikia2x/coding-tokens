@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService, readPathEnv } from "../../platform/paths";
@@ -124,8 +125,7 @@ export async function discoverOpenHandsSessions(
 		let sessionId = conv.conversationId;
 
 		try {
-			const file = Bun.file(conv.baseStatePath);
-			const text = await file.text();
+			const text = await readFile(conv.baseStatePath, "utf8");
 			const json = objectOrEmpty(JSON.parse(text));
 			sessionId = textOrNull(json.conversation_id) ?? sessionId;
 			cwd = normalizedCwd(json.workspace_path ?? json.cwd);

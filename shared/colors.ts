@@ -1,4 +1,4 @@
-import type { HarnessMetadata, HarnessName } from "./types";
+import type { HarnessMetadata } from "./types";
 
 export type ColorDimension = "harness" | "project" | "model" | "token";
 
@@ -438,89 +438,49 @@ export function getHarnessShortLabel(harness: string): string {
 	return formatFallbackShortLabel(harness);
 }
 
-export const harnessColor: Record<HarnessName, string> = new Proxy(
-	{} as Record<HarnessName, string>,
-	{
-		get(_target, prop: string | symbol) {
+function createHarnessLookupProxy(
+	lookup: (harness: string) => string,
+): Record<string, string> {
+	const target: Record<string, string> = {};
+	const proxy: Record<string, string> = new Proxy(target, {
+		// biome-ignore lint/suspicious/noExplicitAny: scriptc requires untyped Proxy traps
+		get(_target: any, prop: string | symbol): any {
 			if (typeof prop !== "string") return undefined;
-			return getHarnessColor(prop);
+			return lookup(prop);
 		},
-		has(_target, prop: string | symbol) {
+		// biome-ignore lint/suspicious/noExplicitAny: scriptc requires untyped Proxy traps
+		has(_target: any, prop: string | symbol): any {
 			if (typeof prop !== "string") return false;
 			return isKnownHarness(prop);
 		},
-		ownKeys() {
+		// biome-ignore lint/suspicious/noExplicitAny: scriptc requires untyped Proxy traps
+		ownKeys(): any {
 			return Array.from(registry.keys());
 		},
-		getOwnPropertyDescriptor(_target, prop: string | symbol) {
+		// biome-ignore lint/suspicious/noExplicitAny: scriptc requires untyped Proxy traps
+		getOwnPropertyDescriptor(_target: any, prop: string | symbol): any {
 			if (typeof prop === "string" && registry.has(prop)) {
 				return {
 					enumerable: true,
 					configurable: true,
-					value: getHarnessColor(prop),
+					value: lookup(prop),
 					writable: false,
 				};
 			}
 			return undefined;
 		},
-	},
-);
+	});
+	return proxy;
+}
 
-export const HARNESS_LABELS: Record<HarnessName, string> = new Proxy(
-	{} as Record<HarnessName, string>,
-	{
-		get(_target, prop: string | symbol) {
-			if (typeof prop !== "string") return undefined;
-			return getHarnessLabel(prop);
-		},
-		has(_target, prop: string | symbol) {
-			if (typeof prop !== "string") return false;
-			return isKnownHarness(prop);
-		},
-		ownKeys() {
-			return Array.from(registry.keys());
-		},
-		getOwnPropertyDescriptor(_target, prop: string | symbol) {
-			if (typeof prop === "string" && registry.has(prop)) {
-				return {
-					enumerable: true,
-					configurable: true,
-					value: getHarnessLabel(prop),
-					writable: false,
-				};
-			}
-			return undefined;
-		},
-	},
-);
+export const harnessColor: Record<string, string> =
+	createHarnessLookupProxy(getHarnessColor);
 
-export const HARNESS_SHORT_LABELS: Record<HarnessName, string> = new Proxy(
-	{} as Record<HarnessName, string>,
-	{
-		get(_target, prop: string | symbol) {
-			if (typeof prop !== "string") return undefined;
-			return getHarnessShortLabel(prop);
-		},
-		has(_target, prop: string | symbol) {
-			if (typeof prop !== "string") return false;
-			return isKnownHarness(prop);
-		},
-		ownKeys() {
-			return Array.from(registry.keys());
-		},
-		getOwnPropertyDescriptor(_target, prop: string | symbol) {
-			if (typeof prop === "string" && registry.has(prop)) {
-				return {
-					enumerable: true,
-					configurable: true,
-					value: getHarnessShortLabel(prop),
-					writable: false,
-				};
-			}
-			return undefined;
-		},
-	},
-);
+export const HARNESS_LABELS: Record<string, string> =
+	createHarnessLookupProxy(getHarnessLabel);
+
+export const HARNESS_SHORT_LABELS: Record<string, string> =
+	createHarnessLookupProxy(getHarnessShortLabel);
 
 export function colorForSeries(
 	key: string,

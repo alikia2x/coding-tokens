@@ -27,3 +27,6 @@ artifacts/
 
 # Agent working files
 .agents/
+
+# Local shallow clones of upstream open-source reference repos
+.references/

@@ -1,4 +1,7 @@
-import { NAMED_WINDOW_SHORT_LABELS } from "@shared/quota-display";
+import {
+	canonicalizeAntigravityWindowId,
+	NAMED_WINDOW_SHORT_LABELS,
+} from "@shared/quota-display";
 import type {
 	AppSettings,
 	QuotaProviderId,
@@ -85,35 +88,28 @@ const ANTIGRAVITY_CANONICAL_WINDOWS = [
 	{
 		id: "antigravity-quota-summary-gemini-5h",
 		legacyId: "gemini_5h",
-		label: "Gemini (5h)",
+		label: "Gemini 5-hour",
 		windowMinutes: 300,
 	},
 	{
 		id: "antigravity-quota-summary-gemini-weekly",
 		legacyId: "gemini_weekly",
-		label: "Gemini (Weekly)",
+		label: "Gemini weekly",
 		windowMinutes: 10_080,
 	},
 	{
 		id: "antigravity-quota-summary-3p-5h",
 		legacyId: "3p_5h",
-		label: "Claude & GPT (5h)",
+		label: "Claude/GPT 5-hour",
 		windowMinutes: 300,
 	},
 	{
 		id: "antigravity-quota-summary-3p-weekly",
 		legacyId: "3p_weekly",
-		label: "Claude & GPT (Weekly)",
+		label: "Claude/GPT weekly",
 		windowMinutes: 10_080,
 	},
 ] as const;
-
-const ANTIGRAVITY_LEGACY_ID_TO_CANONICAL: Record<string, string> = {
-	gemini_5h: "antigravity-quota-summary-gemini-5h",
-	gemini_weekly: "antigravity-quota-summary-gemini-weekly",
-	"3p_5h": "antigravity-quota-summary-3p-5h",
-	"3p_weekly": "antigravity-quota-summary-3p-weekly",
-};
 
 const QUOTA_REFRESH_OPTIONS = [1, 5, 15, 30, 60] as const;
 
@@ -240,7 +236,7 @@ function normalizeProviderWindowValue(
 	if (!trimmed || trimmed === "auto") return "auto";
 	const mapped =
 		providerId === "antigravity"
-			? (ANTIGRAVITY_LEGACY_ID_TO_CANONICAL[trimmed] ?? trimmed)
+			? canonicalizeAntigravityWindowId(trimmed)
 			: trimmed;
 	if (options.some((opt) => opt.value === mapped)) {
 		return mapped;
@@ -364,7 +360,13 @@ function ProviderWindowSelect({
 			}
 		/>
 	);
-	if (!enabled || !snapshot || snapshot.windows.length <= 1) return toggle;
+	if (
+		!enabled ||
+		(providerId !== "antigravity" &&
+			(!snapshot || snapshot.windows.length <= 1))
+	) {
+		return toggle;
+	}
 	const options = getProviderWindowOptions(providerId, snapshot, t);
 	const currentValue = normalizeProviderWindowValue(
 		providerId,
@@ -450,15 +452,18 @@ export function buildResidentTrayEntries({
 	const mergeIcons = settings.trayMergeIcons ?? true;
 	const effectiveIconStyle: TrayIconStyle =
 		resolveEffectiveTrayIconStyle(settings);
-	const effectiveTextMode: TrayTextMode = settings.trayTextMode ?? "percent";
+	const iconKind: "brand" | "meter" =
+		effectiveIconStyle === "brand_with_text" ? "brand" : "meter";
+	const effectiveTextMode: TrayTextMode =
+		effectiveIconStyle === "meter"
+			? "icon_only"
+			: (settings.trayTextMode ?? "percent");
 	const effectiveMergedSource: TrayMergedSource =
 		resolveEffectiveTrayMergedSource(settings);
 	const effectiveResetTimeStyle: TrayResetTimeStyle =
 		settings.trayResetTimeStyle ?? "countdown";
 
-	const textModeDisabled = effectiveIconStyle === "meter";
-	const showWindowLabelDisabled =
-		effectiveIconStyle === "meter" || effectiveTextMode === "icon_only";
+	const showWindowLabelDisabled = effectiveTextMode === "icon_only";
 	const mergedSourceDisabled = !mergeIcons;
 	const primaryProviderDisabled =
 		!mergeIcons ||
@@ -492,26 +497,22 @@ export function buildResidentTrayEntries({
 			label: t("settings.tray.iconStyle"),
 			description: t("settings.tray.iconStyleHint"),
 			keywords:
-				"tray menu bar style brand meter icon text readout 托盘 菜单栏 样式 品牌 双条 图标 文字",
+				"tray menu bar style brand meter icon progress bar 托盘 菜单栏 样式 图标 进度条",
 			control: (
 				<Select
-					value={effectiveIconStyle}
+					value={iconKind}
 					onValueChange={(value) => {
-						if (
-							value !== "brand_with_text" &&
-							value !== "meter" &&
-							value !== "meter_with_text"
-						) {
+						if (value !== "brand" && value !== "meter") {
 							return;
 						}
 						update({
-							trayIconStyle: value,
-							...(value !== "meter" && effectiveTextMode === "icon_only"
-								? { trayTextMode: "percent" as const }
-								: {}),
-							showTrayWindowTitle: value !== "meter",
-							trayDisplayMode:
-								value === "meter" ? "icon_only" : effectiveMergedSource,
+							trayIconStyle:
+								value === "brand"
+									? "brand_with_text"
+									: effectiveTextMode === "icon_only"
+										? "meter"
+										: "meter_with_text",
+							trayTextMode: effectiveTextMode,
 						});
 					}}
 				>
@@ -519,14 +520,11 @@ export function buildResidentTrayEntries({
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent align="end">
-						<SelectItem value="brand_with_text">
-							{t("settings.tray.styleBrandWithText")}
+						<SelectItem value="brand">
+							{t("settings.tray.styleBrand")}
 						</SelectItem>
 						<SelectItem value="meter">
 							{t("settings.tray.styleMeter")}
-						</SelectItem>
-						<SelectItem value="meter_with_text">
-							{t("settings.tray.styleMeterWithText")}
 						</SelectItem>
 					</SelectContent>
 				</Select>
@@ -538,14 +536,23 @@ export function buildResidentTrayEntries({
 			description: t("settings.tray.textModeHint"),
 			keywords:
 				"tray menu bar readout text percent reset time pace icon only 托盘 菜单栏 文字 百分比 重置 节奏 仅图标",
-			disabled: textModeDisabled,
 			control: (
 				<Select
 					value={effectiveTextMode}
-					disabled={textModeDisabled}
-					onValueChange={(value) =>
-						update({ trayTextMode: value as TrayTextMode })
-					}
+					onValueChange={(value) => {
+						const nextTextMode = value as TrayTextMode;
+						update({
+							trayTextMode: nextTextMode,
+							...(iconKind === "meter"
+								? {
+										trayIconStyle:
+											nextTextMode === "icon_only"
+												? "meter"
+												: "meter_with_text",
+									}
+								: {}),
+						});
+					}}
 				>
 					<SelectTrigger size="sm" className="w-[196px] text-[12px]">
 						<SelectValue />
@@ -593,8 +600,6 @@ export function buildResidentTrayEntries({
 						const source = value as TrayMergedSource;
 						update({
 							trayMergedSource: source,
-							trayDisplayMode:
-								effectiveIconStyle === "meter" ? "icon_only" : source,
 						});
 					}}
 				>

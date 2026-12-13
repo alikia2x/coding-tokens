@@ -1,8 +1,8 @@
-import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { zstdDecompressSync } from "node:zlib";
 import { openSafeReadonlyDatabase, tablesIn } from "../platform/sqlite";
+import type { SqliteDatabase as Database } from "../platform/sqlite-driver";
 import type {
 	HarnessName,
 	MessageQuote,

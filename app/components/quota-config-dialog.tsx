@@ -40,7 +40,8 @@ import {
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
 import { useT } from "~/lib/i18n";
-import { useUpdateQuotaConfig } from "~/lib/queries";
+import { useImportCodexBarHistory, useUpdateQuotaConfig } from "~/lib/queries";
+import { isMacOS } from "~/lib/use-app-shortcuts";
 import { QuotaBrandMark } from "./quota-brand-mark";
 import {
 	QUOTA_PROVIDER_META,
@@ -56,6 +57,40 @@ interface ProviderRowItem {
 	cfg: QuotaProviderConfig;
 }
 
+function CodexBarImport() {
+	const t = useT();
+	const mutation = useImportCodexBarHistory();
+	return (
+		<div className="flex items-center gap-3">
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				disabled={mutation.isPending}
+				onClick={() => mutation.mutate()}
+			>
+				{t("quotas.importCodexBar")}
+			</Button>
+			<span
+				role="status"
+				className={cn(
+					"text-xs",
+					mutation.isError ? "text-destructive" : "text-muted-foreground",
+				)}
+			>
+				{mutation.isPending
+					? t("quotas.popover.refreshing")
+					: mutation.isError
+						? t("quotas.importFailed")
+						: mutation.data
+							? mutation.data.inserted === 0 && mutation.data.duplicates > 0
+								? t("quotas.importUpToDate")
+								: t("quotas.imported", { count: mutation.data.inserted })
+							: null}
+			</span>
+		</div>
+	);
+}
 export function QuotaConfigDialog({
 	open,
 	onOpenChange,
@@ -525,6 +560,7 @@ export function QuotaConfigDialog({
 								</div>
 							)}
 						</ScrollArea>
+						{isMacOS() && <CodexBarImport />}
 					</TabsContent>
 
 					<TabsContent

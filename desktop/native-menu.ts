@@ -1,21 +1,25 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import path from "node:path";
+import { normalizeAppLocale } from "@shared/locale";
 import {
 	computeWindowPace,
+	isUnlimitedUnit,
 	PROVIDER_ACCENT_COLORS,
 	resolveWindowRemainingPercent,
 	selectMenuBarWindow,
 } from "@shared/quota-display";
-import type {
-	AppSettings,
-	QuotaProviderId,
-	QuotaStatusPayload,
+import {
+	type AppSettings,
+	QUOTA_PROVIDER_IDS,
+	type QuotaProviderId,
+	type QuotaStatusPayload,
 } from "@shared/types";
 import {
 	formatDurationSecondsLocalized,
 	formatExtraUsageValueLocalized,
 	formatQuotaPlanName,
 	formatResetCountdownLocalized,
+	formatResetLabelLocalized,
 	formatWindowAmountLocalized,
 	getQuotaSnapshotState,
 	getQuotaStateMeta,
@@ -23,11 +27,9 @@ import {
 	localizeQuotaWindowLabel,
 	sortQuotaSnapshots,
 	sortQuotaWindows,
-	type TranslateFn,
 } from "../app/components/quota-format";
-import { LOCALE_RESOURCES } from "../app/lib/locale-resources";
+import { createLocaleTranslator } from "../app/lib/locale-resources";
 import type { NativeStatusBar } from "./tray";
-import { formatTrayResetLabel, normalizeTrayLocale } from "./tray-locales";
 
 export function nativeMenuModel(
 	payload: QuotaStatusPayload | null,
@@ -35,11 +37,8 @@ export function nativeMenuModel(
 	visible: boolean,
 	now = Date.now(),
 ) {
-	const locale = normalizeTrayLocale(settings.locale);
-	const t: TranslateFn = (key, args) =>
-		LOCALE_RESOURCES[locale][key].replace(/{{(\w+)}}/g, (_, name) =>
-			String(args?.[name] ?? ""),
-		);
+	const locale = normalizeAppLocale(settings.locale);
+	const t = createLocaleTranslator(locale);
 	const disabled = new Set(
 		payload?.configs.filter((c) => !c.enabled).map((c) => c.providerId),
 	);
@@ -63,10 +62,10 @@ export function nativeMenuModel(
 			const rows = sortQuotaWindows(s.windows).map((w) => {
 				const fill = percent(resolveWindowRemainingPercent(w));
 				const pace = computeWindowPace(w, id, now);
-				const reset = formatTrayResetLabel(
+				const reset = formatResetLabelLocalized(
+					t,
 					w.resetsAt,
 					now,
-					locale,
 					settings.trayResetTimeStyle,
 				);
 				const amount = formatWindowAmountLocalized(t, w);
@@ -81,7 +80,7 @@ export function nativeMenuModel(
 					title: localizeQuotaWindowLabel(t, w),
 					value:
 						fill === null
-							? w.unit?.toLowerCase() === "unlimited"
+							? isUnlimitedUnit(w.unit)
 								? t("quotas.unlimited")
 								: (amount ?? "")
 							: t(used ? "quotas.percentUsed" : "quotas.percentLeft", {
@@ -120,7 +119,7 @@ export function nativeMenuModel(
 			const extra = s.extraUsage;
 			return {
 				id,
-				token: providerIds.indexOf(id) + 1,
+				token: QUOTA_PROVIDER_IDS.indexOf(id) + 1,
 				name: s.displayName,
 				plan: formatQuotaPlanName(s.planName) ?? "",
 				color: PROVIDER_ACCENT_COLORS[id],
@@ -186,8 +185,6 @@ export function nativeMenuModel(
 	};
 }
 
-const providerIds = Object.keys(PROVIDER_ACCENT_COLORS) as QuotaProviderId[];
-
 export function loadNativeMenu(
 	views: string,
 	dispatch: (command: number, provider: QuotaProviderId | null) => void,
@@ -205,24 +202,35 @@ export function loadNativeMenu(
 				value >= 0;
 				value = symbols.nextMenuEvent()
 			) {
-				dispatch(value % 100, providerIds[Math.floor(value / 100) - 1] ?? null);
+				dispatch(
+					value % 100,
+					QUOTA_PROVIDER_IDS[Math.floor(value / 100) - 1] ?? null,
+				);
 			}
 		}, 100);
+		let lastPayloadJson = "";
 		return {
 			sync(payload, settings, visible, items, choices) {
-				const data = Buffer.from(
-					`${JSON.stringify({
-						...nativeMenuModel(payload, settings, visible),
-						icons: path.join(views, "mainview/tray-providers"),
-						selected: settings.traySelectedProvider ?? null,
-						items,
-						choices,
-					})}\0`,
-				);
-				return symbols.syncStatusItems(ptr(data));
+				const json = JSON.stringify({
+					...nativeMenuModel(payload, settings, visible),
+					icons: path.join(views, "mainview/tray-providers"),
+					selected: settings.traySelectedProvider ?? null,
+					items,
+					choices,
+				});
+				if (json === lastPayloadJson) {
+					return true;
+				}
+				const data = Buffer.from(`${json}\0`);
+				const ok = symbols.syncStatusItems(ptr(data));
+				if (ok) {
+					lastPayloadJson = json;
+				}
+				return ok;
 			},
 			remove() {
 				clearInterval(events);
+				lastPayloadJson = "";
 				symbols.removeStatusItems();
 			},
 		};

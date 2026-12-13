@@ -12,6 +12,7 @@
 			"!.cottontail-tmp",
 			"!.hutch",
 			"!.cache",
+			"!.references",
 			"!artifacts",
 			"!build",
 			"!dist",

@@ -21,6 +21,7 @@ Coding Tokens is a local-first CLI, web dashboard, and Electrobun desktop app bu
 ### Scope, Multi-Item Prompts & Simplicity
 
 - Treat questions, reviews, and root-cause investigations as read-only until implementation is requested.
+- When referencing how an upstream open-source tool works (such as CodexBar, Codex, Gemini CLI, or OpenCode), always clone/update its source into `.references/<name>` via `bun scripts/sync-reference.ts <name>` and read the actual source code (load `.agents/skills/upstream-source-research/SKILL.md`). Never guess from compiled `.app` bundles or web summaries.
 - When a user request contains multiple items or quotes earlier messages, track and verify every single item before concluding. Never drop earlier requirements to address only the latest line.
 - Extend existing UI controls, CLI flags, and abstractions before introducing new surfaces or parallel code paths. Keep functions focused, shallowly nested, and free of duplicated logic.
 
@@ -47,6 +48,7 @@ Activate the relevant skill before starting domain work:
 - `release-and-packaging`: Step-by-step SOP for icons, version bumps, tagging, signing/notarization, and CI monitoring.
 - `response-style`: Communication tone, abstraction level, and formatting calibration.
 - `improve-instructions`: Refining `AGENTS.md` and skills from session feedback.
+- `upstream-source-research`: Cloning and reading upstream open-source repositories under `.references/` via `scripts/sync-reference.ts`.
 
 ## Security & Communication
 

@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { HarnessName, SourceStateRow, UsageRecord } from "@shared/types";
@@ -6,13 +5,17 @@ import {
 	defaultPlatformPathService,
 	type PlatformPathService,
 } from "../../src/platform/paths";
+import {
+	openSqliteDatabase,
+	type SqliteDatabase,
+} from "../../src/platform/sqlite-driver";
 import type { SessionDiscoveryItem } from "../../src/providers/types";
 import type { SessionMeta, SessionSource } from "./catalog";
 import { sessionKey } from "./totals";
 
 export type { SourceStateRow };
 
-export type StoreDatabase = Database;
+export type StoreDatabase = SqliteDatabase;
 
 export interface DatabasePathOptions {
 	dbPath?: string;
@@ -40,7 +43,7 @@ export function resolveDatabasePath(
 interface Migration {
 	version: number;
 	name: string;
-	up: (db: Database) => void;
+	up: (db: SqliteDatabase) => void;
 }
 
 const MIGRATIONS: Migration[] = [
@@ -346,7 +349,7 @@ const MIGRATIONS: Migration[] = [
 	},
 ];
 
-export function runMigrations(db: Database): void {
+export function runMigrations(db: SqliteDatabase): void {
 	const currentVersion =
 		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
 			?.user_version ?? 0;
@@ -363,7 +366,7 @@ export function runMigrations(db: Database): void {
 
 const initializedDbPaths = new Set<string>();
 
-function ensureUsageRecordColumns(db: Database): void {
+function ensureUsageRecordColumns(db: SqliteDatabase): void {
 	const cols = new Set(
 		db
 			.query<{ name: string }, []>("PRAGMA table_info(usage_records)")
@@ -413,7 +416,7 @@ export function openStoreDatabase(dbPath: string): StoreDatabase {
 	if (!existed) {
 		mkdirSync(path.dirname(resolvedPath), { recursive: true });
 	}
-	const db = new Database(resolvedPath, { create: true });
+	const db = openSqliteDatabase(resolvedPath);
 	db.exec("PRAGMA busy_timeout = 5000;");
 	db.exec("PRAGMA synchronous = NORMAL;");
 	db.exec("PRAGMA cache_size = -65536;");
@@ -746,33 +749,6 @@ export function readSessionFileStamps(
 		}));
 }
 
-export function replaceSessionFileStamps(
-	db: StoreDatabase,
-	harness: HarnessName,
-	items: readonly SessionDiscoveryItem[],
-): void {
-	const remove = db.prepare(
-		"DELETE FROM session_file_stamps WHERE harness = ?",
-	);
-	const insert = db.prepare(
-		`INSERT OR REPLACE INTO session_file_stamps
-			(harness, session_id, file_path, mtime_ms, size_bytes)
-		VALUES (?, ?, ?, ?, ?)`,
-	);
-	db.transaction(() => {
-		remove.run(harness);
-		for (const item of items) {
-			insert.run(
-				harness,
-				item.sessionId,
-				item.filePath,
-				item.mtimeMs,
-				item.sizeBytes,
-			);
-		}
-	})();
-}
-
 export function readCatalogMap(db: StoreDatabase): Map<string, SessionMeta> {
 	const rows = db
 		.query<
@@ -1088,23 +1064,6 @@ export function finalizeHarnessSyncState(
 		catalogEntries: new Map(),
 		state: options.state,
 	});
-}
-
-export function upsertHarnessSessionDelta(
-	db: StoreDatabase,
-	harness: HarnessName,
-	options: {
-		changedSessionIds: ReadonlySet<string>;
-		removedSessionIds: ReadonlySet<string>;
-		records: readonly UsageRecord[];
-		messages: ReadonlyMap<string, number>;
-		texts: ReadonlyMap<string, string>;
-		discoveredItems: readonly SessionDiscoveryItem[];
-		catalogEntries: ReadonlyMap<string, SessionMeta>;
-		state: SourceStateRow;
-	},
-): void {
-	applySessionDeltaTransaction(db, harness, options);
 }
 
 export function replaceHarnessAll(

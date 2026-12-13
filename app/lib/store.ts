@@ -14,10 +14,16 @@ import type {
 import {
 	normalizeQuotaFilterTab,
 	type QuotaFilterTab,
-	type QuotaHistoryRange,
 } from "~/components/quota-format";
 
-export type { QuotaFilterTab, QuotaHistoryRange };
+export type { QuotaFilterTab };
+
+// A null end follows the latest time while retaining the zoom level.
+export interface QuotaViewport {
+	span: number;
+	end: number | null;
+	earliest: number;
+}
 
 export type SessionSortKey =
 	| "recent"
@@ -107,8 +113,9 @@ export interface ModelsSlice {
 
 export interface QuotasSlice {
 	filter: QuotaFilterTab;
+	quotaViewport: QuotaViewport | null;
+	focusedQuotaSeries: string | null;
 	historyProvider: QuotaProviderId | "all";
-	historyRange: QuotaHistoryRange;
 }
 
 export interface HarnessesSlice {
@@ -234,8 +241,9 @@ export interface AppState {
 	}) => void;
 	toggleHarnessOpen: (harness: string) => void;
 	setQuotasFilter: (filter: QuotaFilterTab) => void;
+	setQuotaViewport: (view: QuotaViewport | null) => void;
+	setFocusedQuotaSeries: (key: string | null) => void;
 	setQuotasHistoryProvider: (provider: QuotaProviderId | "all") => void;
-	setQuotasHistoryRange: (range: QuotaHistoryRange) => void;
 	setSessionTurnLimit: (sessionKey: string, limit: number) => void;
 	toggleSessionFilter: (key: keyof SessionDetailFilters) => void;
 	setSessionFilter: (key: keyof SessionDetailFilters, value: boolean) => void;
@@ -316,7 +324,8 @@ const DEFAULT_HARNESSES: HarnessesSlice = {
 const DEFAULT_QUOTAS: QuotasSlice = {
 	filter: "all",
 	historyProvider: "all",
-	historyRange: "7d",
+	quotaViewport: null,
+	focusedQuotaSeries: null,
 };
 
 const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
@@ -542,14 +551,19 @@ export const useAppStore = create<AppState>((set) => ({
 			},
 		})),
 
+	setQuotaViewport: (quotaViewport) =>
+		set((state) => ({ quotasPage: { ...state.quotasPage, quotaViewport } })),
+	setFocusedQuotaSeries: (focusedQuotaSeries) =>
+		set((state) => ({
+			quotasPage: { ...state.quotasPage, focusedQuotaSeries },
+		})),
 	setQuotasHistoryProvider: (historyProvider) =>
 		set((state) => ({
-			quotasPage: { ...state.quotasPage, historyProvider },
-		})),
-
-	setQuotasHistoryRange: (historyRange) =>
-		set((state) => ({
-			quotasPage: { ...state.quotasPage, historyRange },
+			quotasPage: {
+				...state.quotasPage,
+				historyProvider,
+				focusedQuotaSeries: null,
+			},
 		})),
 
 	setSessionTurnLimit: (sessionKey, limit) =>

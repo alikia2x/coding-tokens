@@ -552,8 +552,7 @@ export function scoreSessionQuery(
 				score += 220;
 			} else if (
 				idTarget.length >= 6 &&
-				(sessionId.startsWith(idTarget) ||
-					(sessionKey && sessionKey.startsWith(idTarget)))
+				(sessionId.startsWith(idTarget) || sessionKey?.startsWith(idTarget))
 			) {
 				score += 120;
 			} else if (idTarget.length >= 6 && sessionId.includes(idTarget)) {
@@ -733,19 +732,10 @@ export function isSessionIdMatch(
 	const id = session.sessionId.toLowerCase();
 	const key = session.key?.toLowerCase() ?? "";
 	if (id === target || (key && key === target)) return true;
-	if (
-		target.length >= 6 &&
-		(id.includes(target) || (key && key.includes(target)))
-	) {
+	if (target.length >= 6 && (id.includes(target) || key?.includes(target))) {
 		return true;
 	}
 	return false;
-}
-
-export function highlightTerms(query: ParsedSearch): string[] {
-	return [...new Set(query.terms.filter((term) => term.length > 0))].sort(
-		(left, right) => right.length - left.length,
-	);
 }
 
 export function escapeRegExp(value: string): string {

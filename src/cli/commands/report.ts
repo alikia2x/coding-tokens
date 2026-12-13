@@ -230,7 +230,7 @@ export async function runReportCommand(args: string[]): Promise<void> {
 						available: false,
 						records: [],
 						warnings: [`Failed reading usage for ${harness}: ${String(err)}`],
-						messages: new Map(),
+						messages: new Map<string, number>(),
 					});
 				}
 			}
@@ -262,7 +262,7 @@ export async function runReportCommand(args: string[]): Promise<void> {
 						available: src?.available ?? false,
 						records: byHarness.get(harness) ?? [],
 						warnings: src?.warnings ?? [],
-						messages: new Map(),
+						messages: new Map<string, number>(),
 					};
 				});
 				warnings = s.warningList();

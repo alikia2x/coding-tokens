@@ -1,5 +1,21 @@
-import type { StoreDatabase } from "../../server/data/database";
-import { readSetting, writeSetting } from "../../server/data/database";
+import type { SqliteDatabase } from "../platform/sqlite-driver";
+
+function readSetting(db: SqliteDatabase, key: string): string | null {
+	const row = db
+		.query<{ value: string }, [string]>(
+			"SELECT value FROM settings WHERE key = ?",
+		)
+		.get(key);
+	return row?.value ?? null;
+}
+
+function writeSetting(db: SqliteDatabase, key: string, value: string): void {
+	db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
+		key,
+		value,
+	);
+}
+
 import { normalizeModelName } from "../../shared/models";
 import {
 	type CustomModelPriceRule,
@@ -666,7 +682,7 @@ export class PricingCatalogManager {
 		updated: boolean;
 	}> | null = null;
 
-	loadLocalState(db: StoreDatabase): void {
+	loadLocalState(db: SqliteDatabase): void {
 		const rawSettings = readSetting(db, PRICING_SETTINGS_KEY);
 		if (rawSettings) {
 			try {
@@ -728,7 +744,7 @@ export class PricingCatalogManager {
 		return this.fetching;
 	}
 
-	saveSettings(db: StoreDatabase, next: PricingSettings): PricingSettings {
+	saveSettings(db: SqliteDatabase, next: PricingSettings): PricingSettings {
 		this.settings = normalizePricingSettings(next);
 		writeSetting(db, PRICING_SETTINGS_KEY, JSON.stringify(this.settings));
 		return this.getSettings();
@@ -805,7 +821,7 @@ export class PricingCatalogManager {
 		return this.inFlight;
 	}
 
-	writeHistory(db: StoreDatabase, history: PricingFetchAttempt[]): void {
+	writeHistory(db: SqliteDatabase, history: PricingFetchAttempt[]): void {
 		writeSetting(db, PRICING_HISTORY_KEY, JSON.stringify(history));
 	}
 

@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService, readPathEnv } from "../../platform/paths";
@@ -184,8 +185,7 @@ export async function discoverGooseSessions(
 	for (const jsonlPath of legacyFiles) {
 		try {
 			const stat = statSync(jsonlPath);
-			const content = Bun.file(jsonlPath);
-			const text = await content.text();
+			const text = await readFile(jsonlPath, "utf8");
 			const rows = parseJsonl(text);
 
 			for (const raw of rows) {

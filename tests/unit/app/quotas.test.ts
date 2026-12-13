@@ -26,7 +26,9 @@ import {
 	localizeQuotaWindowLabel,
 	normalizeQuotaFilterTab,
 	QUOTA_PROVIDER_META,
-	resolveHistoryTimeRange,
+	quotaChartRows,
+	quotaHistoryBounds,
+	quotaHistoryTicks,
 	sanitizeDiagnosticDetail,
 	sortQuotaSnapshots,
 	sortQuotaWindows,
@@ -151,21 +153,21 @@ describe("quota-format helpers", () => {
 		expect(
 			localizeQuotaWindowLabel(
 				tZh,
-				makeWindow({ id: "ag_gemini_5h", label: "Gemini (5h)" }),
+				makeWindow({ id: "ag_gemini_5h", label: "Gemini 5-hour" }),
 			),
 		).toBe("Gemini 5 小时");
 		expect(
 			localizeQuotaWindowLabel(
 				tZh,
-				makeWindow({ id: "ag_claude_wk", label: "Claude & GPT (Weekly)" }),
+				makeWindow({ id: "ag_claude_wk", label: "Claude/GPT weekly" }),
 			),
-		).toBe("Claude 与 GPT 每周");
+		).toBe("Claude/GPT 每周");
 		expect(
 			localizeQuotaWindowLabel(
 				tEn,
 				makeWindow({ id: "ag_claude_wk", label: "Claude & GPT (Weekly)" }),
 			),
-		).toBe("Claude & GPT (Weekly)");
+		).toBe("Claude/GPT (Weekly)");
 	});
 
 	test("localizeQuotaUnit, localizeExtraUsageLabel, and formatQuotaPlanName normalize raw backend values", () => {
@@ -545,18 +547,39 @@ describe("quota-format helpers", () => {
 		expect(formatExtraUsageValueLocalized(tEn, unlimitedExtra)).toBe(
 			"Unlimited",
 		);
-
-		const now = 1_750_000_000_000;
-		expect(
-			resolveHistoryTimeRange("24h", now).until -
-				resolveHistoryTimeRange("24h", now).from,
-		).toBe(24 * 3_600_000);
-		expect(
-			resolveHistoryTimeRange("90d", now).until -
-				resolveHistoryTimeRange("90d", now).from,
-		).toBe(90 * 24 * 3_600_000);
 	});
-
+	test("asynchronous polls preserve steps without bridging missing hours", () => {
+		const result = quotaChartRows(
+			[
+				{ capturedAt: 0, a: 80 },
+				{ capturedAt: 4000, b: 50 },
+				{ capturedAt: 5000, a: 60 },
+				{ capturedAt: 7200000, a: 30 },
+			],
+			["a", "b"],
+		);
+		expect(result.map((row) => row.a)).toEqual([80, 80, 60, undefined, 30]);
+		expect(result.map((row) => row.b)).toEqual([
+			undefined,
+			50,
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+	test("quota history uses local midnight ticks and excludes the next day", () => {
+		const from = new Date(2026, 6, 12, 0).getTime();
+		const until = new Date(2026, 6, 19, 0).getTime();
+		const now = until + 60000;
+		expect(quotaHistoryBounds({ key: "custom", from, until }, now)).toEqual({
+			from,
+			until: until - 1,
+		});
+		expect(quotaHistoryBounds({ key: "7d", from, until }, now).until).toBe(now);
+		expect(quotaHistoryTicks(from, until - 1)).toEqual(
+			Array.from({ length: 7 }, (_, i) => new Date(2026, 6, 12 + i).getTime()),
+		);
+	});
 	test("sanitizeDiagnosticDetail strips forbidden punctuation and formats cleanly", () => {
 		expect(sanitizeDiagnosticDetail(null, null)).toBeNull();
 		expect(

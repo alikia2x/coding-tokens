@@ -1,0 +1,406 @@
+import type {
+	HarnessName,
+	QuotaCapacityObservation,
+	QuotaProviderConfig,
+	QuotaProviderId,
+	QuotaProviderSnapshot,
+	QuotaProviderValueReport,
+	QuotaValuePayload,
+} from "@shared/types";
+import {
+	buildProviderValueReport,
+	extractProviderObservations,
+	mergeCapacityObservations,
+	type UsageCorrelationRecord,
+} from "../../src/quotas/value";
+import type { StoreDatabase } from "./database";
+import { readQuotaHistory } from "./quota-db";
+
+const DAY_MS = 86_400_000;
+const RESET_BUCKET_MS = 5 * 60_000;
+const DEFAULT_PERIOD_DAYS = 30;
+const DEFAULT_HISTORY_DAYS = 90;
+
+const ensuredCapacityTable = new WeakSet<StoreDatabase>();
+
+function ensureQuotaCapacityTable(db: StoreDatabase): void {
+	if (ensuredCapacityTable.has(db)) {
+		return;
+	}
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+			provider_id TEXT NOT NULL,
+			account_key TEXT NOT NULL,
+			window_id TEXT NOT NULL,
+			resets_at_bucket INTEGER NOT NULL,
+			resets_at INTEGER NOT NULL,
+			window_label TEXT NOT NULL,
+			window_minutes INTEGER NOT NULL,
+			pool_key TEXT NOT NULL,
+			cycle_start_ms INTEGER NOT NULL,
+			cycle_end_ms INTEGER NOT NULL,
+			start_percent REAL NOT NULL,
+			end_percent REAL NOT NULL,
+			delta_percent REAL NOT NULL,
+			usage_usd REAL NOT NULL,
+			tokens INTEGER NOT NULL,
+			requests INTEGER NOT NULL,
+			sessions INTEGER NOT NULL,
+			priced_record_ratio REAL NOT NULL,
+			implied_capacity_usd REAL NOT NULL,
+			implied_capacity_tokens REAL NOT NULL,
+			implied_capacity_requests REAL NOT NULL,
+			implied_capacity_sessions REAL NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+		);
+		CREATE INDEX IF NOT EXISTS idx_quota_capacity_provider_time
+			ON quota_capacity_observations (provider_id, account_key, cycle_end_ms);
+	`);
+	ensuredCapacityTable.add(db);
+}
+
+interface PersistedObservationRow {
+	window_id: string;
+	window_label: string;
+	window_minutes: number;
+	pool_key: string;
+	cycle_start_ms: number;
+	cycle_end_ms: number;
+	resets_at: number;
+	start_percent: number;
+	end_percent: number;
+	delta_percent: number;
+	usage_usd: number;
+	tokens: number;
+	requests: number;
+	sessions: number;
+	priced_record_ratio: number;
+	implied_capacity_usd: number;
+	implied_capacity_tokens: number;
+	implied_capacity_requests: number;
+	implied_capacity_sessions: number;
+}
+
+function readPersistedObservations(
+	db: StoreDatabase,
+	providerId: QuotaProviderId,
+	accountKey: string,
+	fromMs: number,
+): QuotaCapacityObservation[] {
+	try {
+		const rows = db
+			.query<PersistedObservationRow, [string, string, number]>(
+				`SELECT window_id, window_label, window_minutes, pool_key,
+					cycle_start_ms, cycle_end_ms, resets_at,
+					start_percent, end_percent, delta_percent,
+					usage_usd, tokens, requests, sessions, priced_record_ratio,
+					implied_capacity_usd, implied_capacity_tokens,
+					implied_capacity_requests, implied_capacity_sessions
+				FROM quota_capacity_observations
+				WHERE provider_id = ? AND account_key = ? AND cycle_end_ms >= ?
+				ORDER BY cycle_end_ms ASC`,
+			)
+			.all(providerId, accountKey, fromMs);
+		return rows.map((row) => ({
+			windowId: row.window_id,
+			windowLabel: row.window_label,
+			windowMinutes: row.window_minutes,
+			poolKey: row.pool_key,
+			cycleStartMs: row.cycle_start_ms,
+			cycleEndMs: row.cycle_end_ms,
+			resetsAt: row.resets_at,
+			startPercent: row.start_percent,
+			endPercent: row.end_percent,
+			deltaPercent: row.delta_percent,
+			usageUsd: row.usage_usd,
+			tokens: row.tokens,
+			requests: row.requests,
+			sessions: row.sessions,
+			pricedRecordRatio: row.priced_record_ratio,
+			impliedCapacityUsd: row.implied_capacity_usd,
+			impliedCapacityTokens: row.implied_capacity_tokens,
+			impliedCapacityRequests: row.implied_capacity_requests,
+			impliedCapacitySessions: row.implied_capacity_sessions,
+		}));
+	} catch {
+		return [];
+	}
+}
+
+function persistObservations(
+	db: StoreDatabase,
+	providerId: QuotaProviderId,
+	accountKey: string,
+	observations: readonly QuotaCapacityObservation[],
+	nowMs: number,
+): void {
+	if (observations.length === 0) return;
+	try {
+		const upsert = db.prepare(
+			`INSERT INTO quota_capacity_observations (
+				provider_id, account_key, window_id, resets_at_bucket, resets_at,
+				window_label, window_minutes, pool_key,
+				cycle_start_ms, cycle_end_ms, start_percent, end_percent, delta_percent,
+				usage_usd, tokens, requests, sessions, priced_record_ratio,
+				implied_capacity_usd, implied_capacity_tokens,
+				implied_capacity_requests, implied_capacity_sessions, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (provider_id, account_key, window_id, resets_at_bucket)
+			DO UPDATE SET
+				resets_at = excluded.resets_at,
+				window_label = excluded.window_label,
+				window_minutes = excluded.window_minutes,
+				pool_key = excluded.pool_key,
+				cycle_start_ms = excluded.cycle_start_ms,
+				cycle_end_ms = excluded.cycle_end_ms,
+				start_percent = excluded.start_percent,
+				end_percent = excluded.end_percent,
+				delta_percent = excluded.delta_percent,
+				usage_usd = excluded.usage_usd,
+				tokens = excluded.tokens,
+				requests = excluded.requests,
+				sessions = excluded.sessions,
+				priced_record_ratio = excluded.priced_record_ratio,
+				implied_capacity_usd = excluded.implied_capacity_usd,
+				implied_capacity_tokens = excluded.implied_capacity_tokens,
+				implied_capacity_requests = excluded.implied_capacity_requests,
+				implied_capacity_sessions = excluded.implied_capacity_sessions,
+				updated_at = excluded.updated_at
+			WHERE excluded.delta_percent >= quota_capacity_observations.delta_percent
+				OR excluded.cycle_end_ms > quota_capacity_observations.cycle_end_ms`,
+		);
+		db.transaction(() => {
+			for (const obs of observations) {
+				const bucket = Math.round(obs.resetsAt / RESET_BUCKET_MS);
+				upsert.run(
+					providerId,
+					accountKey,
+					obs.windowId,
+					bucket,
+					obs.resetsAt,
+					obs.windowLabel,
+					obs.windowMinutes,
+					obs.poolKey,
+					obs.cycleStartMs,
+					obs.cycleEndMs,
+					obs.startPercent,
+					obs.endPercent,
+					obs.deltaPercent,
+					obs.usageUsd,
+					obs.tokens,
+					obs.requests,
+					obs.sessions,
+					obs.pricedRecordRatio,
+					obs.impliedCapacityUsd,
+					obs.impliedCapacityTokens,
+					obs.impliedCapacityRequests,
+					obs.impliedCapacitySessions,
+					nowMs,
+				);
+			}
+		})();
+	} catch {
+		// Ignore persistence errors on read-only connections.
+	}
+}
+
+interface UsageRow {
+	timestamp: number;
+	model: string;
+	session_id: string;
+	cost_usd: number | null;
+	input_tokens: number;
+	output_tokens: number;
+	cache_read_tokens: number;
+	cache_write_tokens: number;
+}
+
+function readHarnessUsageRecords(
+	db: StoreDatabase,
+	harnessId: HarnessName,
+	fromMs: number,
+	untilMs: number,
+): UsageCorrelationRecord[] {
+	const rows = db
+		.query<UsageRow, [string, number, number]>(
+			`SELECT timestamp, model, session_id, cost_usd,
+				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+			FROM usage_records
+			WHERE harness = ? AND timestamp IS NOT NULL AND timestamp >= ? AND timestamp <= ?
+			ORDER BY timestamp ASC`,
+		)
+		.all(harnessId, fromMs, untilMs);
+
+	return rows.map((row) => {
+		const cost =
+			typeof row.cost_usd === "number" && Number.isFinite(row.cost_usd)
+				? row.cost_usd
+				: 0;
+		const tokens =
+			(row.input_tokens || 0) +
+			(row.output_tokens || 0) +
+			(row.cache_read_tokens || 0) +
+			(row.cache_write_tokens || 0);
+		return {
+			timestamp: row.timestamp,
+			model: row.model || "",
+			sessionId: row.session_id || "",
+			costUsd: cost,
+			hasPrice:
+				row.cost_usd !== null && Number.isFinite(row.cost_usd) && cost > 0,
+			tokens,
+		};
+	});
+}
+
+export interface ComputeQuotaValueOptions {
+	providerId?: QuotaProviderId;
+	periodDays?: number;
+	historyDays?: number;
+	nowMs?: number;
+}
+
+export function computeQuotaValuePayload(
+	db: StoreDatabase,
+	snapshots: readonly QuotaProviderSnapshot[],
+	configs: readonly QuotaProviderConfig[],
+	options: ComputeQuotaValueOptions = {},
+): QuotaValuePayload {
+	const nowMs = options.nowMs ?? Date.now();
+	const periodDays = Math.max(
+		1,
+		Math.min(365, Math.round(options.periodDays ?? DEFAULT_PERIOD_DAYS)),
+	);
+	const historyDays = Math.max(
+		periodDays,
+		Math.min(365, Math.round(options.historyDays ?? DEFAULT_HISTORY_DAYS)),
+	);
+	const periodFromMs = nowMs - periodDays * DAY_MS;
+	const historyFromMs = nowMs - historyDays * DAY_MS;
+
+	try {
+		ensureQuotaCapacityTable(db);
+	} catch {
+		// Read-only DB: skip table creation.
+	}
+
+	const configMap = new Map(configs.map((cfg) => [cfg.providerId, cfg]));
+	const usageCache = new Map<HarnessName, UsageCorrelationRecord[]>();
+
+	const reports: QuotaProviderValueReport[] = [];
+
+	for (const snap of snapshots) {
+		if (options.providerId && snap.providerId !== options.providerId) {
+			continue;
+		}
+		const cfg = configMap.get(snap.providerId);
+		if (cfg?.enabled === false) {
+			continue;
+		}
+		if (!snap.harnessId) {
+			continue;
+		}
+
+		let sortedUsage = usageCache.get(snap.harnessId);
+		if (!sortedUsage) {
+			sortedUsage = readHarnessUsageRecords(
+				db,
+				snap.harnessId,
+				historyFromMs,
+				nowMs,
+			);
+			usageCache.set(snap.harnessId, sortedUsage);
+		}
+
+		// Compute trailing periodDays actual usage.
+		let actualUsageUsd = 0;
+		let actualTokens = 0;
+		let actualRequests = 0;
+		const actualSessions = new Set<string>();
+		for (let i = sortedUsage.length - 1; i >= 0; i--) {
+			const rec = sortedUsage[i];
+			if (!rec || rec.timestamp < periodFromMs) break;
+			actualUsageUsd += rec.costUsd;
+			actualTokens += rec.tokens;
+			actualRequests += 1;
+			if (rec.sessionId) actualSessions.add(rec.sessionId);
+		}
+
+		const historySeries = readQuotaHistory(db, {
+			includeImports: true,
+			providerId: snap.providerId,
+			accountKey: snap.accountKey || undefined,
+			from: historyFromMs,
+			until: nowMs + 60_000,
+		});
+
+		const computedObs = extractProviderObservations({
+			snapshot: snap,
+			seriesList: historySeries,
+			sortedUsage,
+		});
+
+		const persistedObs = readPersistedObservations(
+			db,
+			snap.providerId,
+			snap.accountKey,
+			historyFromMs,
+		);
+		const mergedObs = mergeCapacityObservations(persistedObs, computedObs);
+
+		if (computedObs.length > 0) {
+			persistObservations(
+				db,
+				snap.providerId,
+				snap.accountKey,
+				computedObs,
+				nowMs,
+			);
+		}
+
+		// Skip completely undetected providers with neither windows, observations, nor recent usage.
+		const hasActivity =
+			snap.windows.length > 0 || mergedObs.length > 0 || actualRequests > 0;
+		if (!hasActivity) {
+			continue;
+		}
+
+		reports.push(
+			buildProviderValueReport({
+				providerId: snap.providerId,
+				accountKey: snap.accountKey,
+				displayName: snap.displayName,
+				harnessId: snap.harnessId,
+				planName: snap.planName,
+				userMonthlyPriceUsd: cfg?.monthlyPriceUsd,
+				currentWindows: snap.windows,
+				observations: mergedObs,
+				actualPeriodDays: periodDays,
+				actualUsageUsd,
+				actualTokens,
+				actualRequests,
+				actualSessions: actualSessions.size,
+			}),
+		);
+	}
+
+	reports.sort((a, b) => {
+		const aScore =
+			(a.totalObservations > 0 ? 2 : 0) + (a.planMultiplier !== null ? 1 : 0);
+		const bScore =
+			(b.totalObservations > 0 ? 2 : 0) + (b.planMultiplier !== null ? 1 : 0);
+		if (aScore !== bScore) return bScore - aScore;
+		if (a.actualUsageUsd !== b.actualUsageUsd) {
+			return b.actualUsageUsd - a.actualUsageUsd;
+		}
+		return a.displayName.localeCompare(b.displayName);
+	});
+
+	return {
+		generatedAt: nowMs,
+		periodDays,
+		historyDays,
+		providers: reports,
+	};
+}

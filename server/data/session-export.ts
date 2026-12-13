@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -159,14 +160,17 @@ async function runSingleWorkerShard(
 		pathTemplate: options.pathTemplate,
 	};
 
-	const proc = Bun.spawn(resolveWorkerCommand("export-worker.ts"), {
+	const cmd = resolveWorkerCommand("export-worker.ts");
+	const [command, ...cmdArgs] = cmd;
+	if (!command) {
+		throw new Error("Worker command is empty");
+	}
+	const proc = spawn(command, cmdArgs, {
 		env: {
 			...process.env,
 			CODING_TOKENS_WORKER: "batch-export",
 		},
-		stdin: new TextEncoder().encode(JSON.stringify(payload)),
-		stdout: "pipe",
-		stderr: "pipe",
+		stdio: ["pipe", "pipe", "pipe"],
 	});
 
 	let stalled = false;
@@ -193,11 +197,6 @@ async function runSingleWorkerShard(
 	};
 	options.signal?.addEventListener("abort", killWorker, { once: true });
 
-	const reader = proc.stdout.getReader();
-	const stderrPromise =
-		proc.stderr && typeof proc.stderr !== "number"
-			? new Response(proc.stderr).text().catch(() => "")
-			: Promise.resolve("");
 	const decoder = new TextDecoder();
 	let buffer = "";
 
@@ -218,34 +217,85 @@ async function runSingleWorkerShard(
 		options.onItemSettled(event.currentTitle);
 	};
 
-	try {
-		while (true) {
+	const exitCode = await new Promise<number>((resolve, reject) => {
+		let settled = false;
+		const cleanup = () => {
+			if (watchdog) {
+				clearTimeout(watchdog);
+				watchdog = null;
+			}
+			options.signal?.removeEventListener("abort", killWorker);
+		};
+
+		proc.stdout?.on("data", (chunk: Buffer | string) => {
 			if (options.signal?.aborted) {
 				killWorker();
-				throw new DOMException("Export cancelled", "AbortError");
+				if (!settled) {
+					settled = true;
+					cleanup();
+					reject(new DOMException("Export cancelled", "AbortError"));
+				}
+				return;
 			}
-			const { done, value } = await reader.read();
-			if (done) break;
-			buffer += decoder.decode(value, { stream: true });
+			const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+			buffer += decoder.decode(bytes, { stream: true });
 			let nl = buffer.indexOf("\n");
 			while (nl !== -1) {
 				const line = buffer.slice(0, nl);
 				buffer = buffer.slice(nl + 1);
-				processLine(line);
+				try {
+					processLine(line);
+				} catch (err) {
+					killWorker();
+					if (!settled) {
+						settled = true;
+						cleanup();
+						reject(err);
+					}
+					return;
+				}
 				nl = buffer.indexOf("\n");
 			}
-		}
-		const tail = (buffer + decoder.decode()).trim();
-		if (tail) processLine(tail);
-	} finally {
-		if (watchdog) clearTimeout(watchdog);
-		options.signal?.removeEventListener("abort", killWorker);
-	}
+		});
 
-	const [exitCode] = await Promise.all([proc.exited, stderrPromise]);
-	if (options.signal?.aborted) {
-		throw new DOMException("Export cancelled", "AbortError");
-	}
+		proc.stderr?.on("data", () => {
+			// Drain stderr so child process never blocks on full pipe.
+		});
+
+		proc.on("error", () => {
+			cleanup();
+			if (!settled) {
+				settled = true;
+				resolve(1);
+			}
+		});
+
+		proc.on("close", (code) => {
+			cleanup();
+			if (settled) return;
+			if (options.signal?.aborted) {
+				settled = true;
+				reject(new DOMException("Export cancelled", "AbortError"));
+				return;
+			}
+			try {
+				const tail = (buffer + decoder.decode()).trim();
+				if (tail) processLine(tail);
+				settled = true;
+				resolve(code ?? 1);
+			} catch (err) {
+				settled = true;
+				reject(err);
+			}
+		});
+
+		if (proc.stdin) {
+			proc.stdin.on("error", () => {
+				// Ignore broken pipe if worker exits early.
+			});
+			proc.stdin.end(JSON.stringify(payload));
+		}
+	});
 
 	const unfinished = items.filter((item) => !settledKeys.has(item.key));
 	return {

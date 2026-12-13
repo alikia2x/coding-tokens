@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import type {
@@ -129,43 +130,79 @@ export const defaultExecFn: ExecFn = async (
 			}
 		}
 		mergedEnv.PATH = buildAugmentedPath(mergedEnv.PATH);
-		const proc = Bun.spawn([command, ...args], {
-			stdin:
-				options.stdin !== undefined
-					? new TextEncoder().encode(options.stdin)
-					: "ignore",
-			stdout: "pipe",
-			stderr: "pipe",
-			env: mergedEnv,
-		});
+		return await new Promise<ExecResult>((resolve) => {
+			const child = spawn(command, args, {
+				stdio: [
+					options.stdin !== undefined ? "pipe" : "ignore",
+					"pipe",
+					"pipe",
+				],
+				env: mergedEnv,
+			});
 
-		let timer: ReturnType<typeof setTimeout> | null = null;
-		const timeoutPromise = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => {
+			const stdoutChunks: Buffer[] = [];
+			const stderrChunks: Buffer[] = [];
+			let settled = false;
+			let timedOut = false;
+
+			const timer = setTimeout(() => {
+				timedOut = true;
 				try {
-					proc.kill();
+					child.kill();
 				} catch {
 					// Ignore kill error if already exited
 				}
-				reject(new Error(`Command ${command} timed out after ${timeoutMs}ms`));
+				if (!settled) {
+					settled = true;
+					resolve({
+						stdout: "",
+						stderr: `Command ${command} timed out after ${timeoutMs}ms`,
+						exitCode: 127,
+					});
+				}
 			}, timeoutMs);
-		});
 
-		try {
-			const [stdout, stderr, exitCode] = await Promise.race([
-				Promise.all([
-					new Response(proc.stdout).text(),
-					new Response(proc.stderr).text(),
-					proc.exited,
-				]),
-				timeoutPromise,
-			]);
-			return { stdout, stderr, exitCode };
-		} finally {
-			if (timer !== null) {
+			child.stdout?.on("data", (chunk: Buffer | string) => {
+				stdoutChunks.push(
+					typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+				);
+			});
+			child.stderr?.on("data", (chunk: Buffer | string) => {
+				stderrChunks.push(
+					typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+				);
+			});
+
+			child.on("error", (err) => {
 				clearTimeout(timer);
+				if (!settled) {
+					settled = true;
+					resolve({
+						stdout: "",
+						stderr: err instanceof Error ? err.message : String(err),
+						exitCode: 127,
+					});
+				}
+			});
+
+			child.on("close", (code) => {
+				clearTimeout(timer);
+				if (settled || timedOut) return;
+				settled = true;
+				resolve({
+					stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+					stderr: Buffer.concat(stderrChunks).toString("utf8"),
+					exitCode: code ?? 1,
+				});
+			});
+
+			if (options.stdin !== undefined && child.stdin) {
+				child.stdin.on("error", () => {
+					// Ignore broken pipe if child exits before consuming stdin.
+				});
+				child.stdin.end(options.stdin);
 			}
-		}
+		});
 	} catch (err) {
 		return {
 			stdout: "",

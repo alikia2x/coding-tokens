@@ -122,6 +122,12 @@ function truncateWithoutBreakingUrl(input: string, maxLen: number): string {
 	return input.slice(0, cut).trimEnd();
 }
 
+function trimmedStringOrNull(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed || null;
+}
+
 function summarizeErrorMessage(
 	status: number,
 	data: unknown,
@@ -134,17 +140,13 @@ function summarizeErrorMessage(
 				? (obj.error as Record<string, unknown>)
 				: null;
 		const rawCode =
-			(typeof nestedError?.code === "string" && nestedError.code.trim()) ||
-			(typeof obj.code === "string" && obj.code.trim()) ||
-			null;
+			trimmedStringOrNull(nestedError?.code) ?? trimmedStringOrNull(obj.code);
 		const candidate =
-			(typeof nestedError?.message === "string" &&
-				nestedError.message.trim()) ||
-			(typeof obj.message === "string" && obj.message.trim()) ||
-			(typeof obj.msg === "string" && obj.msg.trim()) ||
-			(typeof obj.detail === "string" && obj.detail.trim()) ||
-			(typeof obj.error === "string" && obj.error.trim()) ||
-			null;
+			trimmedStringOrNull(nestedError?.message) ??
+			trimmedStringOrNull(obj.message) ??
+			trimmedStringOrNull(obj.msg) ??
+			trimmedStringOrNull(obj.detail) ??
+			trimmedStringOrNull(obj.error);
 		if (candidate) {
 			const isGenericError = /^error$/i.test(candidate);
 			const enriched =

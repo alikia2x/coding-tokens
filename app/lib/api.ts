@@ -23,6 +23,7 @@ import type {
 	QuotaProviderConfig,
 	QuotaProviderId,
 	QuotaStatusPayload,
+	QuotaValuePayload,
 	SearchPayload,
 	SessionDetailLevel,
 	SessionDetailPayload,
@@ -593,6 +594,14 @@ export const api = {
 		),
 	quotas: (requestOptions?: RequestOptions) =>
 		getJson<QuotaStatusPayload>("/api/quotas", requestOptions),
+	importCodexBarHistory: () =>
+		sendJson<{ inserted: number; duplicates: number; skipped: number }>(
+			"/api/quotas/import-codexbar",
+			"POST",
+			{
+				confirm: true,
+			},
+		),
 	refreshQuotas: (
 		providerIds?: QuotaProviderId[],
 		requestOptions?: RequestOptions,
@@ -624,12 +633,29 @@ export const api = {
 			})}`,
 			requestOptions,
 		),
+	quotaValue: (
+		params: {
+			providerId?: QuotaProviderId;
+			periodDays?: number;
+			historyDays?: number;
+		} = {},
+		requestOptions?: RequestOptions,
+	) =>
+		getJson<QuotaValuePayload>(
+			`/api/quotas/value${queryString({
+				providerId: params.providerId,
+				periodDays: params.periodDays,
+				historyDays: params.historyDays,
+			})}`,
+			requestOptions,
+		),
 	updateQuotaConfig: (
 		patch: {
 			providerId: QuotaProviderId;
 			enabled?: boolean;
 			region?: string;
 			apiKey?: string | null;
+			monthlyPriceUsd?: number | null;
 		},
 		requestOptions?: RequestOptions,
 	) =>
@@ -652,41 +678,3 @@ export const api = {
 			requestOptions,
 		),
 };
-
-export function fetchQuotas(
-	requestOptions?: RequestOptions,
-): Promise<QuotaStatusPayload> {
-	return api.quotas(requestOptions);
-}
-
-export function refreshQuotas(
-	providerIds?: QuotaProviderId[],
-	requestOptions?: RequestOptions,
-): Promise<QuotaStatusPayload> {
-	return api.refreshQuotas(providerIds, requestOptions);
-}
-
-export function fetchQuotaHistory(
-	params: {
-		providerId?: QuotaProviderId;
-		accountKey?: string;
-		windowId?: string;
-		from?: number;
-		until?: number;
-	},
-	requestOptions?: RequestOptions,
-): Promise<QuotaHistoryPayload> {
-	return api.quotaHistory(params, requestOptions);
-}
-
-export function updateQuotaConfig(
-	patch: {
-		providerId: QuotaProviderId;
-		enabled?: boolean;
-		region?: string;
-		apiKey?: string | null;
-	},
-	requestOptions?: RequestOptions,
-): Promise<QuotaProviderConfig> {
-	return api.updateQuotaConfig(patch, requestOptions);
-}

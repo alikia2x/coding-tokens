@@ -451,6 +451,8 @@ export function getProviderBrandIconFilename(
 	return template ? `${providerId}Template@2x.png` : `${providerId}.png`;
 }
 
+const brandIconPathCache = new Map<string, string>();
+
 export function resolveProviderBrandIconPath(
 	providerId: QuotaProviderId,
 	options?: ResolveProviderBrandIconOptions,
@@ -460,6 +462,12 @@ export function resolveProviderBrandIconPath(
 	}
 
 	const template = options?.template ?? true;
+	const cacheKey = `${providerId}\0${template ? "1" : "0"}\0${options?.viewsDir ?? ""}\0${options?.assetsDir ?? ""}`;
+	const cached = brandIconPathCache.get(cacheKey);
+	if (cached) {
+		return cached;
+	}
+
 	const filename = getProviderBrandIconFilename(providerId, template);
 
 	if (options?.viewsDir) {
@@ -469,6 +477,7 @@ export function resolveProviderBrandIconPath(
 			filename,
 		);
 		if (existsSync(directViewsCandidate)) {
+			brandIconPathCache.set(cacheKey, directViewsCandidate);
 			return directViewsCandidate;
 		}
 		const nestedViewsCandidate = resolve(
@@ -478,6 +487,7 @@ export function resolveProviderBrandIconPath(
 			filename,
 		);
 		if (existsSync(nestedViewsCandidate)) {
+			brandIconPathCache.set(cacheKey, nestedViewsCandidate);
 			return nestedViewsCandidate;
 		}
 	}
@@ -489,6 +499,7 @@ export function resolveProviderBrandIconPath(
 			filename,
 		);
 		if (existsSync(assetsCandidate)) {
+			brandIconPathCache.set(cacheKey, assetsCandidate);
 			return assetsCandidate;
 		}
 	}
@@ -500,6 +511,7 @@ export function resolveProviderBrandIconPath(
 			filename,
 		);
 		if (existsSync(localCandidate)) {
+			brandIconPathCache.set(cacheKey, localCandidate);
 			return localCandidate;
 		}
 
@@ -510,6 +522,7 @@ export function resolveProviderBrandIconPath(
 			filename,
 		);
 		if (existsSync(cwdCandidate)) {
+			brandIconPathCache.set(cacheKey, cwdCandidate);
 			return cwdCandidate;
 		}
 	}

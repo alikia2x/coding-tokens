@@ -1,6 +1,8 @@
 import {
 	computeDailyTarget,
 	computeWindowPace,
+	isMonthlyWindow,
+	isUnlimitedUnit,
 	PROVIDER_ACCENT_COLORS,
 	resolveWindowRemainingPercent,
 	resolveWindowUsedPercent,
@@ -21,9 +23,9 @@ import {
 } from "~/components/ui/tooltip";
 import { useT } from "~/lib/i18n";
 import {
-	formatClockResetTime,
 	formatDurationSecondsLocalized,
 	formatResetCountdownLocalized,
+	formatResetLabelLocalized,
 	formatUsdValue,
 	formatWindowAmountLocalized,
 	localizeQuotaUnit,
@@ -34,18 +36,6 @@ function clampBarPercent(value: number): number {
 	if (!Number.isFinite(value) || value < 0.5) return 0;
 	if (value >= 99.5) return 100;
 	return value;
-}
-
-function isMonthlyQuotaWindow(window: QuotaWindow): boolean {
-	if (
-		window.windowMinutes !== null &&
-		Number.isFinite(window.windowMinutes) &&
-		window.windowMinutes >= 28 * 1440 &&
-		window.windowMinutes <= 31 * 1440
-	) {
-		return true;
-	}
-	return window.id === "monthly" || window.id === "monthly_credits";
 }
 
 function formatSessionEquivalentCount(value: number): string {
@@ -82,21 +72,16 @@ export function QuotaMeterRow({
 	const displayPercent = showUsed ? usedPercent : remainingPercent;
 	const label = localizeQuotaWindowLabel(t, window);
 	const amountText = formatWindowAmountLocalized(t, window);
-	const isUnlimited = window.unit?.trim().toLowerCase() === "unlimited";
+	const isUnlimited = isUnlimitedUnit(window.unit);
 	const accentColor = PROVIDER_ACCENT_COLORS[providerId] ?? "#49A3B0";
 
-	const resetLabel = (() => {
-		if (resetTimeStyle === "clock") {
-			return formatClockResetTime(window.resetsAt) ?? window.resetDescription;
-		}
-		const countdown = formatResetCountdownLocalized(
+	const resetLabel =
+		formatResetLabelLocalized(
 			t,
 			window.resetsAt,
 			effectiveNow,
-		);
-		if (countdown) return t("quotas.resetsIn", { time: countdown });
-		return window.resetDescription;
-	})();
+			resetTimeStyle,
+		) ?? window.resetDescription;
 
 	const pace = computeWindowPace(window, providerId, effectiveNow);
 	const dailyTarget = compact
@@ -179,7 +164,7 @@ export function QuotaMeterRow({
 
 	const paceEtaText = (() => {
 		if (!pace || pace.willLastToReset || pace.etaSeconds === null) return null;
-		const monthly = isMonthlyQuotaWindow(window);
+		const monthly = isMonthlyWindow(window);
 		if (pace.etaSeconds <= 0) {
 			return monthly
 				? t("quotas.pace.projectedEmptyNow")

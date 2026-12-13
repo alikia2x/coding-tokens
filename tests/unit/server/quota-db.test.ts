@@ -129,15 +129,21 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 				}),
 			]);
 			const before = readLatestQuotaSnapshots(db);
-			expect(importCodexBar(db, undefined, root)).toEqual({
+			expect(importCodexBar(db, root)).toEqual({
 				inserted: 4,
 				duplicates: 1,
 				skipped: 1,
 			});
-			expect(importCodexBar(db, undefined, root).inserted).toBe(0);
+			expect(importCodexBar(db, root).inserted).toBe(0);
 			expect(readLatestQuotaSnapshots(db)).toEqual(before);
 			const range = { from: 0, until: fetchedAt, includeImports: true };
-			expect(readQuotaHistory(db, range)).toHaveLength(3);
+			const series = readQuotaHistory(db, range);
+			expect(series).toHaveLength(3);
+			expect(
+				series
+					.filter((s) => s.windowId !== "secondary")
+					.map((s) => s.windowLabel),
+			).toEqual(["Weekly", "Weekly"]);
 			expect(
 				readQuotaHistory(db, { ...range, accountKey })[0]?.points.map(
 					(p) => p.usedPercent,
@@ -153,6 +159,69 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 					(p) => p.usedPercent,
 				),
 			).toEqual([30, 25]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("CodexBar import handles all supported providers, Antigravity/Opus series, and skips corrupt JSON files", () => {
+		const db = openStoreDatabase(makeDbPath("codexbar-extended"));
+		const root = path.join(tmpRoot, "source-extended");
+		const history = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(history, { recursive: true });
+		const t0 = 1_750_100_000_000;
+		const iso = new Date(t0).toISOString();
+
+		writeFileSync(
+			path.join(history, "claude.json"),
+			JSON.stringify({
+				accounts: {},
+				unscoped: [
+					{ name: "opus", entries: [{ capturedAt: iso, usedPercent: 40 }] },
+				],
+			}),
+		);
+		writeFileSync(
+			path.join(history, "antigravity.json"),
+			JSON.stringify({
+				accounts: {},
+				unscoped: [
+					{
+						name: "antigravityClaudeGPTSession",
+						entries: [{ capturedAt: iso, usedPercent: 18 }],
+					},
+					{
+						name: "antigravityClaudeGPTWeekly",
+						entries: [{ capturedAt: iso, usedPercent: 55 }],
+					},
+				],
+			}),
+		);
+		writeFileSync(path.join(history, "cursor.json"), "{truncated");
+
+		try {
+			expect(importCodexBar(db, root)).toEqual({
+				inserted: 3,
+				duplicates: 0,
+				skipped: 1,
+			});
+			expect(importCodexBar(db, root)).toEqual({
+				inserted: 0,
+				duplicates: 3,
+				skipped: 1,
+			});
+			const series = readQuotaHistory(db, {
+				from: 0,
+				until: t0 + 1000,
+				includeImports: true,
+			});
+			expect(
+				series.map((s) => `${s.providerId}:${s.windowLabel}`).sort(),
+			).toEqual([
+				"antigravity:Claude/GPT 5-hour",
+				"antigravity:Claude/GPT weekly",
+				"claude:Weekly Opus",
+			]);
 		} finally {
 			db.close();
 		}

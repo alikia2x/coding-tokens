@@ -1,12 +1,18 @@
-import type {
-	QuotaDailyTarget,
-	QuotaPaceDetail,
-	QuotaPaceStage,
-	QuotaProviderId,
-	QuotaProviderSnapshot,
-	QuotaWindow,
-	TrayResetTimeStyle,
-	TrayTextMode,
+import { normalizeAppLocale } from "./locale";
+import {
+	type AppLocale,
+	type AppSettings,
+	DEFAULT_SETTINGS,
+	type QuotaDailyTarget,
+	type QuotaPaceDetail,
+	type QuotaPaceStage,
+	type QuotaProviderId,
+	type QuotaProviderSnapshot,
+	type QuotaWindow,
+	type TrayIconStyle,
+	type TrayMergedSource,
+	type TrayResetTimeStyle,
+	type TrayTextMode,
 } from "./types";
 
 export const PROVIDER_ACCENT_COLORS: Record<QuotaProviderId, string> = {
@@ -65,6 +71,106 @@ const SUMMARY_TO_LEGACY_ANTIGRAVITY: Record<string, string> = {
 	"antigravity-quota-summary-3p-5h": "3p_5h",
 	"antigravity-quota-summary-3p-weekly": "3p_weekly",
 };
+
+export function canonicalizeAntigravityWindowId(windowId: string): string {
+	return LEGACY_ANTIGRAVITY_TO_SUMMARY[windowId] ?? windowId;
+}
+
+export function isUnlimitedUnit(unit: string | null | undefined): boolean {
+	return typeof unit === "string" && unit.trim().toLowerCase() === "unlimited";
+}
+
+export interface EffectiveTraySettings {
+	trayMergeIcons: boolean;
+	trayIconStyle: TrayIconStyle;
+	trayTextMode: TrayTextMode;
+	trayMergedSource: TrayMergedSource;
+	trayShowUsed: boolean;
+	trayResetTimeStyle: TrayResetTimeStyle;
+	trayShowWindowLabel: boolean;
+	trayPrimaryProvider: QuotaProviderId | null;
+	traySelectedProvider: QuotaProviderId | null;
+	trayProviderWindows: Partial<Record<QuotaProviderId, string>>;
+	locale: AppLocale;
+}
+
+export function resolveEffectiveTrayIconStyle(
+	settings?: Partial<AppSettings> | null,
+): TrayIconStyle {
+	const s = settings ?? DEFAULT_SETTINGS;
+	if (
+		s.trayIconStyle === "brand_with_text" ||
+		s.trayIconStyle === "meter" ||
+		s.trayIconStyle === "meter_with_text"
+	) {
+		return s.trayIconStyle;
+	}
+	if (s.showTrayWindowTitle === false || s.trayDisplayMode === "icon_only") {
+		return "meter";
+	}
+	if (
+		s.trayDisplayMode === "lowest_remaining" ||
+		s.trayDisplayMode === "primary_provider"
+	) {
+		return "meter_with_text";
+	}
+	return "brand_with_text";
+}
+
+export function resolveEffectiveTrayMergedSource(
+	settings?: Partial<AppSettings> | null,
+): TrayMergedSource {
+	const s = settings ?? DEFAULT_SETTINGS;
+	if (
+		s.trayMergedSource === "current_selection" ||
+		s.trayMergedSource === "auto" ||
+		s.trayMergedSource === "lowest_remaining" ||
+		s.trayMergedSource === "primary_provider"
+	) {
+		return s.trayMergedSource;
+	}
+	if (
+		s.trayDisplayMode === "lowest_remaining" ||
+		s.trayDisplayMode === "primary_provider"
+	) {
+		return s.trayDisplayMode;
+	}
+	return "current_selection";
+}
+
+export function resolveEffectiveTraySettings(
+	settings?: Partial<AppSettings> | null,
+): EffectiveTraySettings {
+	const s = settings ?? DEFAULT_SETTINGS;
+	const trayTextMode: TrayTextMode =
+		s.trayTextMode === "percent" ||
+		s.trayTextMode === "reset_time" ||
+		s.trayTextMode === "both" ||
+		s.trayTextMode === "pace" ||
+		s.trayTextMode === "icon_only"
+			? s.trayTextMode
+			: "percent";
+	const trayResetTimeStyle: TrayResetTimeStyle =
+		s.trayResetTimeStyle === "countdown" || s.trayResetTimeStyle === "clock"
+			? s.trayResetTimeStyle
+			: "countdown";
+
+	return {
+		trayMergeIcons:
+			typeof s.trayMergeIcons === "boolean" ? s.trayMergeIcons : true,
+		trayIconStyle: resolveEffectiveTrayIconStyle(s),
+		trayTextMode,
+		trayMergedSource: resolveEffectiveTrayMergedSource(s),
+		trayShowUsed: typeof s.trayShowUsed === "boolean" ? s.trayShowUsed : false,
+		trayResetTimeStyle,
+		trayShowWindowLabel:
+			typeof s.trayShowWindowLabel === "boolean" ? s.trayShowWindowLabel : true,
+		trayPrimaryProvider: s.trayPrimaryProvider ?? null,
+		traySelectedProvider: s.traySelectedProvider ?? null,
+		trayProviderWindows: s.trayProviderWindows ?? {},
+		locale: normalizeAppLocale(s.locale),
+	};
+}
 
 function clampPercentValue(value: number): number {
 	return Math.max(0, Math.min(100, value));
@@ -278,9 +384,7 @@ export function computeWindowPace(
 		willLastToReset = true;
 	}
 
-	if (
-		!(remainingPercent > 0 && (expectedUsedPercent >= 3 || etaSeconds === 0))
-	) {
+	if (remainingPercent <= 0 || expectedUsedPercent < 3) {
 		return null;
 	}
 
@@ -301,7 +405,7 @@ export function computeWindowPace(
 	};
 }
 
-function isMonthlyWindow(window: QuotaWindow): boolean {
+export function isMonthlyWindow(window: QuotaWindow): boolean {
 	if (
 		isFiniteNumber(window.windowMinutes) &&
 		window.windowMinutes >= 28 * 1440 &&
@@ -602,7 +706,11 @@ export function formatMenuBarWindowPrefix(
 	return firstChar ? firstChar.toUpperCase() : "S";
 }
 
-function formatClockResetTime(resetsAt: number | null): string | null {
+export function formatClockResetTime(
+	resetsAt: number | null,
+	nowMs?: number,
+	includeDateBeyond24h = false,
+): string | null {
 	if (!isFiniteNumber(resetsAt)) {
 		return null;
 	}
@@ -612,7 +720,17 @@ function formatClockResetTime(resetsAt: number | null): string | null {
 	}
 	const hours = String(date.getHours()).padStart(2, "0");
 	const minutes = String(date.getMinutes()).padStart(2, "0");
-	return `${hours}:${minutes}`;
+	const timeStr = `${hours}:${minutes}`;
+	if (
+		includeDateBeyond24h &&
+		isFiniteNumber(nowMs) &&
+		resetsAt - nowMs > DAY_MS
+	) {
+		const month = String(date.getMonth() + 1).padStart(2, "0");
+		const day = String(date.getDate()).padStart(2, "0");
+		return `${month}/${day} ${timeStr}`;
+	}
+	return timeStr;
 }
 
 export interface MenuBarReadoutOptions {

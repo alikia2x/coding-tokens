@@ -1,11 +1,13 @@
-import { Database } from "bun:sqlite";
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToUri } from "./normalizer";
+import { openSqliteDatabase, type SqliteDatabase } from "./sqlite-driver";
+
+export type { SqliteDatabase };
 
 export interface SafeDatabaseHandle {
-	readonly db: Database;
+	readonly db: SqliteDatabase;
 	readonly isSnapshotCopy: boolean;
 	close(): void;
 }
@@ -127,21 +129,26 @@ async function asyncCopyWithRetry(
 	}
 }
 
-function openReadonlyCandidate(dbPath: string, hasSidecar: boolean): Database {
+function openReadonlyCandidate(
+	dbPath: string,
+	hasSidecar: boolean,
+): SqliteDatabase {
 	if (!hasSidecar) {
 		const immutableUri = `${pathToUri(dbPath)}?immutable=1`;
 		try {
-			return new Database(immutableUri, { readonly: true, create: false });
+			return openSqliteDatabase(immutableUri, { readonly: true });
 		} catch (error) {
-			// Some SQLite builds (such as Linux bun:sqlite without SQLITE_USE_URI)
-			// reject file:// URIs; fall back to opening the filesystem path directly.
+			// Some SQLite builds reject file:// URIs; fall back to opening the filesystem path directly.
 			if (isLockError(error)) throw error;
 		}
 	}
-	return new Database(dbPath, { readonly: true, create: false });
+	return openSqliteDatabase(dbPath, { readonly: true });
 }
 
-function configureAndProbeDatabase(db: Database, busyTimeoutMs: number): void {
+function configureAndProbeDatabase(
+	db: SqliteDatabase,
+	busyTimeoutMs: number,
+): void {
 	try {
 		db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
 		db.exec("PRAGMA query_only = ON;");
@@ -152,7 +159,7 @@ function configureAndProbeDatabase(db: Database, busyTimeoutMs: number): void {
 }
 
 function makeHandle(
-	db: Database,
+	db: SqliteDatabase,
 	isSnapshotCopy: boolean,
 	tmpDir?: string,
 ): SafeDatabaseHandle {
@@ -193,7 +200,7 @@ function createSnapshotDir(): string {
 	return tmpDir;
 }
 
-function cleanupFailedAttempt(db?: Database, tmpDir?: string): void {
+function cleanupFailedAttempt(db?: SqliteDatabase, tmpDir?: string): void {
 	if (db) {
 		try {
 			db.close();
@@ -210,7 +217,7 @@ function cleanupFailedAttempt(db?: Database, tmpDir?: string): void {
 	}
 }
 
-export function tablesIn(db: Database): Set<string> {
+export function tablesIn(db: SqliteDatabase): Set<string> {
 	return new Set(
 		db
 			.query<{ name: string }, []>(
@@ -234,7 +241,7 @@ export function openSafeReadonlyDatabase(
 
 	// Attempt 1: Direct open (or immutable URI if no sidecars) with retry backoff
 	for (let attempt = 0; attempt <= opts.maxRetries; attempt++) {
-		let db: Database | undefined;
+		let db: SqliteDatabase | undefined;
 		try {
 			db = openReadonlyCandidate(dbPath, hasSidecar);
 			configureAndProbeDatabase(db, opts.busyTimeoutMs);
@@ -259,7 +266,7 @@ export function openSafeReadonlyDatabase(
 
 	// Attempt 2: Snapshot copy fallback if locked
 	let tmpDir: string | undefined;
-	let db: Database | undefined;
+	let db: SqliteDatabase | undefined;
 	try {
 		tmpDir = createSnapshotDir();
 		const tmpDb = path.join(tmpDir, path.basename(dbPath));
@@ -276,7 +283,7 @@ export function openSafeReadonlyDatabase(
 			}
 		}
 
-		db = new Database(tmpDb, { readonly: true, create: false });
+		db = openSqliteDatabase(tmpDb, { readonly: true });
 		configureAndProbeDatabase(db, opts.busyTimeoutMs);
 		return makeHandle(db, true, tmpDir);
 	} catch {
@@ -298,7 +305,7 @@ export async function openSafeReadonlyDatabaseAsync(
 
 	// Attempt 1: Direct open with async retry backoff
 	for (let attempt = 0; attempt <= opts.maxRetries; attempt++) {
-		let db: Database | undefined;
+		let db: SqliteDatabase | undefined;
 		try {
 			db = openReadonlyCandidate(dbPath, hasSidecar);
 			configureAndProbeDatabase(db, opts.busyTimeoutMs);
@@ -323,7 +330,7 @@ export async function openSafeReadonlyDatabaseAsync(
 
 	// Attempt 2: Snapshot copy fallback if locked
 	let tmpDir: string | undefined;
-	let db: Database | undefined;
+	let db: SqliteDatabase | undefined;
 	try {
 		tmpDir = createSnapshotDir();
 		const tmpDb = path.join(tmpDir, path.basename(dbPath));
@@ -340,7 +347,7 @@ export async function openSafeReadonlyDatabaseAsync(
 			}
 		}
 
-		db = new Database(tmpDb, { readonly: true, create: false });
+		db = openSqliteDatabase(tmpDb, { readonly: true });
 		configureAndProbeDatabase(db, opts.busyTimeoutMs);
 		return makeHandle(db, true, tmpDir);
 	} catch {

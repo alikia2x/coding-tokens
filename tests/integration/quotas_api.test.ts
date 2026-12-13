@@ -49,6 +49,54 @@ afterEach(() => {
 });
 
 describe("Quotas Server API & CLI Integration", () => {
+	test("only an explicit import writes local quota history", async () => {
+		const { home, dbPath, platformPaths } = makeTempWorkspace();
+		store.configure({
+			dbPath,
+			quotaPlatformPaths: platformPaths,
+			useIndexWorker: false,
+			skipAutoPricingRefresh: true,
+			skipAutoQuotaRefresh: true,
+			skipLiveProbes: true,
+		});
+		const dir = join(
+			home,
+			"Library",
+			"Application Support",
+			"com.steipete.codexbar",
+			"history",
+		);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "codex.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "weekly",
+						entries: [{ capturedAt: "2026-07-18T09:00:00Z", usedPercent: 12 }],
+					},
+				],
+			}),
+		);
+		async function request(confirm: boolean) {
+			const req = apiRequest("/api/quotas/import-codexbar", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ confirm }),
+			});
+			return handleApi(req, new URL(req.url));
+		}
+		expect((await request(false)).status).toBe(400);
+		expect(await (await request(true)).json()).toMatchObject({ inserted: 1 });
+		expect(await (await request(true)).json()).toMatchObject({ inserted: 0 });
+		const req = apiRequest(
+			"/api/quotas/history?providerId=codex&from=0&until=1800000000000",
+		);
+		const result: QuotaHistoryPayload = await (
+			await handleApi(req, new URL(req.url))
+		).json();
+		expect(result.series[0]?.points[0]?.usedPercent).toBe(12);
+	});
 	test("masks manual keys across config/status endpoints, retains stale windows on 429, clears on 401, and cleans up on store.close()", async () => {
 		const { home, dbPath, platformPaths } = makeTempWorkspace();
 		mkdirSync(join(home, ".claude"), { recursive: true });

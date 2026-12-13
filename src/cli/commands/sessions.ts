@@ -1,5 +1,10 @@
 import { parseArgs } from "node:util";
-import type { SessionDetailLevel, SessionSummary } from "@shared/types";
+import type {
+	DetailItem,
+	SessionDetailLevel,
+	SessionDetailPayload,
+	SessionSummary,
+} from "@shared/types";
 import { sessionSearchMatches } from "../../../server/data/search";
 import { sessionDetailPayload } from "../../../server/data/session-detail";
 import { renderSingleSessionExport } from "../../../server/data/session-export";
@@ -11,9 +16,12 @@ import {
 	getHarnessLabel,
 	parseList,
 	parseMultiList,
+	parseNonNegativeInt,
 	parsePositiveInt,
+	parseTurnRange,
 	resolveProjectPaths,
 	resolveTimeWindow,
+	type TurnRangeSpec,
 } from "../args";
 import { printWarnings, resolveSessionKey, withCliStore } from "../data";
 import {
@@ -30,6 +38,210 @@ import {
 
 const SORT_KEYS = ["recent", "cost", "tokens", "requests", "title"] as const;
 type SessionSortKey = (typeof SORT_KEYS)[number];
+
+export const SHOW_ONLY_FILTERS = [
+	"user",
+	"assistant",
+	"tools",
+	"errors",
+	"reasoning",
+] as const;
+export type ShowOnlyFilter = (typeof SHOW_ONLY_FILTERS)[number];
+
+export interface ShowFilterOptions {
+	turns?: TurnRangeSpec;
+	tail?: number;
+	only?: readonly ShowOnlyFilter[];
+	match?: string;
+	context?: number;
+	maxChars?: number;
+}
+
+export interface ShowFilterResult {
+	items: DetailItem[];
+	totalAfterFilter: number;
+	omittedByBudget: number;
+}
+
+const ERROR_TEXT_RE = /\b(error|failed|exception|traceback)\b/iu;
+
+function matchesOnlyFilter(item: DetailItem, only: ShowOnlyFilter): boolean {
+	switch (only) {
+		case "user":
+			return item.role === "user" && item.kind === "message";
+		case "assistant":
+			return item.role === "assistant" && item.kind === "message";
+		case "tools":
+			return item.kind === "tool_call" || item.kind === "tool_result";
+		case "errors":
+			return (
+				item.status === "error" ||
+				item.status === "failed" ||
+				(item.kind === "tool_result" &&
+					ERROR_TEXT_RE.test(item.outputText ?? ""))
+			);
+		case "reasoning":
+			return item.kind === "reasoning";
+	}
+}
+
+function itemCharLength(item: DetailItem): number {
+	return Math.max(
+		1,
+		(item.text?.length ?? 0) +
+			(item.inputText?.length ?? 0) +
+			(item.outputText?.length ?? 0),
+	);
+}
+
+function truncateField(
+	value: string | null,
+	remainingBudget: number,
+): { text: string | null; used: number } {
+	if (!value) return { text: value, used: 0 };
+	if (value.length <= remainingBudget) {
+		return { text: value, used: value.length };
+	}
+	const marker = "...[truncated]";
+	if (remainingBudget <= marker.length) {
+		const clipped = marker.slice(0, Math.max(1, remainingBudget));
+		return { text: clipped, used: clipped.length };
+	}
+	const clipped = `${value.slice(0, remainingBudget - marker.length)}${marker}`;
+	return { text: clipped, used: clipped.length };
+}
+
+function truncateItemToBudget(item: DetailItem, maxChars: number): DetailItem {
+	let remaining = Math.max(1, maxChars);
+	const textRes = truncateField(item.text, remaining);
+	remaining = Math.max(0, remaining - textRes.used);
+	const inputRes = truncateField(item.inputText, remaining);
+	remaining = Math.max(0, remaining - inputRes.used);
+	const outputRes = truncateField(item.outputText, remaining);
+	return {
+		...item,
+		text: textRes.text,
+		inputText: inputRes.text,
+		outputText: outputRes.text,
+		truncated: true,
+	};
+}
+
+export function filterShowItems(
+	payload: SessionDetailPayload,
+	options: ShowFilterOptions,
+): ShowFilterResult {
+	let items: DetailItem[] = [...payload.items];
+
+	const turnNumberById = new Map<string, number>();
+	if (payload.turns.length > 0) {
+		for (let i = 0; i < payload.turns.length; i += 1) {
+			const turn = payload.turns[i];
+			if (turn) {
+				turnNumberById.set(turn.id, i + 1);
+			}
+		}
+	} else {
+		let nextTurn = 1;
+		for (const item of items) {
+			if (item.turnId && !turnNumberById.has(item.turnId)) {
+				turnNumberById.set(item.turnId, nextTurn);
+				nextTurn += 1;
+			}
+		}
+	}
+
+	const maxTurn =
+		payload.turns.length > 0 ? payload.turns.length : turnNumberById.size;
+
+	if (options.turns) {
+		const { start, end } = options.turns;
+		if (maxTurn > 0) {
+			items = items.filter((item) => {
+				const turnNumber = item.turnId
+					? turnNumberById.get(item.turnId)
+					: undefined;
+				if (turnNumber === undefined) return false;
+				if (start !== null && turnNumber < start) return false;
+				if (end !== null && turnNumber > end) return false;
+				return true;
+			});
+		} else {
+			items = [];
+		}
+	} else if (options.tail !== undefined) {
+		if (maxTurn > 0) {
+			const minTurn = Math.max(1, maxTurn - options.tail + 1);
+			items = items.filter((item) => {
+				const turnNumber = item.turnId
+					? turnNumberById.get(item.turnId)
+					: undefined;
+				return turnNumber !== undefined && turnNumber >= minTurn;
+			});
+		} else {
+			items = items.slice(-options.tail);
+		}
+	}
+
+	if (options.only && options.only.length > 0) {
+		const filters = options.only;
+		items = items.filter((item) =>
+			filters.some((kind) => matchesOnlyFilter(item, kind)),
+		);
+	}
+
+	const matchNeedle = options.match?.trim().toLowerCase() ?? "";
+	if (matchNeedle) {
+		const contextCount = options.context ?? 0;
+		const keepIndices = new Set<number>();
+		for (let i = 0; i < items.length; i += 1) {
+			const item = items[i];
+			if (!item) continue;
+			const haystack = [item.text, item.inputText, item.outputText, item.name]
+				.filter((part): part is string => Boolean(part))
+				.join("\n")
+				.toLowerCase();
+			if (haystack.includes(matchNeedle)) {
+				const low = Math.max(0, i - contextCount);
+				const high = Math.min(items.length - 1, i + contextCount);
+				for (let j = low; j <= high; j += 1) {
+					keepIndices.add(j);
+				}
+			}
+		}
+		items = items.filter((_, idx) => keepIndices.has(idx));
+	}
+
+	const totalAfterFilter = items.length;
+	let omittedByBudget = 0;
+
+	if (options.maxChars !== undefined && items.length > 0) {
+		const maxChars = options.maxChars;
+		const kept: DetailItem[] = [];
+		let usedChars = 0;
+		for (const item of items) {
+			const len = itemCharLength(item);
+			if (kept.length === 0) {
+				kept.push(len > maxChars ? truncateItemToBudget(item, maxChars) : item);
+				usedChars += Math.min(len, maxChars);
+				continue;
+			}
+			if (usedChars + len > maxChars) {
+				break;
+			}
+			kept.push(item);
+			usedChars += len;
+		}
+		omittedByBudget = items.length - kept.length;
+		items = kept;
+	}
+
+	return {
+		items,
+		totalAfterFilter,
+		omittedByBudget,
+	};
+}
 
 export function printSessionsHelp(): void {
 	console.log(`Usage: ${CLI_NAME} sessions [query] [options]
@@ -56,6 +268,7 @@ Search & Filter Options:
 Display Options:
   --sort <key>           Sort by: recent, cost, tokens, requests, title (default: recent)
   --limit <n>            Max sessions to display in table mode (default: 20)
+  --offset <n>           Skip the first N matching sessions (default: 0)
   -f, --format <fmt>     Output format: table or json (default: table)
   --fresh                Re-sync local index before querying
   --db <path>            Override local SQLite database path
@@ -65,6 +278,7 @@ Display Options:
 
 Examples:
   ${CLI_NAME} sessions --range 7d --sort cost
+  ${CLI_NAME} sessions --offset 20 --limit 20 --format json
   ${CLI_NAME} search "authentication OR oauth" --harness claude
   ${CLI_NAME} sessions show <session-id> --stats`);
 }
@@ -73,11 +287,17 @@ export function printShowHelp(): void {
 	console.log(`Usage: ${CLI_NAME} show <session-id> [options]
        ${CLI_NAME} sessions show <session-id> [options]
 
-Inspect a single session transcript, token breakdown, and generation metrics.
+Inspect a single session transcript, subagent lineage, and generation metrics.
 
 Options:
   --detail <level>       Detail level: ${EXPORT_DETAIL_LEVELS.join(", ")}
                          (default: chat_compact)
+  --turns <spec>         Slice by 1-based turn range (N, N..M, N.., ..M)
+  --tail <n>             Show only the last N turns
+  --only <filters>       Comma-separated filter: user, assistant, tools, errors, reasoning
+  --match <keyword>      Filter items containing keyword (case-insensitive)
+  --context <n>          Include N neighboring items around each --match hit
+  --max-chars <n>        Cap output transcript budget in characters
   --stats                Show generation performance metrics (TTFT, throughput, durations)
   -f, --format <fmt>     Output format: text, markdown, or json (default: text)
   --db <path>            Override local SQLite database path
@@ -87,8 +307,9 @@ Options:
 
 Examples:
   ${CLI_NAME} show abc12345
-  ${CLI_NAME} show codex:abc12345 --detail chat_tools --stats
-  ${CLI_NAME} show abc12345 --format markdown > session.md`);
+  ${CLI_NAME} show abc12345 --tail 3 --detail chat_tools
+  ${CLI_NAME} show abc12345 --detail agent --only errors --match timeout --context 1
+  ${CLI_NAME} show abc12345 --turns 1..4 --max-chars 8000 --format json`);
 }
 
 function totalTokens(s: SessionSummary): number {
@@ -117,6 +338,12 @@ export async function runShowCommand(args: string[]): Promise<void> {
 			allowPositionals: true,
 			options: {
 				detail: { type: "string" },
+				turns: { type: "string" },
+				tail: { type: "string" },
+				only: { type: "string" },
+				match: { type: "string" },
+				context: { type: "string" },
+				"max-chars": { type: "string" },
 				stats: { type: "boolean" },
 				format: { type: "string", short: "f" },
 				db: { type: "string" },
@@ -154,6 +381,32 @@ export async function runShowCommand(args: string[]): Promise<void> {
 	}
 	const level: SessionDetailLevel = detailList?.[0] ?? "chat_compact";
 
+	const turns = parseTurnRange(values.turns as string | undefined);
+	const tail = parsePositiveInt(values.tail as string | undefined, "--tail");
+	if (turns && tail !== undefined) {
+		throw new CliUsageError("--turns cannot be combined with --tail");
+	}
+	const only = parseList(
+		values.only as string | undefined,
+		SHOW_ONLY_FILTERS,
+		"--only",
+	);
+	const match = values.match as string | undefined;
+	const context =
+		parseNonNegativeInt(values.context as string | undefined, "--context") ?? 0;
+	const maxChars = parsePositiveInt(
+		values["max-chars"] as string | undefined,
+		"--max-chars",
+	);
+	const filterOptions: ShowFilterOptions = {
+		turns,
+		tail,
+		only,
+		match,
+		context,
+		maxChars,
+	};
+
 	const format = (values.format as string | undefined) ?? "text";
 	if (format !== "text" && format !== "markdown" && format !== "json") {
 		throw new CliUsageError("--format accepts text, markdown, or json");
@@ -181,13 +434,28 @@ export async function runShowCommand(args: string[]): Promise<void> {
 			}
 
 			const payload = await sessionDetailPayload(key, level);
+			const filtered = filterShowItems(payload, filterOptions);
 			if (format === "json") {
-				console.log(JSON.stringify(payload, null, 2));
+				console.log(
+					JSON.stringify(
+						{
+							...payload,
+							items: filtered.items,
+							totalItems: payload.items.length,
+							filteredItems: filtered.totalAfterFilter,
+							omittedItems: filtered.omittedByBudget,
+							truncated: payload.truncated || filtered.omittedByBudget > 0,
+						},
+						null,
+						2,
+					),
+				);
 				printWarnings(payload.warnings, style, quiet);
 				return;
 			}
 
-			const { summary, stats, items } = payload;
+			const { summary, stats } = payload;
+			const items = filtered.items;
 			const cost = formatCost(
 				summary.totals.costUsd,
 				summary.totals.estimatedRequests > 0 ||
@@ -206,6 +474,30 @@ export async function runShowCommand(args: string[]): Promise<void> {
 			console.log(
 				`${style.dim("Usage:")} ${formatNumber(summary.totals.requests)} requests, ${formatTokens(totalTokens(summary))} tokens, ${style.green(cost)}`,
 			);
+			if (payload.parentSession) {
+				console.log(
+					`${style.dim("Parent:")} ${shortKey(payload.parentSession.key)} (${payload.parentSession.title})`,
+				);
+			}
+			if (payload.childSessions && payload.childSessions.length > 0) {
+				console.log(
+					`${style.dim(`Subagents (${payload.childSessions.length}):`)}`,
+				);
+				for (const child of payload.childSessions.slice(0, 5)) {
+					const roleTag =
+						child.subagentRole || child.subagentType || "subagent";
+					console.log(
+						`  ${style.cyan(shortKey(child.key))}  [${roleTag}]  ${child.title}`,
+					);
+				}
+				if (payload.childSessions.length > 5) {
+					console.log(
+						style.dim(
+							`  ...and ${payload.childSessions.length - 5} more subagent(s)`,
+						),
+					);
+				}
+			}
 
 			if (showStats && stats.metrics) {
 				const m = stats.metrics;
@@ -274,6 +566,15 @@ export async function runShowCommand(args: string[]): Promise<void> {
 				}
 			}
 
+			if (filtered.omittedByBudget > 0 && maxChars !== undefined) {
+				console.log("");
+				console.log(
+					style.dim(
+						`Omitted ${filtered.omittedByBudget} item(s) due to --max-chars ${maxChars}. Narrow with --turns, --tail, or --only.`,
+					),
+				);
+			}
+
 			printWarnings(payload.warnings, style, quiet);
 		},
 	);
@@ -307,6 +608,7 @@ export async function runSessionsCommand(
 				"include-internal": { type: "boolean" },
 				sort: { type: "string" },
 				limit: { type: "string" },
+				offset: { type: "string" },
 				format: { type: "string", short: "f" },
 				fresh: { type: "boolean" },
 				db: { type: "string" },
@@ -366,6 +668,8 @@ export async function runSessionsCommand(
 	}
 	const sortBy: SessionSortKey | undefined = sortList?.[0];
 	const limit = parsePositiveInt(values.limit as string | undefined, "--limit");
+	const offset =
+		parseNonNegativeInt(values.offset as string | undefined, "--offset") ?? 0;
 	const noColor = Boolean(values["no-color"]);
 	const quiet = Boolean(values.quiet);
 	const style = createStyle({ noColor });
@@ -444,7 +748,7 @@ export async function runSessionsCommand(
 
 			const effectiveLimit =
 				limit ?? (format === "table" ? 20 : filtered.length);
-			const visible = filtered.slice(0, effectiveLimit);
+			const visible = filtered.slice(offset, offset + effectiveLimit);
 
 			if (format === "json") {
 				console.log(
@@ -452,6 +756,10 @@ export async function runSessionsCommand(
 						{
 							query: queryText.trim() || null,
 							total: filtered.length,
+							offset,
+							limit: effectiveLimit,
+							returned: visible.length,
+							hasMore: offset + visible.length < filtered.length,
 							sessions: visible.map((session) => ({
 								...session,
 								...(snippets[session.key]
@@ -468,14 +776,27 @@ export async function runSessionsCommand(
 			}
 
 			if (visible.length === 0) {
-				console.log(style.yellow("No matching sessions found."));
-				console.log(
-					style.dim(
-						queryText.trim()
-							? `Try simplifying your search terms or widening "--range all".`
-							: `Try "--range all", "--include-internal", or run "${CLI_NAME} doctor".`,
-					),
-				);
+				if (filtered.length > 0 && offset >= filtered.length) {
+					console.log(
+						style.yellow(
+							`No sessions at offset ${offset} (${filtered.length} total matching session(s)).`,
+						),
+					);
+					console.log(
+						style.dim(
+							`Pass a smaller "--offset" (for example "--offset 0 --limit ${effectiveLimit}").`,
+						),
+					);
+				} else {
+					console.log(style.yellow("No matching sessions found."));
+					console.log(
+						style.dim(
+							queryText.trim()
+								? `Try simplifying your search terms or widening "--range all".`
+								: `Try "--range all", "--include-internal", or run "${CLI_NAME} doctor".`,
+						),
+					);
+				}
 				printWarnings(s.warningList(), style, quiet);
 				return;
 			}
@@ -545,10 +866,14 @@ export async function runSessionsCommand(
 			}
 
 			console.log("");
+			const startIdx = offset + 1;
+			const endIdx = offset + visible.length;
 			const hiddenNote =
-				filtered.length > visible.length
-					? `Showing ${visible.length} of ${filtered.length} sessions (use --limit ${filtered.length} for all). `
-					: `Total: ${filtered.length} session(s). `;
+				endIdx < filtered.length
+					? `Showing ${startIdx}-${endIdx} of ${filtered.length} sessions (next page: --offset ${endIdx} --limit ${effectiveLimit}). `
+					: offset > 0
+						? `Showing ${startIdx}-${endIdx} of ${filtered.length} sessions. `
+						: `Total: ${filtered.length} session(s). `;
 			console.log(
 				style.dim(
 					`${hiddenNote}Inspect a session with "${CLI_NAME} show <session-id>".`,

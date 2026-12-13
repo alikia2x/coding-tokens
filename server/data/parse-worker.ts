@@ -1,3 +1,4 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import type {
 	CustomModelPriceRule,
 	HarnessName,
@@ -6,7 +7,7 @@ import type {
 } from "@shared/types";
 import { defaultPlatformPathService } from "../../src/platform/paths";
 import { applyPricingToRecords } from "../../src/pricing/engine";
-import type { Catalog } from "../../src/pricing/modelsdev";
+import type { Catalog, CatalogEntry } from "../../src/pricing/modelsdev";
 import { defaultHarnessRegistry } from "../../src/providers/registry";
 import type {
 	HarnessProvider,
@@ -44,10 +45,36 @@ export interface ParseJobResult {
 	warnings: string[];
 }
 
+export interface SerializedCatalog {
+	providers: string[];
+	byProviderModel: Array<[string, CatalogEntry]>;
+	byModel: Array<[string, CatalogEntry[]]>;
+}
+
+function serializeCatalog(catalog: Catalog | null): SerializedCatalog | null {
+	if (!catalog) return null;
+	return {
+		providers: Array.from(catalog.providers),
+		byProviderModel: Array.from(catalog.byProviderModel.entries()),
+		byModel: Array.from(catalog.byModel.entries()),
+	};
+}
+
+function deserializeCatalog(
+	serialized: SerializedCatalog | null,
+): Catalog | null {
+	if (!serialized) return null;
+	return {
+		providers: new Set(serialized.providers),
+		byProviderModel: new Map(serialized.byProviderModel),
+		byModel: new Map(serialized.byModel),
+	};
+}
+
 export type ParseWorkerInMessage =
 	| {
 			type: "init";
-			catalog: Catalog | null;
+			catalog: SerializedCatalog | null;
 			rules: Record<string, CustomModelPriceRule>;
 	  }
 	| ({ type: "job" } & ParseJobRequest)
@@ -323,7 +350,8 @@ export async function executeParseJob(
 
 interface WorkerSlot {
 	id: number;
-	proc: ReturnType<typeof Bun.spawn>;
+	proc: ChildProcess;
+	exited: Promise<number>;
 	busy: boolean;
 	ready: Promise<void>;
 	activeJob: {
@@ -361,50 +389,96 @@ export class ParseWorkerPool {
 		} catch {
 			return null;
 		}
+		const [cmd, ...cmdArgs] = command;
+		if (!cmd) {
+			return null;
+		}
 
 		let resolveReady!: () => void;
 		const ready = new Promise<void>((resolve) => {
 			resolveReady = resolve;
 		});
 
+		let resolveExited!: (code: number) => void;
+		const exited = new Promise<number>((resolve) => {
+			resolveExited = resolve;
+		});
+
+		const proc = spawn(cmd, cmdArgs, {
+			env: {
+				...process.env,
+				CODING_TOKENS_WORKER: "parse-worker",
+			},
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+
 		const slot: WorkerSlot = {
 			id,
-			proc: null as unknown as ReturnType<typeof Bun.spawn>,
+			proc,
+			exited,
 			busy: false,
 			ready,
 			activeJob: null,
 		};
 
-		const proc = Bun.spawn(command, {
-			env: {
-				...process.env,
-				CODING_TOKENS_WORKER: "parse-worker",
-			},
-			stdout: "ignore",
-			stderr: "pipe",
-			ipc: (rawMessage: unknown) => {
-				const msg = rawMessage as ParseWorkerOutMessage;
-				if (msg.type === "ready") {
-					resolveReady();
-					return;
-				}
-				const job = slot.activeJob;
-				if (!job || msg.jobId !== job.jobId) return;
-				slot.activeJob = null;
-				slot.busy = false;
-				this.activeCount = Math.max(0, this.activeCount - 1);
-				if (msg.type === "result") {
-					job.resolve(msg);
-				} else if (msg.type === "error") {
-					job.reject(new Error(msg.error));
-				}
-				this.pump();
-			},
+		proc.stdin?.on("error", () => {
+			// Ignore broken pipe if worker exits early.
 		});
 
-		slot.proc = proc;
-		void proc.exited.then((code) => {
+		proc.stderr?.on("data", () => {
+			// Drain stderr so child process never blocks on pipe buffer.
+		});
+
+		const handleOutMessage = (msg: ParseWorkerOutMessage) => {
+			if (msg.type === "ready") {
+				resolveReady();
+				return;
+			}
+			const job = slot.activeJob;
+			if (!job || msg.jobId !== job.jobId) return;
+			slot.activeJob = null;
+			slot.busy = false;
+			this.activeCount = Math.max(0, this.activeCount - 1);
+			if (msg.type === "result") {
+				job.resolve(msg);
+			} else if (msg.type === "error") {
+				job.reject(new Error(msg.error));
+			}
+			this.pump();
+		};
+
+		const stdoutDecoder = new TextDecoder();
+		let stdoutBuffer = "";
+		proc.stdout?.on("data", (chunk: Buffer | string) => {
+			const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+			stdoutBuffer += stdoutDecoder.decode(bytes, { stream: true });
+			let nl = stdoutBuffer.indexOf("\n");
+			while (nl !== -1) {
+				const line = stdoutBuffer.slice(0, nl).trim();
+				stdoutBuffer = stdoutBuffer.slice(nl + 1);
+				if (line) {
+					try {
+						handleOutMessage(JSON.parse(line) as ParseWorkerOutMessage);
+					} catch {
+						// Ignore malformed non-protocol stdout lines if any.
+					}
+				}
+				nl = stdoutBuffer.indexOf("\n");
+			}
+		});
+
+		let exitHandled = false;
+		const handleExit = (code: number) => {
+			if (exitHandled) return;
+			exitHandled = true;
+			const tail = (stdoutBuffer + stdoutDecoder.decode()).trim();
+			if (tail) {
+				try {
+					handleOutMessage(JSON.parse(tail) as ParseWorkerOutMessage);
+				} catch {}
+			}
 			resolveReady();
+			resolveExited(code);
 			if (slot.activeJob) {
 				const job = slot.activeJob;
 				slot.activeJob = null;
@@ -417,15 +491,28 @@ export class ParseWorkerPool {
 				);
 			}
 			this.pump();
+		};
+
+		proc.on("error", () => handleExit(1));
+		proc.on("close", (code) => handleExit(code ?? 1));
+
+		this.sendToWorker(proc, {
+			type: "init",
+			catalog: serializeCatalog(this.catalog),
+			rules: this.rules,
 		});
 
-		proc.send({
-			type: "init",
-			catalog: this.catalog,
-			rules: this.rules,
-		} satisfies ParseWorkerInMessage);
-
 		return slot;
+	}
+
+	private sendToWorker(
+		proc: ChildProcess,
+		message: ParseWorkerInMessage,
+	): void {
+		if (!proc.stdin || proc.stdin.destroyed) {
+			throw new Error("Worker stdin is closed");
+		}
+		proc.stdin.write(`${JSON.stringify(message)}\n`);
 	}
 
 	start(): boolean {
@@ -465,10 +552,10 @@ export class ParseWorkerPool {
 					return;
 				}
 				try {
-					slot.proc.send({
+					this.sendToWorker(slot.proc, {
 						type: "job",
 						...next.request,
-					} satisfies ParseWorkerInMessage);
+					});
 				} catch (err) {
 					slot.activeJob = null;
 					slot.busy = false;
@@ -519,13 +606,14 @@ export class ParseWorkerPool {
 		const exits: Promise<number>[] = [];
 		for (const slot of this.workers) {
 			try {
-				slot.proc.send({ type: "shutdown" } satisfies ParseWorkerInMessage);
+				this.sendToWorker(slot.proc, { type: "shutdown" });
+				slot.proc.stdin?.end();
 			} catch {
 				try {
 					slot.proc.kill();
 				} catch {}
 			}
-			exits.push(slot.proc.exited.catch(() => 0));
+			exits.push(slot.exited.catch(() => 0));
 		}
 		await Promise.race([
 			Promise.all(exits),
@@ -546,38 +634,77 @@ export async function runParseWorker(): Promise<void> {
 	let catalog: Catalog | null = null;
 	let rules: Record<string, CustomModelPriceRule> = {};
 
+	const writeOut = (msg: ParseWorkerOutMessage) => {
+		process.stdout.write(`${JSON.stringify(msg)}\n`);
+	};
+
 	await new Promise<void>((resolve) => {
-		const onMessage = async (rawMessage: unknown) => {
-			const msg = rawMessage as ParseWorkerInMessage;
-			if (msg.type === "init") {
-				catalog = msg.catalog;
-				rules = msg.rules;
-				process.send?.({ type: "ready" } satisfies ParseWorkerOutMessage);
-				return;
-			}
-			if (msg.type === "shutdown") {
-				process.off("message", onMessage);
-				resolve();
-				return;
-			}
-			if (msg.type === "job") {
-				try {
-					const result = await executeParseJob(msg, catalog, rules);
-					process.send?.({
-						type: "result",
-						...result,
-					} satisfies ParseWorkerOutMessage);
-				} catch (err) {
-					process.send?.({
-						type: "error",
-						jobId: msg.jobId,
-						harness: msg.harness,
-						error: err instanceof Error ? err.message : String(err),
-					} satisfies ParseWorkerOutMessage);
+		const decoder = new TextDecoder();
+		let buffer = "";
+		let closed = false;
+		let chain = Promise.resolve();
+
+		const finish = () => {
+			if (closed) return;
+			closed = true;
+			process.stdin.off("data", onData);
+			process.stdin.off("end", onEnd);
+			resolve();
+		};
+
+		const handleLine = (line: string) => {
+			if (!line || closed) return;
+			const msg = JSON.parse(line) as ParseWorkerInMessage;
+			chain = chain.then(async () => {
+				if (closed) return;
+				if (msg.type === "init") {
+					catalog = deserializeCatalog(msg.catalog);
+					rules = msg.rules;
+					writeOut({ type: "ready" });
+					return;
 				}
+				if (msg.type === "shutdown") {
+					finish();
+					return;
+				}
+				if (msg.type === "job") {
+					try {
+						const result = await executeParseJob(msg, catalog, rules);
+						writeOut({
+							type: "result",
+							...result,
+						});
+					} catch (err) {
+						writeOut({
+							type: "error",
+							jobId: msg.jobId,
+							harness: msg.harness,
+							error: err instanceof Error ? err.message : String(err),
+						});
+					}
+				}
+			});
+		};
+
+		const onData = (chunk: Uint8Array) => {
+			buffer += decoder.decode(chunk, { stream: true });
+			let nl = buffer.indexOf("\n");
+			while (nl !== -1) {
+				const line = buffer.slice(0, nl).trim();
+				buffer = buffer.slice(nl + 1);
+				handleLine(line);
+				nl = buffer.indexOf("\n");
 			}
 		};
-		process.on("message", onMessage);
+
+		const onEnd = () => {
+			const tail = (buffer + decoder.decode()).trim();
+			if (tail) handleLine(tail);
+			void chain.finally(finish);
+		};
+
+		process.stdin.on("data", onData);
+		process.stdin.on("end", onEnd);
 	});
 }
 

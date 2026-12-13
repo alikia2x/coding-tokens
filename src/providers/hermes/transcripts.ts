@@ -1,7 +1,7 @@
-import type { Database } from "bun:sqlite";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { openSafeReadonlyDatabase, tablesIn } from "../../platform/sqlite";
+import type { SqliteDatabase as Database } from "../../platform/sqlite-driver";
 import {
 	addItem,
 	addToolCall,

@@ -558,5 +558,108 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			expect(res.stdout).toContain("#compdef coding-tokens");
 			expect(res.stdout).toContain("compdef _coding-tokens coding-tokens");
 		});
+
+		test("CLI-T3-10: help query documents boolean syntax and field qualifiers", async () => {
+			const res = await execCli(["help", "query"]);
+			expect(res.exitCode).toBe(0);
+			expect(res.stdout).toContain("harness:<id>");
+			expect(res.stdout).toContain("AND");
+			expect(res.stdout).toContain("OR");
+		});
+
+		test("CLI-T3-11: --format json emits structured JSON errors on invalid commands", async () => {
+			const res = await execCli(["quotass", "--format", "json"]);
+			expect(res.exitCode).toBe(2);
+			const parsed = JSON.parse(res.stderr) as {
+				error: { code: string; message: string; suggestion?: string };
+			};
+			expect(parsed.error.code).toBe("unknown_command");
+			expect(parsed.error.suggestion).toContain("quotas");
+		});
+
+		test("CLI-T3-12: quotas config persists monthlyPriceUsd and quotas value outputs valid JSON", async () => {
+			const setRes = await execCli([
+				"quotas",
+				"config",
+				"claude",
+				"--monthly-price",
+				"20",
+				"--format",
+				"json",
+			]);
+			expect(setRes.exitCode).toBe(0);
+			const setParsed = JSON.parse(setRes.stdout) as {
+				config: { providerId: string; monthlyPriceUsd?: number | null };
+			};
+			expect(setParsed.config.providerId).toBe("claude");
+			expect(setParsed.config.monthlyPriceUsd).toBe(20);
+
+			const resetRes = await execCli([
+				"quotas",
+				"config",
+				"claude",
+				"--monthly-price",
+				"reset",
+				"--format",
+				"json",
+			]);
+			expect(resetRes.exitCode).toBe(0);
+			const resetParsed = JSON.parse(resetRes.stdout) as {
+				config: { monthlyPriceUsd?: number | null };
+			};
+			expect(resetParsed.config.monthlyPriceUsd ?? null).toBeNull();
+
+			const valRes = await execCli(["quotas", "value", "--format", "json"]);
+			expect(valRes.exitCode).toBe(0);
+			const valParsed = JSON.parse(valRes.stdout) as {
+				periodDays: number;
+				providers: unknown[];
+			};
+			expect(valParsed.periodDays).toBe(30);
+			expect(Array.isArray(valParsed.providers)).toBe(true);
+		});
+
+		test("CLI-T3-13: show slicing and sessions offset pagination work end-to-end", async () => {
+			const showRes = await execCli([
+				"show",
+				"codex-sess-1",
+				"--only",
+				"user",
+				"--max-chars",
+				"500",
+				"--format",
+				"json",
+			]);
+			expect(showRes.exitCode).toBe(0);
+			const showParsed = JSON.parse(showRes.stdout) as {
+				items: Array<{ role: string }>;
+				filteredItems: number;
+				omittedItems: number;
+			};
+			expect(showParsed.items.length).toBeGreaterThan(0);
+			expect(showParsed.items.every((item) => item.role === "user")).toBe(true);
+			expect(showParsed.omittedItems).toBe(0);
+
+			const pageRes = await execCli([
+				"sessions",
+				"--offset",
+				"0",
+				"--limit",
+				"1",
+				"--format",
+				"json",
+			]);
+			expect(pageRes.exitCode).toBe(0);
+			const pageParsed = JSON.parse(pageRes.stdout) as {
+				offset: number;
+				limit: number;
+				returned: number;
+				sessions: unknown[];
+			};
+			expect(pageParsed.offset).toBe(0);
+			expect(pageParsed.limit).toBe(1);
+			expect(pageParsed.returned).toBeLessThanOrEqual(1);
+			expect(pageParsed.sessions.length).toBe(pageParsed.returned);
+		});
 	});
 });

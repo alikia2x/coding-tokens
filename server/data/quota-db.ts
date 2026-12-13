@@ -1,5 +1,8 @@
+import {
+	QUOTA_PROVIDER_CATALOG,
+	type QuotaProviderCatalogEntry,
+} from "@shared/quota-providers";
 import type {
-	HarnessName,
 	QuotaAuthSource,
 	QuotaCredentialStatus,
 	QuotaExtraUsage,
@@ -17,42 +20,11 @@ import type { StoreDatabase } from "./database";
 const DEDUP_WINDOW_MS = 60_000;
 const DAY_MS = 86_400_000;
 
-interface QuotaProviderMeta {
-	displayName: string;
-	harnessId: HarnessName | null;
-}
-
-const QUOTA_PROVIDER_META: Record<QuotaProviderId, QuotaProviderMeta> = {
-	claude: { displayName: "Claude", harnessId: "claude" },
-	codex: { displayName: "Codex", harnessId: "codex" },
-	gemini: { displayName: "Gemini", harnessId: "gemini" },
-	copilot: { displayName: "GitHub Copilot", harnessId: "copilot" },
-	cursor: { displayName: "Cursor", harnessId: "cursor" },
-	antigravity: { displayName: "Antigravity", harnessId: "antigravity" },
-	kiro: { displayName: "Kiro", harnessId: "kiro" },
-	amp: { displayName: "Amp", harnessId: "amp" },
-	kimi: { displayName: "Kimi Code", harnessId: "kimi" },
-	zai: { displayName: "Z.AI", harnessId: null },
-	minimax: { displayName: "MiniMax", harnessId: null },
-	"opencode-go": { displayName: "OpenCode Go", harnessId: "opencode" },
-	kilo: { displayName: "Kilo", harnessId: "kilo" },
-	factory: { displayName: "Factory Droid", harnessId: "factory" },
-	devin: { displayName: "Devin", harnessId: null },
-	windsurf: { displayName: "Windsurf", harnessId: "windsurf" },
-	jetbrains: { displayName: "JetBrains AI", harnessId: null },
-	zed: { displayName: "Zed AI", harnessId: "zed" },
-	commandcode: { displayName: "Command Code", harnessId: "commandcode" },
-	mimo: { displayName: "Xiaomi MiMo", harnessId: null },
-	zenmux: { displayName: "ZenMux", harnessId: null },
-	"ollama-cloud": { displayName: "Ollama Cloud", harnessId: null },
-	volcengine: { displayName: "Volcengine", harnessId: null },
-	alibaba: { displayName: "Alibaba Cloud", harnessId: null },
-	qwencloud: { displayName: "Qwen Cloud", harnessId: null },
-	openrouter: { displayName: "OpenRouter", harnessId: null },
-	grok: { displayName: "Grok", harnessId: null },
-	augment: { displayName: "Augment Code", harnessId: "augment" },
-	warp: { displayName: "Warp", harnessId: null },
-};
+type QuotaProviderMeta = Pick<
+	QuotaProviderCatalogEntry,
+	"displayName" | "harnessId"
+>;
+const QUOTA_PROVIDER_META = QUOTA_PROVIDER_CATALOG;
 
 interface QuotaSnapshotRow {
 	id: number;
@@ -210,7 +182,7 @@ function extractPrimaryAndSecondaryWindows(windows: readonly QuotaWindow[]): {
 }
 
 function shouldInsertSnapshot(
-	latest: QuotaSnapshotRow | undefined,
+	latest: QuotaSnapshotRow | null | undefined,
 	snapshot: QuotaProviderSnapshot,
 ): boolean {
 	if (!latest) return true;
@@ -331,9 +303,7 @@ export function insertQuotaSnapshots(
 	db.transaction(() => {
 		for (const snapshot of snapshots) {
 			const accountKey = snapshot.accountKey ?? "";
-			const latest = readLatestStmt.get(snapshot.providerId, accountKey) as
-				| QuotaSnapshotRow
-				| undefined;
+			const latest = readLatestStmt.get(snapshot.providerId, accountKey);
 
 			if (!shouldInsertSnapshot(latest, snapshot)) {
 				if (
@@ -461,9 +431,7 @@ export function readLatestQuotaSnapshots(
 			!isCredentialCleared(row.credential_status) &&
 			isTransientFetchFailure(row.fetch_status)
 		) {
-			const priorOk = readPriorOkStmt.get(row.provider_id, row.account_key) as
-				| QuotaSnapshotRow
-				| undefined;
+			const priorOk = readPriorOkStmt.get(row.provider_id, row.account_key);
 			if (priorOk) {
 				const resetCredits =
 					parseResetCreditsJson(row.reset_credits_json) ??

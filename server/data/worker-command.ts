@@ -7,11 +7,11 @@ import path from "node:path";
  * builds (`index.js` dispatched via `CODING_TOKENS_WORKER`).
  */
 export function resolveWorkerCommand(workerFilename: string): string[] {
-	const localWorker = path.resolve(import.meta.dir, workerFilename);
+	const localWorker = path.resolve(import.meta.dirname, workerFilename);
 	if (existsSync(localWorker)) {
 		return [process.execPath, localWorker];
 	}
-	const bundledEntry = path.resolve(import.meta.dir, "index.js");
+	const bundledEntry = path.resolve(import.meta.dirname, "index.js");
 	if (existsSync(bundledEntry)) {
 		return [process.execPath, bundledEntry];
 	}

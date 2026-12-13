@@ -1,3 +1,7 @@
+import {
+	formatClockResetTime,
+	formatCompactCountdown,
+} from "@shared/quota-display";
 import type {
 	QuotaAuthSource,
 	QuotaExtraUsage,
@@ -5,11 +9,13 @@ import type {
 	QuotaProviderId,
 	QuotaProviderSnapshot,
 	QuotaWindow,
+	TrayResetTimeStyle,
 } from "@shared/types";
 import type { TranslationKey } from "../lib/locales/en";
 
+export { formatClockResetTime };
+
 export type QuotaFilterTab = "all" | "active" | "attention";
-export type QuotaHistoryRange = "24h" | "7d" | "30d" | "90d";
 
 export type QuotaPaceStatus = "ahead" | "on_track" | "over_pace";
 
@@ -349,22 +355,7 @@ export function formatResetCountdown(
 	resetsAt: number | null,
 	nowMs = Date.now(),
 ): string | null {
-	if (resetsAt === null || !Number.isFinite(resetsAt)) return null;
-	const remainingMs = resetsAt - nowMs;
-	if (remainingMs <= 0) return null;
-	const totalMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
-	const days = Math.floor(totalMinutes / (24 * 60));
-	const hours = Math.floor(totalMinutes / 60) % 24;
-	const minutes = totalMinutes % 60;
-	if (days > 0) {
-		if (hours > 0) return `${days}d ${hours}h`;
-		if (minutes > 0) return `${days}d ${minutes}m`;
-		return `${days}d`;
-	}
-	if (hours > 0) {
-		return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-	}
-	return `${totalMinutes}m`;
+	return formatCompactCountdown(resetsAt, nowMs);
 }
 
 export function formatDurationSecondsLocalized(
@@ -406,13 +397,29 @@ export function formatResetCountdownLocalized(
 	return formatDurationSecondsLocalized(t, remainingMs / 1000);
 }
 
-export function formatClockResetTime(resetsAt: number | null): string | null {
+export function formatResetLabelLocalized(
+	t: TranslateFn,
+	resetsAt: number | null,
+	nowMs = Date.now(),
+	style: TrayResetTimeStyle = "countdown",
+): string | null {
 	if (resetsAt === null || !Number.isFinite(resetsAt)) return null;
-	const date = new Date(resetsAt);
-	if (!Number.isFinite(date.getTime())) return null;
-	const hours = String(date.getHours()).padStart(2, "0");
-	const minutes = String(date.getMinutes()).padStart(2, "0");
-	return `${hours}:${minutes}`;
+	const remainingMs = resetsAt - nowMs;
+	if (remainingMs <= 0) {
+		return t("quotas.resetSoon");
+	}
+	if (style === "clock") {
+		const clock = formatClockResetTime(resetsAt, nowMs, true);
+		if (!clock) return null;
+		return clock.includes(" ")
+			? t("quotas.resetsOnDate", { time: clock })
+			: t("quotas.resetsAtTime", { time: clock });
+	}
+	if (remainingMs < 60_000) {
+		return t("quotas.resetUnderMinute");
+	}
+	const duration = formatDurationSecondsLocalized(t, remainingMs / 1000);
+	return duration ? t("quotas.resetsIn", { time: duration }) : null;
 }
 
 const EXACT_WINDOW_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -491,7 +498,7 @@ export function localizeQuotaWindowLabel(
 			normalizedGroup === "claude & gpt" ||
 			normalizedGroup === "claude/gpt" ||
 			normalizedGroup === "claude / gpt"
-				? t("quotas.window.claudeAndGpt")
+				? "Claude/GPT"
 				: groupRaw;
 		return t("quotas.window.groupFiveHour", { group });
 	}
@@ -504,7 +511,7 @@ export function localizeQuotaWindowLabel(
 			normalizedGroup === "claude & gpt" ||
 			normalizedGroup === "claude/gpt" ||
 			normalizedGroup === "claude / gpt"
-				? t("quotas.window.claudeAndGpt")
+				? "Claude/GPT"
 				: groupRaw;
 		return t("quotas.window.groupWeekly", { group });
 	}
@@ -711,32 +718,41 @@ export function formatWindowAmountLocalized(
 	if (window.unit?.trim().toLowerCase() === "unlimited") {
 		return t("quotas.unlimited");
 	}
-	if (window.usedAmount === null && window.limitAmount === null) return null;
+	const used =
+		typeof window.usedAmount === "number" && Number.isFinite(window.usedAmount)
+			? window.usedAmount
+			: null;
+	const limit =
+		typeof window.limitAmount === "number" &&
+		Number.isFinite(window.limitAmount)
+			? window.limitAmount
+			: null;
+	if (used === null && limit === null) return null;
 	if (
 		window.usedPercent === null &&
 		window.remainingPercent === null &&
-		window.limitAmount === null &&
-		window.usedAmount === 0
+		limit === null &&
+		used === 0
 	) {
 		return null;
 	}
 	const isUsd = window.unit?.trim().toUpperCase() === "USD";
 	if (isUsd) {
-		if (window.usedAmount !== null && window.limitAmount !== null) {
-			return `${formatUsdValue(window.usedAmount)} / ${formatUsdValue(window.limitAmount)}`;
+		if (used !== null && limit !== null) {
+			return `${formatUsdValue(used)} / ${formatUsdValue(limit)}`;
 		}
-		if (window.usedAmount !== null) return formatUsdValue(window.usedAmount);
-		return formatUsdValue(window.limitAmount as number);
+		if (used !== null) return formatUsdValue(used);
+		return formatUsdValue(limit as number);
 	}
 	const localizedUnit = localizeQuotaUnit(t, window.unit);
 	const suffix = localizedUnit ? ` ${localizedUnit}` : "";
-	if (window.usedAmount !== null && window.limitAmount !== null) {
-		return `${formatNumericValue(window.usedAmount)} / ${formatNumericValue(window.limitAmount)}${suffix}`;
+	if (used !== null && limit !== null) {
+		return `${formatNumericValue(used)} / ${formatNumericValue(limit)}${suffix}`;
 	}
-	if (window.usedAmount !== null) {
-		return `${formatNumericValue(window.usedAmount)}${suffix}`;
+	if (used !== null) {
+		return `${formatNumericValue(used)}${suffix}`;
 	}
-	return `${formatNumericValue(window.limitAmount as number)}${suffix}`;
+	return `${formatNumericValue(limit as number)}${suffix}`;
 }
 
 export function formatExtraUsageValueLocalized(
@@ -748,39 +764,52 @@ export function formatExtraUsageValueLocalized(
 	if (rawUnit?.toLowerCase() === "unlimited") {
 		return t("quotas.unlimited");
 	}
+	const used =
+		typeof extra.usedAmount === "number" && Number.isFinite(extra.usedAmount)
+			? extra.usedAmount
+			: null;
+	const limit =
+		typeof extra.limitAmount === "number" && Number.isFinite(extra.limitAmount)
+			? extra.limitAmount
+			: null;
+	const remaining =
+		typeof extra.remainingAmount === "number" &&
+		Number.isFinite(extra.remainingAmount)
+			? extra.remainingAmount
+			: null;
 	const isUsd =
 		rawCurrency?.toUpperCase() === "USD" || rawUnit?.toUpperCase() === "USD";
 	if (isUsd) {
-		if (extra.usedAmount !== null && extra.limitAmount !== null) {
-			return `${formatUsdValue(extra.usedAmount)} / ${formatUsdValue(extra.limitAmount)}`;
+		if (used !== null && limit !== null) {
+			return `${formatUsdValue(used)} / ${formatUsdValue(limit)}`;
 		}
-		if (extra.remainingAmount !== null) {
-			return formatUsdValue(extra.remainingAmount);
+		if (remaining !== null) {
+			return formatUsdValue(remaining);
 		}
-		if (extra.usedAmount !== null) {
-			return formatUsdValue(extra.usedAmount);
+		if (used !== null) {
+			return formatUsdValue(used);
 		}
 		return "—";
 	}
 	if (rawCurrency) {
 		const fmt = (val: number) => `${rawCurrency} ${formatNumericValue(val)}`;
-		if (extra.usedAmount !== null && extra.limitAmount !== null) {
-			return `${fmt(extra.usedAmount)} / ${fmt(extra.limitAmount)}`;
+		if (used !== null && limit !== null) {
+			return `${fmt(used)} / ${fmt(limit)}`;
 		}
-		if (extra.remainingAmount !== null) return fmt(extra.remainingAmount);
-		if (extra.usedAmount !== null) return fmt(extra.usedAmount);
+		if (remaining !== null) return fmt(remaining);
+		if (used !== null) return fmt(used);
 		return "—";
 	}
 	const localizedUnit = localizeQuotaUnit(t, rawUnit);
 	const suffix = localizedUnit ? ` ${localizedUnit}` : "";
-	if (extra.usedAmount !== null && extra.limitAmount !== null) {
-		return `${formatNumericValue(extra.usedAmount)} / ${formatNumericValue(extra.limitAmount)}${suffix}`;
+	if (used !== null && limit !== null) {
+		return `${formatNumericValue(used)} / ${formatNumericValue(limit)}${suffix}`;
 	}
-	if (extra.remainingAmount !== null) {
-		return `${formatNumericValue(extra.remainingAmount)}${suffix}`;
+	if (remaining !== null) {
+		return `${formatNumericValue(remaining)}${suffix}`;
 	}
-	if (extra.usedAmount !== null) {
-		return `${formatNumericValue(extra.usedAmount)}${suffix}`;
+	if (used !== null) {
+		return `${formatNumericValue(used)}${suffix}`;
 	}
 	return "—";
 }
@@ -996,22 +1025,85 @@ export function sortQuotaSnapshots(
 	});
 }
 
-export function resolveHistoryTimeRange(
-	range: QuotaHistoryRange,
-	nowMs = Date.now(),
-): { from: number; until: number } {
-	const hours =
-		range === "24h"
-			? 24
-			: range === "7d"
-				? 7 * 24
-				: range === "30d"
-					? 30 * 24
-					: 90 * 24;
+export interface QuotaChartPoint {
+	capturedAt: number;
+	[key: string]: number;
+}
+
+// Polls from different providers rarely share timestamps. Hold a step only
+// between nearby observations and leave longer gaps blank.
+export function quotaChartRows(rows: QuotaChartPoint[], keys: string[]) {
+	const result: QuotaChartPoint[] = [];
+	const maxGap = 3600000;
+	for (const row of rows) {
+		const prev = result.at(-1);
+		if (prev && row.capturedAt - prev.capturedAt > maxGap)
+			result.push({ capturedAt: prev.capturedAt + 1 });
+		result.push(row);
+	}
+	for (const key of keys) {
+		let last = -1;
+		for (let i = 0; i < result.length; i++) {
+			const point = result[i];
+			if (!point || point[key] === undefined) continue;
+			const prev = result[last];
+			if (prev && point.capturedAt - prev.capturedAt <= maxGap) {
+				for (let j = last + 1; j < i; j++) {
+					const between = result[j];
+					if (between) between[key] = prev[key] ?? 0;
+				}
+			}
+			last = i;
+		}
+	}
+	return result;
+}
+export function quotaHistoryBounds(
+	range: { key: string; from: number | null; until: number | null },
+	now: number,
+) {
+	const fixed =
+		range.key === "custom" ||
+		range.key === "yesterday" ||
+		range.key === "last-month";
 	return {
-		from: nowMs - hours * 3_600_000,
-		until: nowMs,
+		from: range.from ?? 0,
+		until: fixed && range.until !== null ? range.until - 1 : now,
 	};
+}
+
+export function quotaHistoryTicks(from: number, until: number) {
+	const span = until - from;
+	const hour = 3600000;
+	const day = 24 * hour;
+	const cursor = new Date(from);
+	const ticks: number[] = [];
+	if (span <= 36 * hour) {
+		const step =
+			[1, 5, 10, 15, 30, 60, 120, 180, 240, 360].find(
+				(m) => m * 60000 >= span / 7,
+			) ?? 360;
+		cursor.setSeconds(0, 0);
+		cursor.setMinutes(
+			cursor.getMinutes() -
+				((cursor.getHours() * 60 + cursor.getMinutes()) % step),
+		);
+		while (cursor.getTime() <= until) {
+			if (cursor.getTime() >= from) ticks.push(cursor.getTime());
+			cursor.setMinutes(cursor.getMinutes() + step);
+		}
+	} else {
+		cursor.setHours(0, 0, 0, 0);
+		const months = span > 120 * day ? Math.ceil(span / (180 * day)) : 0;
+		const days = [1, 2, 5, 7, 14, 21].find((d) => d * day >= span / 7) ?? 21;
+		if (months) cursor.setDate(1);
+		while (cursor.getTime() <= until) {
+			if (cursor.getTime() >= from) ticks.push(cursor.getTime());
+			if (months) cursor.setMonth(cursor.getMonth() + months);
+			else cursor.setDate(cursor.getDate() + days);
+		}
+	}
+	return ticks.length >= 2 ? ticks : [from, until];
 }
 
 export function sanitizeDiagnosticDetail(

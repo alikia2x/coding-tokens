@@ -105,11 +105,29 @@ function normalizeDisplay(display: Display | null | undefined): Display {
 
 function findContainingDisplay(
 	centerX: number,
+	centerY: number | null,
 	primary: Display,
 	displays?: readonly Display[] | null,
 ): Display {
 	if (!displays || displays.length === 0) {
 		return primary;
+	}
+	if (centerY !== null) {
+		for (const candidate of displays) {
+			if (!isValidRect(candidate.bounds)) continue;
+			const left = candidate.bounds.x;
+			const right = candidate.bounds.x + candidate.bounds.width;
+			const top = candidate.bounds.y;
+			const bottom = candidate.bounds.y + candidate.bounds.height;
+			if (
+				centerX >= left &&
+				centerX <= right &&
+				centerY >= top &&
+				centerY <= bottom
+			) {
+				return normalizeDisplay(candidate);
+			}
+		}
 	}
 	for (const candidate of displays) {
 		if (!isValidRect(candidate.bounds)) continue;
@@ -135,6 +153,7 @@ export function computePopoverFrame(
 	const display = trayBounds
 		? findContainingDisplay(
 				trayBounds.x + trayBounds.width / 2,
+				trayBounds.y + trayBounds.height / 2,
 				primary,
 				input.displays,
 			)
@@ -332,7 +351,7 @@ export function createTrayPopoverController(
 		const trayBounds = input.trayBounds ?? null;
 		const nowMs = now();
 
-		if (visible) {
+		if (visible && providerId === lastProviderId) {
 			hideWindow();
 			return;
 		}
@@ -395,11 +414,14 @@ export function createTrayPopoverController(
 			displays,
 			isMac,
 		});
-		if (computed.height === currentFrame.height) return;
-		currentFrame = {
-			...currentFrame,
-			height: computed.height,
-		};
+		if (
+			computed.height === currentFrame.height &&
+			computed.y === currentFrame.y &&
+			computed.x === currentFrame.x
+		) {
+			return;
+		}
+		currentFrame = computed;
 		if (win && visible) {
 			try {
 				win.setFrame(

@@ -3,6 +3,7 @@ import {
 	type QuotaProviderId,
 	type QuotaProviderSettingEntry,
 } from "@shared/types";
+import { CodexBarNotFoundError } from "../data/codexbar";
 import { store } from "../data/store";
 
 const QUOTA_PROVIDER_SET = new Set<string>(QUOTA_PROVIDER_IDS);
@@ -68,6 +69,19 @@ export async function handleQuotasRoute(
 		return helpers.json(store.quotasStatus());
 	}
 
+	if (segments.length === 3 && sub === "import-codexbar" && method === "POST") {
+		const body = await helpers.readJsonBody(request);
+		if (body.confirm !== true)
+			throw helpers.validationError("Confirm quota history import");
+		try {
+			return helpers.json(store.importCodexBarHistory());
+		} catch (error) {
+			if (error instanceof CodexBarNotFoundError) {
+				throw helpers.validationError(error.message, 404);
+			}
+			throw error;
+		}
+	}
 	if (segments.length === 3 && sub === "refresh" && method === "POST") {
 		const body = await readOptionalJsonBody(request, helpers);
 		let providerIds: QuotaProviderId[] | undefined;
@@ -88,8 +102,10 @@ export async function handleQuotasRoute(
 		const providerId = rawProvider
 			? assertQuotaProviderId(rawProvider, helpers)
 			: undefined;
-		const accountKey = url.searchParams.get("accountKey") ?? undefined;
-		const windowId = url.searchParams.get("windowId") ?? undefined;
+		const rawAccountKey = url.searchParams.get("accountKey")?.trim();
+		const accountKey = rawAccountKey ? rawAccountKey : undefined;
+		const rawWindowId = url.searchParams.get("windowId")?.trim();
+		const windowId = rawWindowId ? rawWindowId : undefined;
 		const from = helpers.numberParam(url, "from") ?? undefined;
 		const until = helpers.numberParam(url, "until") ?? undefined;
 		if (from !== undefined && until !== undefined && from > until) {
@@ -100,8 +116,20 @@ export async function handleQuotasRoute(
 		);
 	}
 
+	if (segments.length === 3 && sub === "value" && method === "GET") {
+		const rawProvider = url.searchParams.get("providerId");
+		const providerId = rawProvider
+			? assertQuotaProviderId(rawProvider, helpers)
+			: undefined;
+		const periodDays = helpers.numberParam(url, "periodDays") ?? undefined;
+		const historyDays = helpers.numberParam(url, "historyDays") ?? undefined;
+		return helpers.json(
+			store.quotaValue({ providerId, periodDays, historyDays }),
+		);
+	}
+
 	if (segments.length === 3 && sub === "config" && method === "GET") {
-		return helpers.json({ configs: store.quotasStatus().configs });
+		return helpers.json({ configs: store.quotasConfigs() });
 	}
 
 	if (segments.length === 3 && sub === "config" && method === "POST") {
@@ -126,6 +154,20 @@ export async function handleQuotasRoute(
 				throw helpers.validationError("apiKey must be a string or null", 400);
 			}
 			patch.apiKey = body.apiKey;
+		}
+		if (body.monthlyPriceUsd !== undefined) {
+			if (
+				body.monthlyPriceUsd !== null &&
+				(typeof body.monthlyPriceUsd !== "number" ||
+					!Number.isFinite(body.monthlyPriceUsd) ||
+					body.monthlyPriceUsd < 0)
+			) {
+				throw helpers.validationError(
+					"monthlyPriceUsd must be a non-negative number or null",
+					400,
+				);
+			}
+			patch.monthlyPriceUsd = body.monthlyPriceUsd;
 		}
 
 		const updated = store.updateQuotaConfig(providerId, patch);

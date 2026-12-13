@@ -562,8 +562,11 @@ export const antigravityAdapter: QuotaProviderAdapter = {
 					const fileRes = await readJsonFileIfExists<{ access_token?: string }>(
 						oauthCandidate,
 					);
-					if (fileRes.ok && fileRes.data.access_token) {
-						accessToken = fileRes.data.access_token.trim();
+					const trimmedToken = fileRes.ok
+						? fileRes.data.access_token?.trim()
+						: undefined;
+					if (trimmedToken) {
+						accessToken = trimmedToken;
 						authSource = "credential_file";
 						break;
 					} else if (!fileRes.ok && fileRes.reason === "parse_error") {
@@ -602,13 +605,19 @@ export const antigravityAdapter: QuotaProviderAdapter = {
 				windowMinutes: number | null;
 				resetsAt: number | null;
 			}> = [];
+			const seen = new Set<string>();
 			for (const [modelId, info] of Object.entries(res.data.models ?? {})) {
 				const rem = info.quotaInfo?.remainingFraction;
 				if (typeof rem !== "number") {
 					continue;
 				}
+				const id = modelId.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+				if (seen.has(id)) {
+					continue;
+				}
+				seen.add(id);
 				items.push({
-					id: modelId.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+					id,
 					label: info.displayName ?? modelId,
 					remainingFraction: rem,
 					windowMinutes: null,

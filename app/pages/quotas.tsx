@@ -21,6 +21,7 @@ import {
 	sortQuotaSnapshots,
 } from "~/components/quota-format";
 import { QuotaHistoryChart } from "~/components/quota-history-chart";
+import { QuotaValueSection } from "~/components/quota-value-section";
 import { SectionHeading } from "~/components/section-heading";
 import { SummaryStrip } from "~/components/summary-strip";
 import { Button } from "~/components/ui/button";
@@ -489,6 +490,8 @@ export function QuotasPage() {
 					) : null}
 				</>
 			)}
+
+			<QuotaValueSection />
 
 			<QuotaHistoryChart
 				snapshots={detectedSnapshots}

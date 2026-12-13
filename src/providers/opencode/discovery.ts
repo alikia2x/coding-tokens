@@ -1,9 +1,9 @@
-import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { openSafeReadonlyDatabase, tablesIn } from "../../platform/sqlite";
+import type { SqliteDatabase as Database } from "../../platform/sqlite-driver";
 import { normalizedCwd, objectOrEmpty, textOrNull } from "../../util";
 import type {
 	CatalogMetadataEntry,
@@ -171,7 +171,7 @@ export async function discoverOpenCodeSessions(
 						handle.db,
 						"session_v2",
 						dbPath,
-						stat,
+						{ mtimeMs: stat.mtimeMs, size: stat.size },
 						sessionMap,
 						parentIds,
 					);
@@ -181,7 +181,7 @@ export async function discoverOpenCodeSessions(
 						handle.db,
 						"session",
 						dbPath,
-						stat,
+						{ mtimeMs: stat.mtimeMs, size: stat.size },
 						sessionMap,
 						parentIds,
 					);

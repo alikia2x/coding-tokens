@@ -1,5 +1,7 @@
 import {
 	formatMenuBarReadout,
+	resolveEffectiveTrayIconStyle,
+	resolveEffectiveTrayMergedSource,
 	resolveWindowRemainingPercent,
 	selectMenuBarWindow,
 } from "@shared/quota-display";
@@ -9,11 +11,12 @@ import type {
 	QuotaProviderSnapshot,
 	QuotaStatusPayload,
 	QuotaWindow,
-	TrayIconStyle,
-	TrayMergedSource,
 	TrayResetTimeStyle,
 	TrayTextMode,
 } from "@shared/types";
+
+export { resolveEffectiveTrayIconStyle, resolveEffectiveTrayMergedSource };
+
 import { cn } from "cn";
 import { useId, useMemo } from "react";
 import { QuotaBrandMark } from "~/components/quota-brand-mark";
@@ -31,51 +34,6 @@ export interface MenuBarPreviewItem {
 	secondaryRemaining: number | null;
 	resetsAt: number | null;
 	stale: boolean;
-}
-
-export function resolveEffectiveTrayIconStyle(
-	settings: AppSettings,
-): TrayIconStyle {
-	if (
-		settings.trayIconStyle === "brand_with_text" ||
-		settings.trayIconStyle === "meter" ||
-		settings.trayIconStyle === "meter_with_text"
-	) {
-		return settings.trayIconStyle;
-	}
-	if (
-		settings.showTrayWindowTitle === false ||
-		settings.trayDisplayMode === "icon_only"
-	) {
-		return "meter";
-	}
-	if (
-		settings.trayDisplayMode === "lowest_remaining" ||
-		settings.trayDisplayMode === "primary_provider"
-	) {
-		return "meter_with_text";
-	}
-	return "brand_with_text";
-}
-
-export function resolveEffectiveTrayMergedSource(
-	settings: AppSettings,
-): TrayMergedSource {
-	if (
-		settings.trayMergedSource === "current_selection" ||
-		settings.trayMergedSource === "auto" ||
-		settings.trayMergedSource === "lowest_remaining" ||
-		settings.trayMergedSource === "primary_provider"
-	) {
-		return settings.trayMergedSource;
-	}
-	if (settings.trayDisplayMode === "lowest_remaining") {
-		return "lowest_remaining";
-	}
-	if (settings.trayDisplayMode === "primary_provider") {
-		return "primary_provider";
-	}
-	return "current_selection";
 }
 
 function clampPercent(value: number): number {
@@ -342,6 +300,15 @@ export function selectMenuBarPreviewItems(
 		}
 		const fallback = [...candidates].sort(sortFreshFirst)[0];
 		return fallback ? [fallback] : [];
+	}
+
+	if (mergedSource === "primary_provider") {
+		const target = settings.trayPrimaryProvider
+			? candidates.find(
+					(item) => item.providerId === settings.trayPrimaryProvider,
+				)
+			: [...candidates].sort(sortFreshFirst)[0];
+		return target ? [target] : [];
 	}
 
 	if (settings.trayPrimaryProvider) {

@@ -587,6 +587,20 @@ describe("menu-bar-preview", () => {
 		expect(ids).toContain("tray-merged-source");
 		expect(ids).toContain("tray-provider-window-antigravity");
 		expect(ids).toContain("tray-provider-window-claude");
+
+		const meterEntries = buildResidentTrayEntries({
+			settings: makeSettings({
+				trayIconStyle: "meter",
+				trayTextMode: "icon_only",
+			}),
+			update: () => {},
+			t: tEn,
+			quotasPayload: makePayload([agySnapshot]),
+		});
+		const meterIds = meterEntries.map((entry) => entry.id);
+		expect(meterIds).toContain("tray-icon-style");
+		expect(meterIds).toContain("tray-text-mode");
+		expect(meterIds).not.toContain("tray-show-window-label");
 	});
 });
 

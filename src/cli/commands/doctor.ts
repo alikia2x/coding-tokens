@@ -310,9 +310,13 @@ export async function runDoctorCommand(args: string[]): Promise<void> {
 				};
 			});
 
+			const runtimeLabel =
+				typeof process.versions.bun === "string"
+					? `Bun ${process.versions.bun}`
+					: `Node ${process.version}`;
 			const report = {
 				version: CLI_VERSION,
-				runtime: `Bun ${Bun.version}`,
+				runtime: runtimeLabel,
 				platform: `${process.platform}/${process.arch}`,
 				database: {
 					path: dbPath,
@@ -334,7 +338,7 @@ export async function runDoctorCommand(args: string[]): Promise<void> {
 
 			console.log(style.bold(`Coding Tokens Diagnostics (v${CLI_VERSION})`));
 			console.log(
-				`${style.dim("Runtime:")} Bun ${Bun.version}   ${style.dim("Platform:")} ${process.platform}/${process.arch}`,
+				`${style.dim("Runtime:")} ${runtimeLabel}   ${style.dim("Platform:")} ${process.platform}/${process.arch}`,
 			);
 			console.log(
 				`${style.dim("Database:")} ${shortenHome(dbPath)} (${dbExists ? `${(dbSizeBytes / 1024).toFixed(1)} KB` : "not created"})`,

@@ -1,4 +1,3 @@
-import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +10,7 @@ import {
 	openSafeReadonlyDatabase as openSafeReadonlyDatabaseHelper,
 	tablesIn,
 } from "../../platform/sqlite";
+import type { SqliteDatabase as Database } from "../../platform/sqlite-driver";
 import { cleanUserMessage } from "../../transcripts/shared";
 import { normalizedCwd, textOrNull, walkFiles } from "../../util";
 import type {

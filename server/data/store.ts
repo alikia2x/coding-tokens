@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type {
@@ -35,7 +36,7 @@ import {
 	HARNESS_NAMES,
 	QUOTA_PROVIDER_IDS,
 } from "@shared/types";
-import pkg from "../../package.json";
+import pkg from "../../package.json" with { type: "json" };
 import {
 	defaultPlatformPathService,
 	type PlatformPathService,
@@ -540,23 +541,23 @@ export class DataStore {
 			throw new Error("Target path must be an existing local file or folder");
 		}
 		if (process.platform === "darwin") {
-			Bun.spawn(["open", "-R", targetPath], {
-				stdout: "ignore",
-				stderr: "ignore",
-			});
+			spawn("open", ["-R", targetPath], {
+				detached: true,
+				stdio: "ignore",
+			}).unref();
 			return;
 		}
 		if (process.platform === "win32") {
-			Bun.spawn(["explorer.exe", `/select,${targetPath}`], {
-				stdout: "ignore",
-				stderr: "ignore",
-			});
+			spawn("explorer.exe", [`/select,${targetPath}`], {
+				detached: true,
+				stdio: "ignore",
+			}).unref();
 			return;
 		}
-		Bun.spawn(["xdg-open", targetPath], {
-			stdout: "ignore",
-			stderr: "ignore",
-		});
+		spawn("xdg-open", [targetPath], {
+			detached: true,
+			stdio: "ignore",
+		}).unref();
 	}
 
 	databasePath(): string {
@@ -678,7 +679,8 @@ export class DataStore {
 			return;
 		}
 		const myGen = this.generation;
-		const task = (async () => {
+		let task: Promise<void> | null = null;
+		task = (async () => {
 			const phase1Db = this.getDb();
 			this.ensurePricingLoaded(phase1Db);
 			const states = readAllSourceStates(phase1Db);
@@ -1450,7 +1452,11 @@ export class DataStore {
 			return this.pricingRefreshInFlight;
 		}
 		const myGen = this.generation;
-		const task = (async () => {
+		let task: Promise<{
+			payload: PricingPayload;
+			attempt: PricingFetchAttempt;
+		}> | null = null;
+		task = (async () => {
 			this.ensurePricingLoaded();
 			const { attempt, updated } = await this.pricingManager.refreshCatalog({
 				trigger,
@@ -1801,6 +1807,13 @@ export class DataStore {
 		return this.quotaService.refresh(providerIds);
 	}
 
+	quotasConfigs() {
+		return this.quotaService.listConfigs();
+	}
+
+	importCodexBarHistory() {
+		return this.quotaService.importCodexBarHistory();
+	}
 	quotaHistory(
 		options: {
 			providerId?: QuotaProviderId;
@@ -1811,6 +1824,16 @@ export class DataStore {
 		} = {},
 	): QuotaHistoryPayload {
 		return this.quotaService.history(options);
+	}
+
+	quotaValue(
+		options: {
+			providerId?: QuotaProviderId;
+			periodDays?: number;
+			historyDays?: number;
+		} = {},
+	) {
+		return this.quotaService.valueAnalytics(options);
 	}
 
 	updateQuotaConfig(

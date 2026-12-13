@@ -1,9 +1,9 @@
-import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { PlatformPathService } from "../../platform/paths";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { openSafeReadonlyDatabase, tablesIn } from "../../platform/sqlite";
+import type { SqliteDatabase as Database } from "../../platform/sqlite-driver";
 import {
 	normalizedCwd,
 	objectOrEmpty,
