@@ -28,7 +28,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { colorForKey } from "~/lib/chart-colors";
+import { categoricalColors } from "~/lib/chart-colors";
 import { useDateLocale } from "~/lib/date-locale";
 import { useT } from "~/lib/i18n";
 import { useQuotaHistory } from "~/lib/queries";
@@ -385,7 +385,7 @@ export function QuotaHistoryChart({
 				effectiveProvider !== "all",
 			);
 
-			const meta: SeriesMeta[] = selected.map((item) => {
+			const meta: SeriesMeta[] = selected.map((item, index) => {
 				const providerName =
 					QUOTA_PROVIDER_META[item.providerId]?.displayName ?? item.providerId;
 				const localizedWindow = localizeQuotaWindowLabel(t, {
@@ -400,7 +400,7 @@ export function QuotaHistoryChart({
 				return {
 					key: `${item.providerId}:${item.windowId}`,
 					label,
-					color: colorForKey(`${item.providerId}:${item.windowId}`),
+					color: categoricalColors[index] ?? "var(--chart-1)",
 				};
 			});
 
@@ -468,7 +468,8 @@ export function QuotaHistoryChart({
 		for (const point of chartData)
 			for (const series of seriesMeta)
 				min = Math.min(min, point[series.key] ?? 100);
-		const step = min >= 90 ? 2.5 : min >= 80 ? 5 : min >= 60 ? 10 : 25;
+		const step =
+			[2.5, 5, 10, 15, 20].find((interval) => 100 - 4 * interval <= min) ?? 25;
 		return [100 - 4 * step, 100 - 3 * step, 100 - 2 * step, 100 - step, 100];
 	}, [chartData, seriesMeta]);
 	const useMultiSeriesLine = seriesMeta.length > 1;
@@ -620,7 +621,7 @@ export function QuotaHistoryChart({
 									{seriesMeta.map((series) => (
 										<Line
 											key={series.key}
-											type="linear"
+											type="stepAfter"
 											dataKey={series.key}
 											stroke={series.color}
 											strokeWidth={1.75}
@@ -700,7 +701,7 @@ export function QuotaHistoryChart({
 									{seriesMeta.map((series) => (
 										<Area
 											key={series.key}
-											type="linear"
+											type="stepAfter"
 											dataKey={series.key}
 											stroke={series.color}
 											strokeWidth={1.75}

@@ -454,6 +454,55 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 		}
 	});
 
+	test("Antigravity history joins legacy buckets without merging different reset windows", () => {
+		const db = openStoreDatabase(makeDbPath("legacy-quota-history"));
+		try {
+			const from = 1750000000000;
+			const until = from + 120000;
+			const canonical = "antigravity-quota-summary-gemini-5h";
+			insertQuotaSnapshots(db, [
+				makeSnapshot({
+					providerId: "antigravity",
+					fetchedAt: from,
+					windows: [
+						makeWindow({
+							id: "gemini_5h",
+							label: "Gemini (5h)",
+							usedPercent: 18,
+						}),
+						makeWindow({ id: "gemini_weekly", usedPercent: 4 }),
+					],
+				}),
+				makeSnapshot({
+					providerId: "antigravity",
+					fetchedAt: until,
+					windows: [
+						makeWindow({
+							id: canonical,
+							label: "Gemini 5-hour",
+							usedPercent: 25,
+						}),
+					],
+				}),
+			]);
+			const all = readQuotaHistory(db, { from, until });
+			expect(all).toHaveLength(2);
+			for (const windowId of ["gemini_5h", canonical]) {
+				const series = readQuotaHistory(db, { from, until, windowId });
+				expect(series).toHaveLength(1);
+				expect(series[0]?.windowLabel).toBe("Gemini 5-hour");
+				expect(
+					series[0]?.points.map((p) => [p.windowId, p.usedPercent]),
+				).toEqual([
+					[canonical, 18],
+					[canonical, 25],
+				]);
+			}
+		} finally {
+			db.close();
+		}
+	});
+
 	test("readQuotaHistory filters by providerId, accountKey, windowId, from, and until", () => {
 		const db = openStoreDatabase(makeDbPath("history-query"));
 		try {

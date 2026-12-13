@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Join older Antigravity quota records with their current windows and use distinct colors for history lines.
+
 - Use a native macOS menu for quota tabs, reset times, credits and commands. Focus quota charts on the recorded range and hide unused Antigravity lanes.
 
 - Unified the Electrobun desktop app database location with the CLI and standalone web server under the standard application data directory (`coding-tokens/coding-tokens.sqlite`) instead of writing per-channel Electrobun user data copies.

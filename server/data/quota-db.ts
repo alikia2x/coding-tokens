@@ -512,6 +512,13 @@ export function readLatestQuotaSnapshots(
 	});
 }
 
+// Older Antigravity snapshots predate the quota-summary bucket prefix.
+function historyWindowId(provider: string, id: string): string {
+	if (provider !== "antigravity" || !/^(gemini|3p)_(5h|weekly)$/.test(id))
+		return id;
+	return `antigravity-quota-summary-${id.replace("_", "-")}`;
+}
+
 export function readQuotaHistory(
 	db: StoreDatabase,
 	options: ReadQuotaHistoryOptions,
@@ -553,20 +560,25 @@ export function readQuotaHistory(
 
 	for (const row of rows) {
 		const windows = parseWindowsJson(row.windows_json);
+		const filterId =
+			options.windowId === undefined
+				? undefined
+				: historyWindowId(row.provider_id, options.windowId);
 		for (const win of windows) {
-			if (options.windowId !== undefined && win.id !== options.windowId) {
+			const windowId = historyWindowId(row.provider_id, win.id);
+			if (filterId !== undefined && windowId !== filterId) {
 				continue;
 			}
 			if (win.usedPercent === null || !Number.isFinite(win.usedPercent)) {
 				continue;
 			}
 
-			const key = `${row.provider_id}\0${win.id}`;
+			const key = `${row.provider_id}\0${windowId}`;
 			let series = seriesMap.get(key);
 			if (!series) {
 				series = {
 					providerId: row.provider_id as QuotaProviderId,
-					windowId: win.id,
+					windowId,
 					windowLabel: win.label,
 					points: [],
 				};
@@ -577,7 +589,7 @@ export function readQuotaHistory(
 
 			const point: QuotaHistoryPoint = {
 				capturedAt: row.fetched_at,
-				windowId: win.id,
+				windowId,
 				usedPercent: win.usedPercent,
 				resetsAt: win.resetsAt,
 				planName: row.plan_name,
