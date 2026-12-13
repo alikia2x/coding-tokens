@@ -1,5 +1,9 @@
 import type { QuotaProviderSnapshot, QuotaWindow } from "@shared/types";
-import { resolveDatabasePath } from "../../../server/data/database";
+import { importCodexBar } from "../../../server/data/codexbar";
+import {
+	openStoreDatabase,
+	resolveDatabasePath,
+} from "../../../server/data/database";
 import { store } from "../../../server/data/store";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { defaultQuotaRegistry } from "../../quotas/registry";
@@ -19,6 +23,7 @@ Inspect subscription and coding-plan quota windows across supported AI providers
 
 Options:
   --provider <ids>       Comma-separated quota provider IDs
+  --import-codexbar      Import local macOS quota history offline and retain it separately
   --refresh              Force live quota probe instead of cached quota records
   --all                  Include unconfigured and disabled providers
   -f, --format <fmt>     Output format: table or json (default: table)
@@ -117,6 +122,20 @@ export async function runQuotasCommand(args: string[]): Promise<void> {
 			)
 		: resolveDatabasePath({});
 
+	if (parsed.importCodexBar) {
+		const db = openStoreDatabase(resolvedDbPath);
+		try {
+			const result = importCodexBar(db, parsed.providers);
+			console.log(
+				parsed.format === "json"
+					? JSON.stringify(result)
+					: `Imported ${result.inserted} quota points, ${result.duplicates} duplicates, ${result.skipped} skipped`,
+			);
+		} finally {
+			db.close();
+		}
+		return;
+	}
 	const spinner = createSpinner({
 		quiet: parsed.quiet,
 		json: parsed.format === "json",

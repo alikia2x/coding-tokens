@@ -710,6 +710,7 @@ export class QuotaService {
 		const until = options.until ?? this.nowFn();
 		const from = options.from ?? until - DEFAULT_HISTORY_RANGE_MS;
 		let series = readQuotaHistory(db, {
+			includeImports: true,
 			providerId: options.providerId,
 			accountKey: options.accountKey,
 			windowId: options.windowId,

@@ -421,6 +421,7 @@ export function resolveProjectPaths(
 }
 
 export interface ParsedQuotasArgs {
+	importCodexBar?: boolean;
 	providers?: QuotaProviderId[];
 	refresh: boolean;
 	all: boolean;
@@ -440,6 +441,7 @@ export function parseQuotasArgs(args: string[]): ParsedQuotasArgs {
 			options: {
 				provider: { type: "string" },
 				refresh: { type: "boolean" },
+				"import-codexbar": { type: "boolean" },
 				all: { type: "boolean" },
 				format: { type: "string", short: "f" },
 				db: { type: "string" },
@@ -466,7 +468,10 @@ export function parseQuotasArgs(args: string[]): ParsedQuotasArgs {
 		"--provider",
 	);
 
+	if (values["import-codexbar"] && values.refresh)
+		throw new CliUsageError("Use --import-codexbar separately from --refresh");
 	return {
+		...(values["import-codexbar"] ? { importCodexBar: true } : {}),
 		providers,
 		refresh: Boolean(values.refresh),
 		all: Boolean(values.all),

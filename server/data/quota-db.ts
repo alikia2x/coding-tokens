@@ -11,6 +11,7 @@ import type {
 	QuotaResetCredit,
 	QuotaWindow,
 } from "@shared/types";
+import { mergeCodexBarHistory } from "./codexbar";
 import type { StoreDatabase } from "./database";
 
 const DEDUP_WINDOW_MS = 60_000;
@@ -94,6 +95,7 @@ function ensureResetCreditsColumn(db: StoreDatabase): void {
 }
 
 export interface ReadQuotaHistoryOptions {
+	includeImports?: boolean;
 	providerId?: QuotaProviderId;
 	accountKey?: string;
 	windowId?: string;
@@ -598,6 +600,7 @@ export function readQuotaHistory(
 		}
 	}
 
+	if (options.includeImports) mergeCodexBarHistory(db, options, seriesMap);
 	return Array.from(seriesMap.values());
 }
 

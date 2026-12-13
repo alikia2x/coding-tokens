@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { QuotaProviderSnapshot, QuotaWindow } from "@shared/types";
+import { importCodexBar } from "../../../server/data/codexbar";
 import {
 	openStoreDatabase,
 	readHarnessRecords,
@@ -78,6 +79,84 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 		return path.join(tmpRoot, `${name}.sqlite`);
 	}
 
+	test("CodexBar history survives pruning and resolves overlaps without changing live state", () => {
+		const db = openStoreDatabase(makeDbPath("codexbar"));
+		const root = path.join(tmpRoot, "source");
+		const history = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(history, { recursive: true });
+		mkdirSync(path.join(root, "CodexBar"));
+		const accountKey = "12345678-1234-1234-1234-123456789abc";
+		const key = `codex:id:hash:${accountKey}`;
+		const fetchedAt = 1750000000000;
+		const capturedAt = new Date(fetchedAt).toISOString();
+		const group = {
+			name: "weekly",
+			entries: [{ capturedAt, usedPercent: 25 }],
+		};
+		writeFileSync(
+			path.join(history, "codex.json"),
+			JSON.stringify({
+				accounts: { [key]: [group], other: [group] },
+				unscoped: [group],
+			}),
+		);
+		const line = {
+			provider: "codex",
+			accountKey: key,
+			windowKind: "secondary",
+			windowMinutes: 10080,
+			usedPercent: 30,
+			sampledAt: capturedAt,
+		};
+		writeFileSync(
+			path.join(root, "CodexBar", "usage-history.jsonl"),
+			[
+				JSON.stringify(line),
+				JSON.stringify({
+					...line,
+					sampledAt: new Date(fetchedAt - 1000).toISOString(),
+				}),
+				"{",
+			].join("\n"),
+		);
+		try {
+			insertQuotaSnapshots(db, [
+				makeSnapshot({
+					providerId: "codex",
+					accountKey,
+					fetchedAt,
+					windows: [makeWindow({ id: "secondary" })],
+				}),
+			]);
+			const before = readLatestQuotaSnapshots(db);
+			expect(importCodexBar(db, undefined, root)).toEqual({
+				inserted: 4,
+				duplicates: 1,
+				skipped: 1,
+			});
+			expect(importCodexBar(db, undefined, root).inserted).toBe(0);
+			expect(readLatestQuotaSnapshots(db)).toEqual(before);
+			const range = { from: 0, until: fetchedAt, includeImports: true };
+			expect(readQuotaHistory(db, range)).toHaveLength(3);
+			expect(
+				readQuotaHistory(db, { ...range, accountKey })[0]?.points.map(
+					(p) => p.usedPercent,
+				),
+			).toEqual([30, 42]);
+			expect(
+				readQuotaHistory(db, { ...range, includeImports: false })[0]?.points,
+			).toHaveLength(1);
+			pruneQuotaSnapshots(db, fetchedAt + 1);
+			expect(readLatestQuotaSnapshots(db)).toEqual([]);
+			expect(
+				readQuotaHistory(db, { ...range, accountKey })[0]?.points.map(
+					(p) => p.usedPercent,
+				),
+			).toEqual([30, 25]);
+		} finally {
+			db.close();
+		}
+	});
 	afterAll(() => {
 		try {
 			rmSync(tmpRoot, { recursive: true, force: true });

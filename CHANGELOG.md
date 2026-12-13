@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Import local macOS quota history with `coding-tokens quotas --import-codexbar`. Imported points stay separate from live polling and automatic pruning.
+
 - Subscription quota tracking (`src/quotas/`) with SQLite `quota_snapshots` persistence, a `/quotas` dashboard and historical utilization chart, CodexBar-style pace/reserve/headroom/session-equivalent forecasts, reset credit expiry countdowns, `/api/quotas*` endpoints, and the `coding-tokens quotas` CLI command.
 - Electrobun menu bar and system tray resident mode (`desktop/tray.ts`, `desktop/tray-popover.ts`, `/tray-popover`) with 29 Retina monochrome provider brand icons, per-provider menu bar window selection (such as Antigravity `G W` weekly quota), a CodexBar-style floating popover card with Overview and provider switcher tabs, and Settings menu bar configuration with live preview.
 - Support for 21 additional coding harnesses (Gemini CLI, Qwen Code, Kimi CLI, Mistral Vibe, Zed, Crush, Hermes Agent, Pi, Oh My Pi, Kilo, OpenClaw, Codebuff, ForgeCode, gptme, iFlow CLI, Mux, Factory Droid, Amp, Kiro, Junie, and Augment Code) across discovery, usage accounting, transcripts, and tool normalization.
