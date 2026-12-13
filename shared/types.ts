@@ -1192,6 +1192,7 @@ export interface AppSettings {
 	trayDisplayMode?: TrayDisplayMode;
 	trayPrimaryProvider?: QuotaProviderId | null;
 	trayMergeIcons?: boolean;
+	trayHiddenProviders?: QuotaProviderId[];
 	trayIconStyle?: TrayIconStyle;
 	trayTextMode?: TrayTextMode;
 	trayMergedSource?: TrayMergedSource;
@@ -1247,6 +1248,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	trayDisplayMode: "auto",
 	trayPrimaryProvider: null,
 	trayMergeIcons: true,
+	trayHiddenProviders: [],
 	trayIconStyle: "brand_with_text",
 	trayTextMode: "percent",
 	trayMergedSource: "current_selection",

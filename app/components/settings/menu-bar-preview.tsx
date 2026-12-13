@@ -21,7 +21,7 @@ import { QuotaBrandMark } from "~/components/quota-brand-mark";
 import { QUOTA_PROVIDER_META } from "~/components/quota-format";
 import { useT } from "~/lib/i18n";
 
-const MAX_UNMERGED_PREVIEW_ITEMS = 4;
+const MAX_UNMERGED_PREVIEW_ITEMS = 6;
 
 export interface MenuBarPreviewItem {
 	providerId: QuotaProviderId;
@@ -328,14 +328,15 @@ export function selectMenuBarPreviewItems(
 	nowMs = Date.now(),
 ): MenuBarPreviewItem[] {
 	const activeItems = extractActivePreviewItems(quotasPayload, settings, nowMs);
-	const candidates =
-		activeItems.length > 0
-			? activeItems
-			: buildSamplePreviewItems(nowMs, settings);
+	const candidates = (
+		quotasPayload ? activeItems : buildSamplePreviewItems(nowMs, settings)
+	).filter((item) => !settings.trayHiddenProviders?.includes(item.providerId));
 	const mergeIcons = settings.trayMergeIcons ?? true;
 
 	if (!mergeIcons) {
-		return candidates.slice(0, MAX_UNMERGED_PREVIEW_ITEMS);
+		return candidates
+			.sort((a, b) => a.label.localeCompare(b.label))
+			.slice(0, MAX_UNMERGED_PREVIEW_ITEMS);
 	}
 
 	const mergedSource = resolveEffectiveTrayMergedSource(settings);
@@ -522,7 +523,7 @@ export function MenuBarPreview({
 	nowMs?: number;
 }) {
 	const t = useT();
-	const defaultNowMs = useMemo(() => Date.now(), []);
+	const defaultNowMs = Date.now();
 	const nowMs = nowMsOverride ?? defaultNowMs;
 	const iconStyle = resolveEffectiveTrayIconStyle(settings);
 	const textMode: TrayTextMode = settings.trayTextMode ?? "percent";
@@ -550,6 +551,11 @@ export function MenuBarPreview({
 			</span>
 
 			<div className="flex flex-wrap items-center justify-end gap-3">
+				{!items.length && (
+					<span className="text-xs text-muted-foreground">
+						{t("quotas.popover.empty")}
+					</span>
+				)}
 				{items.map((item) => {
 					const primaryFill = showUsed
 						? clampPercent(100 - item.primaryRemaining)

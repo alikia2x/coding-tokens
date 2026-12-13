@@ -243,6 +243,15 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 
 	return {
 		...merged,
+		trayHiddenProviders: Array.isArray(raw.trayHiddenProviders)
+			? [
+					...new Set(
+						raw.trayHiddenProviders.filter((id) =>
+							QUOTA_PROVIDER_ID_SET.has(id),
+						),
+					),
+				]
+			: [],
 		trayMergeIcons,
 		trayIconStyle,
 		trayTextMode,

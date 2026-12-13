@@ -589,3 +589,35 @@ describe("menu-bar-preview", () => {
 		expect(ids).toContain("tray-provider-window-claude");
 	});
 });
+
+test("menu visibility filters the preview without removing tools from settings", () => {
+	const quotasPayload = makePayload([
+		makeSnapshot(),
+		makeSnapshot({ providerId: "codex", displayName: "Codex" }),
+	]);
+	const settings = makeSettings({
+		trayMergeIcons: false,
+		trayHiddenProviders: ["antigravity"],
+	});
+	expect(
+		selectMenuBarPreviewItems(quotasPayload, settings, NOW_MS).map(
+			(i) => i.providerId,
+		),
+	).toEqual(["codex"]);
+	expect(
+		selectMenuBarPreviewItems(
+			quotasPayload,
+			{ ...settings, trayHiddenProviders: ["antigravity", "codex"] },
+			NOW_MS,
+		),
+	).toEqual([]);
+	const ids = buildResidentTrayEntries({
+		settings,
+		update: () => {},
+		t: fixedT("en"),
+		quotasPayload,
+	}).map((entry) => entry.id);
+	expect(ids).toContain("tray-provider-window-antigravity");
+	expect(ids).not.toContain("tray-merged-source");
+	expect(ids).not.toContain("tray-primary-provider");
+});

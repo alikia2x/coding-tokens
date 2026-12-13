@@ -155,11 +155,15 @@ export function TrayPopoverPage() {
 		const configMap = new Map(configs.map((cfg) => [cfg.providerId, cfg]));
 		const filtered = providers.filter((snapshot) => {
 			const cfg = configMap.get(snapshot.providerId);
-			if (cfg?.enabled === false) return false;
+			if (
+				cfg?.enabled === false ||
+				settings.trayHiddenProviders?.includes(snapshot.providerId)
+			)
+				return false;
 			return isActiveQuotaSnapshot(snapshot);
 		});
 		return sortQuotaSnapshots(filtered);
-	}, [quotas.data]);
+	}, [quotas.data, settings.trayHiddenProviders]);
 
 	const visibleOverviewProviders = useMemo(
 		() => activeProviders.slice(0, MAX_OVERVIEW_PROVIDERS),

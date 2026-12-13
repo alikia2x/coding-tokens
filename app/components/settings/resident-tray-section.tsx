@@ -1,14 +1,13 @@
 import { NAMED_WINDOW_SHORT_LABELS } from "@shared/quota-display";
-import {
-	type AppSettings,
-	QUOTA_PROVIDER_IDS,
-	type QuotaProviderId,
-	type QuotaProviderSnapshot,
-	type QuotaStatusPayload,
-	type TrayIconStyle,
-	type TrayMergedSource,
-	type TrayResetTimeStyle,
-	type TrayTextMode,
+import type {
+	AppSettings,
+	QuotaProviderId,
+	QuotaProviderSnapshot,
+	QuotaStatusPayload,
+	TrayIconStyle,
+	TrayMergedSource,
+	TrayResetTimeStyle,
+	TrayTextMode,
 } from "@shared/types";
 import { cn } from "cn";
 import type { ReactNode } from "react";
@@ -27,7 +26,6 @@ import {
 	Select,
 	SelectContent,
 	SelectItem,
-	SelectSeparator,
 	SelectTrigger,
 	SelectValue,
 } from "~/components/ui/select";
@@ -54,7 +52,7 @@ export interface ProviderWindowOption {
 	shortLabel?: string;
 }
 
-interface MultiWindowProviderItem {
+interface TrayProviderItem {
 	providerId: QuotaProviderId;
 	snapshot: QuotaProviderSnapshot | null;
 }
@@ -118,12 +116,6 @@ const ANTIGRAVITY_LEGACY_ID_TO_CANONICAL: Record<string, string> = {
 };
 
 const QUOTA_REFRESH_OPTIONS = [1, 5, 15, 30, 60] as const;
-
-const SORTED_PROVIDER_OPTIONS = [...QUOTA_PROVIDER_IDS].sort((left, right) => {
-	const leftName = QUOTA_PROVIDER_META[left]?.displayName ?? left;
-	const rightName = QUOTA_PROVIDER_META[right]?.displayName ?? right;
-	return leftName.localeCompare(rightName);
-});
 
 export function getTraySectionTitleKey(
 	desktopPlatform?: string | null,
@@ -273,10 +265,10 @@ function normalizeProviderWindowValue(
 	return "auto";
 }
 
-function getMultiWindowTrayProviders(
+function getTrayProviders(
 	quotasPayload?: QuotaStatusPayload | null,
 	settings?: AppSettings,
-): MultiWindowProviderItem[] {
+): TrayProviderItem[] {
 	const disabled = new Set<QuotaProviderId>();
 	for (const cfg of quotasPayload?.configs ?? []) {
 		if (!cfg.enabled) {
@@ -302,18 +294,12 @@ function getMultiWindowTrayProviders(
 
 	const selectedIds = new Set<QuotaProviderId>();
 	for (const [providerId, snapshot] of bestSnapshotByProvider) {
-		if (snapshot.windows.length > 1) {
-			selectedIds.add(providerId);
-			continue;
-		}
 		if (
-			providerId === "antigravity" &&
-			(snapshot.windows.length > 0 ||
-				snapshot.credentialStatus !== "missing" ||
-				snapshot.fetchStatus !== "not_configured")
-		) {
+			snapshot.windows.length ||
+			snapshot.extraUsage?.enabled ||
+			snapshot.resetCreditsCount
+		)
 			selectedIds.add(providerId);
-		}
 	}
 
 	for (const [rawId, pref] of Object.entries(
@@ -341,62 +327,6 @@ function getMultiWindowTrayProviders(
 		}));
 }
 
-function partitionTrayProviders(quotasPayload?: QuotaStatusPayload | null): {
-	detected: QuotaProviderId[];
-	other: QuotaProviderId[];
-} {
-	if (
-		!quotasPayload ||
-		!Array.isArray(quotasPayload.configs) ||
-		!Array.isArray(quotasPayload.providers)
-	) {
-		return { detected: [], other: SORTED_PROVIDER_OPTIONS };
-	}
-
-	const disabled = new Set<QuotaProviderId>();
-	const manualConfigured = new Set<QuotaProviderId>();
-	for (const cfg of quotasPayload.configs) {
-		if (!cfg.enabled) {
-			disabled.add(cfg.providerId);
-		} else if (cfg.hasManualKey) {
-			manualConfigured.add(cfg.providerId);
-		}
-	}
-
-	const detectedSet = new Set<QuotaProviderId>();
-	for (const snapshot of quotasPayload.providers) {
-		if (disabled.has(snapshot.providerId)) continue;
-		if (
-			snapshot.windows.length > 0 ||
-			snapshot.credentialStatus !== "missing" ||
-			snapshot.fetchStatus !== "not_configured" ||
-			manualConfigured.has(snapshot.providerId)
-		) {
-			detectedSet.add(snapshot.providerId);
-		}
-	}
-	for (const providerId of manualConfigured) {
-		if (!disabled.has(providerId)) {
-			detectedSet.add(providerId);
-		}
-	}
-
-	if (detectedSet.size === 0) {
-		return { detected: [], other: SORTED_PROVIDER_OPTIONS };
-	}
-
-	const detected: QuotaProviderId[] = [];
-	const other: QuotaProviderId[] = [];
-	for (const providerId of SORTED_PROVIDER_OPTIONS) {
-		if (detectedSet.has(providerId)) {
-			detected.push(providerId);
-		} else {
-			other.push(providerId);
-		}
-	}
-	return { detected, other };
-}
-
 function ProviderWindowSelect({
 	providerId,
 	snapshot,
@@ -410,6 +340,31 @@ function ProviderWindowSelect({
 	update: (partial: Partial<AppSettings>) => void;
 	t: TranslateFn;
 }) {
+	const hidden = settings.trayHiddenProviders ?? [];
+	const enabled = !hidden.includes(providerId);
+	const toggle = (
+		<Switch
+			checked={enabled}
+			aria-label={QUOTA_PROVIDER_META[providerId].displayName}
+			onCheckedChange={(checked) =>
+				update({
+					trayHiddenProviders: checked
+						? hidden.filter((id) => id !== providerId)
+						: [...hidden, providerId],
+					...(!checked && settings.traySelectedProvider === providerId
+						? { traySelectedProvider: null }
+						: {}),
+					...(!checked && settings.trayPrimaryProvider === providerId
+						? {
+								trayPrimaryProvider: null,
+								trayMergedSource: "current_selection" as const,
+							}
+						: {}),
+				})
+			}
+		/>
+	);
+	if (!enabled || !snapshot || snapshot.windows.length <= 1) return toggle;
 	const options = getProviderWindowOptions(providerId, snapshot, t);
 	const currentValue = normalizeProviderWindowValue(
 		providerId,
@@ -419,39 +374,44 @@ function ProviderWindowSelect({
 	);
 
 	return (
-		<Select
-			value={currentValue}
-			onValueChange={(value) =>
-				update({
-					trayProviderWindows: {
-						...(settings.trayProviderWindows ?? {}),
-						[providerId]: value,
-					},
-				})
-			}
-		>
-			<SelectTrigger
-				size="sm"
-				className="w-[212px] text-[12px]"
-				aria-label={QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId}
+		<div className="flex items-center gap-3">
+			<Select
+				value={currentValue}
+				onValueChange={(value) =>
+					update({
+						trayProviderWindows: {
+							...(settings.trayProviderWindows ?? {}),
+							[providerId]: value,
+						},
+					})
+				}
 			>
-				<SelectValue />
-			</SelectTrigger>
-			<SelectContent align="end">
-				{options.map((option) => (
-					<SelectItem key={option.value} value={option.value}>
-						<span className="inline-flex items-center gap-1.5">
-							<span>{option.label}</span>
-							{option.shortLabel ? (
-								<span className="font-mono text-[10.5px] text-muted-foreground">
-									{option.shortLabel}
-								</span>
-							) : null}
-						</span>
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
+				<SelectTrigger
+					size="sm"
+					className="w-[212px] text-[12px]"
+					aria-label={
+						QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId
+					}
+				>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent align="end">
+					{options.map((option) => (
+						<SelectItem key={option.value} value={option.value}>
+							<span className="inline-flex items-center gap-1.5">
+								<span>{option.label}</span>
+								{option.shortLabel ? (
+									<span className="font-mono text-[10.5px] text-muted-foreground">
+										{option.shortLabel}
+									</span>
+								) : null}
+							</span>
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			{toggle}
+		</div>
 	);
 }
 
@@ -501,11 +461,16 @@ export function buildResidentTrayEntries({
 		effectiveIconStyle === "meter" || effectiveTextMode === "icon_only";
 	const mergedSourceDisabled = !mergeIcons;
 	const primaryProviderDisabled =
-		!mergeIcons || effectiveMergedSource === "lowest_remaining";
+		!mergeIcons ||
+		effectiveMergedSource === "lowest_remaining" ||
+		effectiveMergedSource === "current_selection";
 
 	const primaryProviderValue = settings.trayPrimaryProvider ?? "__none__";
 	const quotaRefreshValue = String(settings.quotaAutoRefreshMinutes ?? 5);
-	const { detected, other } = partitionTrayProviders(quotasPayload);
+	const trayProviders = getTrayProviders(quotasPayload, settings);
+	const visible = trayProviders.filter(
+		({ providerId }) => !settings.trayHiddenProviders?.includes(providerId),
+	);
 
 	const entries: SettingEntry[] = [
 		{
@@ -541,6 +506,9 @@ export function buildResidentTrayEntries({
 						}
 						update({
 							trayIconStyle: value,
+							...(value !== "meter" && effectiveTextMode === "icon_only"
+								? { trayTextMode: "percent" as const }
+								: {}),
 							showTrayWindowTitle: value !== "meter",
 							trayDisplayMode:
 								value === "meter" ? "icon_only" : effectiveMergedSource,
@@ -667,33 +635,11 @@ export function buildResidentTrayEntries({
 						<SelectItem value="__none__">
 							{t("settings.tray.primaryProviderAuto")}
 						</SelectItem>
-						{detected.length > 0 ? (
-							<>
-								<SelectSeparator />
-								{detected.map((providerId) => (
-									<SelectItem key={providerId} value={providerId}>
-										{QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId}
-									</SelectItem>
-								))}
-								{other.length > 0 ? (
-									<>
-										<SelectSeparator />
-										{other.map((providerId) => (
-											<SelectItem key={providerId} value={providerId}>
-												{QUOTA_PROVIDER_META[providerId]?.displayName ??
-													providerId}
-											</SelectItem>
-										))}
-									</>
-								) : null}
-							</>
-						) : (
-							SORTED_PROVIDER_OPTIONS.map((providerId) => (
-								<SelectItem key={providerId} value={providerId}>
-									{QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId}
-								</SelectItem>
-							))
-						)}
+						{visible.map(({ providerId }) => (
+							<SelectItem key={providerId} value={providerId}>
+								{QUOTA_PROVIDER_META[providerId].displayName}
+							</SelectItem>
+						))}
 					</SelectContent>
 				</Select>
 			),
@@ -783,11 +729,7 @@ export function buildResidentTrayEntries({
 	];
 
 	if (includeProviderWindowEntries) {
-		const multiWindowProviders = getMultiWindowTrayProviders(
-			quotasPayload,
-			settings,
-		);
-		for (const { providerId, snapshot } of multiWindowProviders) {
+		for (const { providerId, snapshot } of trayProviders) {
 			const displayName =
 				QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId;
 			entries.push({
@@ -808,7 +750,7 @@ export function buildResidentTrayEntries({
 		}
 	}
 
-	return entries;
+	return entries.filter((entry) => !entry.disabled);
 }
 
 export function useResidentTrayEntries({
@@ -860,10 +802,7 @@ export function MenuBarSettingsPanel({
 		quotasPayload: effectivePayload,
 		includeProviderWindowEntries: false,
 	});
-	const multiWindowProviders = getMultiWindowTrayProviders(
-		effectivePayload,
-		settings,
-	);
+	const trayProviders = getTrayProviders(effectivePayload, settings);
 
 	return (
 		<div className={className}>
@@ -881,6 +820,47 @@ export function MenuBarSettingsPanel({
 				className="mb-4"
 			/>
 
+			{trayProviders.length > 0 ? (
+				<section className="mb-4">
+					<div className="mb-2 select-none px-1">
+						<h3 className="text-[12.5px] font-medium text-foreground">
+							{t("settings.tray.providerWindows")}
+						</h3>
+						<p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+							{t("settings.tray.providerWindowsHint")}
+						</p>
+					</div>
+					<div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-card/40 px-4">
+						{trayProviders.map(({ providerId, snapshot }) => {
+							const displayName =
+								QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId;
+							return (
+								<div
+									key={providerId}
+									data-provider-window-row={providerId}
+									className="flex flex-wrap items-center justify-between gap-4 py-3"
+								>
+									<div className="flex min-w-0 flex-1 select-none items-center gap-2.5">
+										<QuotaBrandMark providerId={providerId} />
+										<span className="truncate text-[13px] font-medium text-foreground">
+											{displayName}
+										</span>
+									</div>
+									<div className="shrink-0">
+										<ProviderWindowSelect
+											providerId={providerId}
+											snapshot={snapshot}
+											settings={settings}
+											update={update}
+											t={t}
+										/>
+									</div>
+								</div>
+							);
+						})}
+					</div>
+				</section>
+			) : null}
 			<div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-card/40 px-4">
 				{entries.map((entry) => (
 					<div
@@ -911,48 +891,6 @@ export function MenuBarSettingsPanel({
 					</div>
 				))}
 			</div>
-
-			{multiWindowProviders.length > 0 ? (
-				<section className="mt-4">
-					<div className="mb-2 select-none px-1">
-						<h3 className="text-[12.5px] font-medium text-foreground">
-							{t("settings.tray.providerWindows")}
-						</h3>
-						<p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
-							{t("settings.tray.providerWindowsHint")}
-						</p>
-					</div>
-					<div className="divide-y divide-border-subtle/70 rounded-xl border border-border-subtle/80 bg-card/40 px-4">
-						{multiWindowProviders.map(({ providerId, snapshot }) => {
-							const displayName =
-								QUOTA_PROVIDER_META[providerId]?.displayName ?? providerId;
-							return (
-								<div
-									key={providerId}
-									data-provider-window-row={providerId}
-									className="flex flex-wrap items-center justify-between gap-4 py-3"
-								>
-									<div className="flex min-w-0 flex-1 select-none items-center gap-2.5">
-										<QuotaBrandMark providerId={providerId} />
-										<span className="truncate text-[13px] font-medium text-foreground">
-											{displayName}
-										</span>
-									</div>
-									<div className="shrink-0">
-										<ProviderWindowSelect
-											providerId={providerId}
-											snapshot={snapshot}
-											settings={settings}
-											update={update}
-											t={t}
-										/>
-									</div>
-								</div>
-							);
-						})}
-					</div>
-				</section>
-			) : null}
 		</div>
 	);
 }

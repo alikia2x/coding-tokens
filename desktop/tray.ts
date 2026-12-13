@@ -357,7 +357,11 @@ function extractMeterCandidates(
 			(rankingWindow ? resolveRemainingPercent(rankingWindow) : null) ??
 			primaryRemaining;
 
-		const secondaryWindow = pickSecondaryWindow(snapshot, primaryWindow);
+		const meterWindow =
+			preference && preference !== "auto" && rankingWindow
+				? rankingWindow
+				: primaryWindow;
+		const secondaryWindow = pickSecondaryWindow(snapshot, meterWindow);
 		const secondaryRemaining = secondaryWindow
 			? resolveRemainingPercent(secondaryWindow)
 			: null;
@@ -365,7 +369,8 @@ function extractMeterCandidates(
 		const candidate: MeterCandidate = {
 			providerId: snapshot.providerId,
 			label: getShortProviderLabel(snapshot),
-			primaryRemaining,
+			primaryRemaining:
+				meterWindow === primaryWindow ? primaryRemaining : urgencyRemaining,
 			secondaryRemaining,
 			urgencyRemaining,
 			stale: snapshot.stale,
@@ -985,8 +990,8 @@ export function createDesktopTrayController(
 		? "views://mainview/tray-iconTemplate.png"
 		: "views://mainview/tray-icon.png";
 
-	let currentPayload: QuotaStatusPayload | null =
-		options.initialPayload ?? null;
+	let rawPayload: QuotaStatusPayload | null = options.initialPayload ?? null;
+	let currentPayload = rawPayload;
 	let currentSettings: AppSettings = options.initialSettings ?? {
 		...DEFAULT_SETTINGS,
 	};
@@ -1164,6 +1169,16 @@ export function createDesktopTrayController(
 	let native = options.nativeStatusBar;
 	const sync = () => {
 		if (removed || unavailable) return;
+		const hidden = currentSettings.trayHiddenProviders;
+		currentPayload =
+			rawPayload && hidden?.length
+				? {
+						...rawPayload,
+						providers: rawPayload.providers.filter(
+							(s) => !hidden.includes(s.providerId),
+						),
+					}
+				: rawPayload;
 		if (native) {
 			const effective = resolveEffectiveTraySettings(currentSettings);
 			const nowMs = now();
@@ -1307,7 +1322,7 @@ export function createDesktopTrayController(
 			sync();
 		},
 		update: (next) => {
-			if (next.payload !== undefined) currentPayload = next.payload;
+			if (next.payload !== undefined) rawPayload = next.payload;
 			if (next.settings !== undefined) currentSettings = next.settings;
 			if (next.windowVisible !== undefined) {
 				currentWindowVisible = next.windowVisible;

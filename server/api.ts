@@ -486,6 +486,16 @@ function validateSettingsPatch(
 					);
 				}
 				break;
+			case "trayHiddenProviders":
+				if (
+					!Array.isArray(value) ||
+					!value.every(
+						(id) => typeof id === "string" && quotaProviderSet.has(id),
+					)
+				)
+					throw new ApiValidationError("Invalid menu bar providers");
+				patch.trayHiddenProviders = Array.from(new Set<QuotaProviderId>(value));
+				break;
 			case "trayMergeIcons":
 				patch.trayMergeIcons = assertBoolean(value, key);
 				break;
