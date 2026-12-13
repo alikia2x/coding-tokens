@@ -1,5 +1,4 @@
 import {
-	filterVisibleAntigravityWindows,
 	PROVIDER_ACCENT_COLORS,
 	resolveWindowRemainingPercent,
 	resolveWindowUsedPercent,
@@ -104,8 +103,7 @@ function getVisibleWindows(
 	t: TranslateFn,
 	snapshot: QuotaProviderSnapshot,
 ): QuotaWindow[] {
-	const filtered = filterVisibleAntigravityWindows(snapshot);
-	const sorted = sortQuotaWindows(filtered);
+	const sorted = sortQuotaWindows(snapshot.windows);
 	const meaningful = sorted.filter((window) => {
 		if (resolveWindowRemainingPercent(window) !== null) return true;
 		if (window.unit?.trim().toLowerCase() === "unlimited") return true;

@@ -2,7 +2,6 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import path from "node:path";
 import {
 	computeWindowPace,
-	filterVisibleAntigravityWindows,
 	PROVIDER_ACCENT_COLORS,
 	resolveWindowRemainingPercent,
 	selectMenuBarWindow,
@@ -61,57 +60,55 @@ export function nativeMenuModel(
 				now,
 			);
 			const state = getQuotaSnapshotState(s);
-			const rows = sortQuotaWindows(filterVisibleAntigravityWindows(s)).map(
-				(w) => {
-					const fill = percent(resolveWindowRemainingPercent(w));
-					const pace = computeWindowPace(w, id, now);
-					const reset = formatTrayResetLabel(
-						w.resetsAt,
-						now,
-						locale,
-						settings.trayResetTimeStyle,
-					);
-					const amount = formatWindowAmountLocalized(t, w);
-					const forecast = pace?.willLastToReset
-						? t("quotas.pace.lastsUntilReset")
-						: pace?.etaSeconds != null
-							? t("quotas.pace.runsOutIn", {
-									time: formatDurationSecondsLocalized(t, pace.etaSeconds),
-								})
-							: "";
-					return {
-						title: localizeQuotaWindowLabel(t, w),
-						value:
-							fill === null
-								? w.unit?.toLowerCase() === "unlimited"
-									? t("quotas.unlimited")
-									: (amount ?? "")
-								: t(used ? "quotas.percentUsed" : "quotas.percentLeft", {
-										percent: fill,
-									}),
-						reset: reset ?? w.resetDescription ?? "",
-						fill,
-						marker:
-							pace && pace.stage !== "on_track"
-								? percent(100 - pace.expectedUsedPercent)
-								: null,
-						warning: !!pace && pace.deltaPercent > 0,
-						note:
-							pace && pace.stage !== "on_track"
-								? t(
-										pace.deltaPercent < 0
-											? "quotas.pace.inReserve"
-											: "quotas.pace.inDeficit",
-										{ percent: Math.round(Math.abs(pace.deltaPercent)) },
-									)
-								: fill !== null
-									? (amount ?? "")
-									: "",
-						forecast,
-						hint: pace?.showsHeadroomHint ? t("quotas.pace.headroomHint") : "",
-					};
-				},
-			);
+			const rows = sortQuotaWindows(s.windows).map((w) => {
+				const fill = percent(resolveWindowRemainingPercent(w));
+				const pace = computeWindowPace(w, id, now);
+				const reset = formatTrayResetLabel(
+					w.resetsAt,
+					now,
+					locale,
+					settings.trayResetTimeStyle,
+				);
+				const amount = formatWindowAmountLocalized(t, w);
+				const forecast = pace?.willLastToReset
+					? t("quotas.pace.lastsUntilReset")
+					: pace?.etaSeconds != null
+						? t("quotas.pace.runsOutIn", {
+								time: formatDurationSecondsLocalized(t, pace.etaSeconds),
+							})
+						: "";
+				return {
+					title: localizeQuotaWindowLabel(t, w),
+					value:
+						fill === null
+							? w.unit?.toLowerCase() === "unlimited"
+								? t("quotas.unlimited")
+								: (amount ?? "")
+							: t(used ? "quotas.percentUsed" : "quotas.percentLeft", {
+									percent: fill,
+								}),
+					reset: reset ?? w.resetDescription ?? "",
+					fill,
+					marker:
+						pace && pace.stage !== "on_track"
+							? percent(100 - pace.expectedUsedPercent)
+							: null,
+					warning: !!pace && pace.deltaPercent > 0,
+					note:
+						pace && pace.stage !== "on_track"
+							? t(
+									pace.deltaPercent < 0
+										? "quotas.pace.inReserve"
+										: "quotas.pace.inDeficit",
+									{ percent: Math.round(Math.abs(pace.deltaPercent)) },
+								)
+							: fill !== null
+								? (amount ?? "")
+								: "",
+					forecast,
+					hint: pace?.showsHeadroomHint ? t("quotas.pace.headroomHint") : "",
+				};
+			});
 			const credits =
 				s.resetCredits?.filter(
 					(c) => c.expiresAt === null || c.expiresAt > now,

@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Retain all valid Antigravity quota windows, show unused quotas and prioritize exhausted windows in automatic mode.
+
 - Fix stretched ends on the thin quota bars below macOS menu tabs.
 
 - Simplify quota and menu bar labels in all eight languages.
@@ -26,7 +28,7 @@ All notable changes to this project are documented here. The format follows
 
 - Join older Antigravity quota records with their current windows and use distinct colors for history lines.
 
-- Use a native macOS menu for quota tabs, reset times, credits and commands. Focus quota charts on the recorded range and hide unused Antigravity lanes.
+- Use a native macOS menu for quota tabs, reset times, credits and commands. Focus quota charts on the recorded range.
 
 - Unified the Electrobun desktop app database location with the CLI and standalone web server under the standard application data directory (`coding-tokens/coding-tokens.sqlite`) instead of writing per-channel Electrobun user data copies.
 - Bound the desktop app's embedded local server to a stable preferred port (`4318`, falling back to an ephemeral port if occupied) so WebKit does not create a new storage origin on every launch or drop local UI preferences.

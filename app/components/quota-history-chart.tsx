@@ -1,4 +1,3 @@
-import { filterVisibleAntigravityWindows } from "@shared/quota-display";
 import type {
 	QuotaHistorySeries,
 	QuotaProviderConfig,
@@ -28,7 +27,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { categoricalColors } from "~/lib/chart-colors";
+import { categoricalColors, colorForKey } from "~/lib/chart-colors";
 import { useDateLocale } from "~/lib/date-locale";
 import { useT } from "~/lib/i18n";
 import { useQuotaHistory } from "~/lib/queries";
@@ -203,6 +202,7 @@ function selectBalancedSeries(
 	});
 
 	if (singleProvider) {
+		if (byProvider.has("antigravity")) return orderedGroups.flat();
 		return orderedGroups.flat().slice(0, MAX_ALL_SERIES);
 	}
 
@@ -226,6 +226,11 @@ function selectBalancedSeries(
 		}
 		if (!addedInPass) break;
 		depth += 1;
+	}
+	// Keep the other providers' slots when Antigravity reports additional windows.
+	for (const group of orderedGroups) {
+		if (group[0]?.providerId !== "antigravity") continue;
+		for (const item of group) if (!picked.includes(item)) picked.push(item);
 	}
 	return picked;
 }
@@ -312,22 +317,9 @@ export function QuotaHistoryChart({
 
 	const { chartData, seriesMeta, domainMin, domainMax, spanMs, axisTicks } =
 		useMemo(() => {
-			const visibleIds = new Set(
-				snapshots.flatMap((s) =>
-					filterVisibleAntigravityWindows(s).map(
-						(w) => `${s.providerId}:${w.id}`,
-					),
-				),
-			);
 			const rawSeries = (history.data?.series ?? []).filter((item) => {
 				if (item.points.length === 0) return false;
-				if (
-					item.providerId === "antigravity" &&
-					!visibleIds.has(`antigravity:${item.windowId}`) &&
-					item.points.every((p) => p.usedPercent === 0) &&
-					visibleIds.size > 0
-				)
-					return false;
+
 				if (
 					effectiveProvider === "all" &&
 					!enabledProviderIds.has(item.providerId)
@@ -400,7 +392,9 @@ export function QuotaHistoryChart({
 				return {
 					key: `${item.providerId}:${item.windowId}`,
 					label,
-					color: categoricalColors[index] ?? "var(--chart-1)",
+					color:
+						categoricalColors[index] ??
+						colorForKey(`${item.providerId}:${item.windowId}`),
 				};
 			});
 

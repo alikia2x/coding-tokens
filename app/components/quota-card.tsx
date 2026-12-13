@@ -1,7 +1,4 @@
-import {
-	filterVisibleAntigravityWindows,
-	resolveWindowRemainingPercent,
-} from "@shared/quota-display";
+import { resolveWindowRemainingPercent } from "@shared/quota-display";
 import type {
 	QuotaProviderId,
 	QuotaProviderSnapshot,
@@ -58,8 +55,7 @@ export function QuotaCard({
 	const spendSummary = formatCommandCodeSpendSummary(t, snapshot);
 	const canConfigure = Boolean(meta?.supportsManualKey || meta?.supportsRegion);
 
-	const filteredAntigravity = filterVisibleAntigravityWindows(snapshot);
-	const sortedWindows = sortQuotaWindows(filteredAntigravity);
+	const sortedWindows = sortQuotaWindows(snapshot.windows);
 	const meaningfulWindows = sortedWindows.filter((window) => {
 		const remainingPercent = resolveWindowRemainingPercent(window);
 		if (remainingPercent !== null) return true;

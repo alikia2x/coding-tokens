@@ -1,5 +1,4 @@
 import {
-	filterVisibleAntigravityWindows,
 	formatMenuBarReadout,
 	resolveWindowRemainingPercent,
 	selectAutomaticWindow,
@@ -257,15 +256,14 @@ function resolveRemainingPercent(window: QuotaWindow): number | null {
 function pickPrimaryWindow(
 	snapshot: QuotaProviderSnapshot,
 ): QuotaWindow | null {
-	const visibleWindows = filterVisibleAntigravityWindows(snapshot);
-	const primaryMeasured = visibleWindows.find(
+	const primaryMeasured = snapshot.windows.find(
 		(w) => w.isPrimary && resolveRemainingPercent(w) !== null,
 	);
 	if (primaryMeasured) return primaryMeasured;
-	const firstMeasured = visibleWindows.find(
+	const firstMeasured = snapshot.windows.find(
 		(w) => resolveRemainingPercent(w) !== null,
 	);
-	return firstMeasured ?? visibleWindows[0] ?? null;
+	return firstMeasured ?? snapshot.windows[0] ?? null;
 }
 
 function pickRankingWindow(
@@ -277,24 +275,16 @@ function pickRankingWindow(
 	if (trimmed && trimmed !== "auto") {
 		return selectMenuBarWindow(snapshot, trimmed, nowMs);
 	}
-	const visibleWindows = filterVisibleAntigravityWindows(snapshot);
-	const effectiveSnapshot =
-		visibleWindows === snapshot.windows
-			? snapshot
-			: { ...snapshot, windows: visibleWindows };
-	return (
-		selectAutomaticWindow(effectiveSnapshot, nowMs) ??
-		pickPrimaryWindow(snapshot)
-	);
+
+	return selectAutomaticWindow(snapshot, nowMs) ?? pickPrimaryWindow(snapshot);
 }
 
 function pickSecondaryWindow(
 	snapshot: QuotaProviderSnapshot,
 	primary: QuotaWindow | null,
 ): QuotaWindow | null {
-	const visibleWindows = filterVisibleAntigravityWindows(snapshot);
 	return (
-		visibleWindows.find(
+		snapshot.windows.find(
 			(w) =>
 				w !== primary &&
 				w.id !== primary?.id &&
@@ -751,8 +741,7 @@ function buildProviderSubmenu(
 		items.push({ type: "normal", label: meta.join("  "), enabled: false });
 	}
 
-	const visibleWindows = filterVisibleAntigravityWindows(snapshot);
-	for (const window of visibleWindows) {
+	for (const window of snapshot.windows) {
 		items.push({
 			type: "normal",
 			label: buildWindowLabel(window, nowMs, locale, dict, options),
@@ -808,8 +797,7 @@ export function buildProviderTrayMenu(
 		}
 	}
 
-	const visibleWindows = filterVisibleAntigravityWindows(snapshot);
-	for (const window of visibleWindows) {
+	for (const window of snapshot.windows) {
 		items.push({
 			type: "normal",
 			label: buildWindowLabel(window, nowMs, resolvedLocale, dict, options),

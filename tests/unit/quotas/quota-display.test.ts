@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
 	computeDailyTarget,
 	computeWindowPace,
-	filterVisibleAntigravityWindows,
 	formatCompactCountdown,
 	formatMenuBarReadout,
 	formatMenuBarWindowPrefix,
@@ -288,62 +287,7 @@ describe("shared/quota-display", () => {
 		).toBeNull();
 	});
 
-	test("filterVisibleAntigravityWindows hides idle families unless every family is idle", () => {
-		const geminiOnlyActive = makeSnapshot("antigravity", [
-			makeWindow({
-				id: "antigravity-quota-summary-gemini-5h",
-				label: "Gemini 5-hour",
-				usedPercent: 16,
-				remainingPercent: 84,
-			}),
-			makeWindow({
-				id: "antigravity-quota-summary-gemini-weekly",
-				label: "Gemini weekly",
-				usedPercent: 0,
-				remainingPercent: 100,
-				windowMinutes: 10_080,
-			}),
-			makeWindow({
-				id: "antigravity-quota-summary-3p-5h",
-				label: "Claude/GPT 5-hour",
-				usedPercent: 0,
-				remainingPercent: 100,
-			}),
-			makeWindow({
-				id: "antigravity-quota-summary-3p-weekly",
-				label: "Claude/GPT weekly",
-				usedPercent: 0,
-				remainingPercent: 100,
-				windowMinutes: 10_080,
-			}),
-		]);
-		expect(
-			filterVisibleAntigravityWindows(geminiOnlyActive).map((w) => w.id),
-		).toEqual([
-			"antigravity-quota-summary-gemini-5h",
-			"antigravity-quota-summary-gemini-weekly",
-		]);
-
-		// When all families are 0% used -> show all windows
-		const allIdle = makeSnapshot("antigravity", [
-			makeWindow({
-				id: "antigravity-quota-summary-gemini-5h",
-				label: "Gemini 5-hour",
-				usedPercent: 0,
-				remainingPercent: 100,
-			}),
-			makeWindow({
-				id: "antigravity-quota-summary-3p-5h",
-				label: "Claude/GPT 5-hour",
-				usedPercent: 0,
-				remainingPercent: 100,
-			}),
-		]);
-		expect(filterVisibleAntigravityWindows(allIdle)).toHaveLength(2);
-	});
-
-	test("selectAutomaticWindow and selectMenuBarWindow honor Antigravity usable-max, ETA priority, and legacy IDs", () => {
-		// Antigravity: prefers usable (<100%) highest usedPercent over exhausted 100%
+	test("automatic selection surfaces exhausted windows and respects manual preferences", () => {
 		const agySnap = makeSnapshot("antigravity", [
 			makeWindow({
 				id: "antigravity-quota-summary-gemini-5h",
@@ -370,10 +314,15 @@ describe("shared/quota-display", () => {
 				resetsAt: NOW_MS + 2 * HOUR,
 			}),
 		]);
-		// Tie at 16% -> earliest future resetsAt wins (3p-5h resets in 2h vs gemini-weekly in 4d)
 		expect(selectAutomaticWindow(agySnap, NOW_MS)?.id).toBe(
-			"antigravity-quota-summary-3p-5h",
+			"antigravity-quota-summary-gemini-5h",
 		);
+		expect(
+			selectAutomaticWindow(
+				{ ...agySnap, windows: agySnap.windows.slice(1) },
+				NOW_MS,
+			)?.id,
+		).toBe("antigravity-quota-summary-3p-5h");
 
 		// Legacy ID preference maps cleanly to CodexBar summary ID
 		expect(selectMenuBarWindow(agySnap, "gemini_weekly", NOW_MS)?.id).toBe(

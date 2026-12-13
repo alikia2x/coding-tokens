@@ -372,104 +372,16 @@ export function computeDailyTarget(
 	};
 }
 
-function classifyAntigravityFamily(window: QuotaWindow): string {
-	const id = window.id.toLowerCase();
-	if (id.includes("gemini")) {
-		return "gemini";
-	}
-	if (
-		id.includes("3p") ||
-		id.includes("third-party") ||
-		id.includes("third_party")
-	) {
-		return "claude-gpt";
-	}
-	const label = window.label.toLowerCase();
-	if (label.includes("gemini")) {
-		return "gemini";
-	}
-	if (label.includes("claude") || label.includes("gpt")) {
-		return "claude-gpt";
-	}
-	for (const suffix of [" 5-hour", " weekly", " (5h)", " (weekly)"]) {
-		if (label.endsWith(suffix)) {
-			const stripped = label.slice(0, -suffix.length).trim();
-			if (stripped) {
-				return stripped;
-			}
-		}
-	}
-	return label || id;
-}
-
-export function filterVisibleAntigravityWindows(
-	snapshot: QuotaProviderSnapshot,
-): QuotaWindow[] {
-	if (snapshot.providerId !== "antigravity" || snapshot.windows.length === 0) {
-		return snapshot.windows;
-	}
-
-	const families = new Map<string, QuotaWindow[]>();
-	for (const win of snapshot.windows) {
-		const family = classifyAntigravityFamily(win);
-		const list = families.get(family) ?? [];
-		list.push(win);
-		families.set(family, list);
-	}
-
-	if (families.size <= 1) {
-		return snapshot.windows;
-	}
-
-	const idleFamilies = new Set<string>();
-	for (const [family, lanes] of families) {
-		const allIdle = lanes.every((lane) => {
-			const used = resolveWindowUsedPercent(lane);
-			return used !== null && used <= 0;
-		});
-		if (allIdle) {
-			idleFamilies.add(family);
-		}
-	}
-
-	if (idleFamilies.size === 0 || idleFamilies.size >= families.size) {
-		return snapshot.windows;
-	}
-
-	return snapshot.windows.filter(
-		(win) => !idleFamilies.has(classifyAntigravityFamily(win)),
-	);
-}
-
 function selectAntigravityAutomaticWindow(
 	windows: readonly QuotaWindow[],
 	nowMs: number,
 ): QuotaWindow | null {
-	const summaryWindows = windows.filter((w) =>
-		w.id.startsWith(ANTIGRAVITY_SUMMARY_PREFIX),
-	);
-	const basePool = summaryWindows.length > 0 ? summaryWindows : windows;
-	const validPool = basePool
-		.map((win, index) => ({
-			win,
-			index,
-			used: resolveWindowUsedPercent(win),
-		}))
-		.filter(
-			(item): item is { win: QuotaWindow; index: number; used: number } =>
-				item.used !== null,
-		);
-	if (validPool.length === 0) {
-		return basePool[0] ?? windows[0] ?? null;
-	}
-
-	const usable = validPool.filter((item) => item.used < 100);
-	const candidates = usable.length > 0 ? usable : validPool;
-
+	const candidates = windows.flatMap((win) => {
+		const used = resolveWindowUsedPercent(win);
+		return used === null ? [] : [{ win, used }];
+	});
 	let best = candidates[0];
-	if (!best) {
-		return null;
-	}
+	if (!best) return windows[0] ?? null;
 	for (let i = 1; i < candidates.length; i++) {
 		const current = candidates[i];
 		if (!current) continue;

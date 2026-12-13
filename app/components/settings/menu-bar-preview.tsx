@@ -1,5 +1,4 @@
 import {
-	filterVisibleAntigravityWindows,
 	formatMenuBarReadout,
 	resolveWindowRemainingPercent,
 	selectMenuBarWindow,
@@ -97,29 +96,6 @@ function pickSecondaryWindow(
 	);
 }
 
-function resolveSnapshotForPreview(
-	snapshot: QuotaProviderSnapshot,
-	preference: string,
-): QuotaProviderSnapshot {
-	const visibleWindows = filterVisibleAntigravityWindows(snapshot);
-	if (visibleWindows === snapshot.windows) {
-		return snapshot;
-	}
-	if (preference === "auto") {
-		return { ...snapshot, windows: visibleWindows };
-	}
-	const visibleSnapshot: QuotaProviderSnapshot = {
-		...snapshot,
-		windows: visibleWindows,
-	};
-	const visibleMatch = selectMenuBarWindow(visibleSnapshot, preference);
-	const fullMatch = selectMenuBarWindow(snapshot, preference);
-	if (fullMatch && visibleMatch?.id !== fullMatch.id) {
-		return snapshot;
-	}
-	return visibleSnapshot;
-}
-
 function buildPreviewItemFromSnapshot(
 	snapshot: QuotaProviderSnapshot,
 	settings: AppSettings,
@@ -127,12 +103,8 @@ function buildPreviewItemFromSnapshot(
 ): MenuBarPreviewItem | null {
 	const rawPref = settings.trayProviderWindows?.[snapshot.providerId];
 	const preference = rawPref?.trim() || "auto";
-	const effectiveSnapshot = resolveSnapshotForPreview(snapshot, preference);
-	const primaryWindow = selectMenuBarWindow(
-		effectiveSnapshot,
-		preference,
-		nowMs,
-	);
+
+	const primaryWindow = selectMenuBarWindow(snapshot, preference, nowMs);
 	const primaryRemaining = primaryWindow
 		? resolveWindowRemainingPercent(primaryWindow)
 		: null;
@@ -140,10 +112,7 @@ function buildPreviewItemFromSnapshot(
 		return null;
 	}
 
-	const secondaryWindow = pickSecondaryWindow(
-		effectiveSnapshot.windows,
-		primaryWindow,
-	);
+	const secondaryWindow = pickSecondaryWindow(snapshot.windows, primaryWindow);
 	const secondaryRemaining = secondaryWindow
 		? resolveWindowRemainingPercent(secondaryWindow)
 		: null;
@@ -154,7 +123,7 @@ function buildPreviewItemFromSnapshot(
 			QUOTA_PROVIDER_META[snapshot.providerId]?.displayName ??
 			snapshot.displayName ??
 			snapshot.providerId,
-		snapshot: effectiveSnapshot,
+		snapshot,
 		selectedWindow: primaryWindow,
 		primaryRemaining: Math.round(clampPercent(primaryRemaining)),
 		secondaryRemaining:

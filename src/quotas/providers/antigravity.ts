@@ -308,35 +308,6 @@ function normalizeSummaryBucketId(rawId: string): string {
 	return `${ANTIGRAVITY_SUMMARY_ID_PREFIX}${slug || "bucket"}`;
 }
 
-function selectPrimaryBucketIndex(
-	buckets: ReadonlyArray<{ remainingFraction: number }>,
-): number {
-	if (buckets.length <= 1) {
-		return 0;
-	}
-	let bestUsableIdx = -1;
-	let bestUsableUsed = -1;
-	let bestAnyIdx = 0;
-	let bestAnyUsed = -1;
-
-	for (let i = 0; i < buckets.length; i++) {
-		const b = buckets[i];
-		if (!b) continue;
-		const rem = Math.max(0, Math.min(1, b.remainingFraction));
-		const used = (1 - rem) * 100;
-		if (used > bestAnyUsed) {
-			bestAnyUsed = used;
-			bestAnyIdx = i;
-		}
-		if (used < 100 && used > bestUsableUsed) {
-			bestUsableUsed = used;
-			bestUsableIdx = i;
-		}
-	}
-
-	return bestUsableIdx >= 0 ? bestUsableIdx : bestAnyIdx;
-}
-
 function buildWindowsFromBuckets(
 	buckets: Array<{
 		id: string;
@@ -348,7 +319,14 @@ function buildWindowsFromBuckets(
 	}>,
 	nowMs: number,
 ): QuotaWindow[] {
-	const primaryIndex = selectPrimaryBucketIndex(buckets);
+	let primaryIndex = 0;
+	let lowest = Infinity;
+	for (const [index, bucket] of buckets.entries()) {
+		if (bucket.remainingFraction < lowest) {
+			lowest = bucket.remainingFraction;
+			primaryIndex = index;
+		}
+	}
 	return buckets.map((bucket, idx) =>
 		buildQuotaWindow({
 			id: bucket.id,
@@ -497,7 +475,7 @@ export function parseQuotaSummaryReport(
 		collectBuckets(data.buckets, null);
 	}
 
-	return buildWindowsFromBuckets(items.slice(0, 6), nowMs);
+	return buildWindowsFromBuckets(items, nowMs);
 }
 
 export function parseUserStatusResponse(
@@ -555,7 +533,7 @@ export function parseUserStatusResponse(
 	return {
 		planName,
 		accountLabel: nonEmpty(userStatus.email),
-		windows: buildWindowsFromBuckets(items.slice(0, 6), nowMs),
+		windows: buildWindowsFromBuckets(items, nowMs),
 	};
 }
 
@@ -643,7 +621,7 @@ export const antigravityAdapter: QuotaProviderAdapter = {
 					credentialStatus: "valid",
 					fetchStatus: "ok",
 					authSource,
-					windows: buildWindowsFromBuckets(items.slice(0, 6), ctx.nowMs),
+					windows: buildWindowsFromBuckets(items, ctx.nowMs),
 				},
 				ctx.nowMs,
 			);

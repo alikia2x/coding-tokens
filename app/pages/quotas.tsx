@@ -1,7 +1,4 @@
-import {
-	filterVisibleAntigravityWindows,
-	resolveWindowRemainingPercent,
-} from "@shared/quota-display";
+import { resolveWindowRemainingPercent } from "@shared/quota-display";
 import type { QuotaProviderId } from "@shared/types";
 import { cn } from "cn";
 import { PanelTop, RotateCw, Search, SlidersHorizontal, X } from "lucide-react";
@@ -118,7 +115,7 @@ export function QuotasPage() {
 		} | null = null;
 
 		for (const snap of detectedSnapshots) {
-			for (const win of filterVisibleAntigravityWindows(snap)) {
+			for (const win of snap.windows) {
 				const rem = resolveWindowRemainingPercent(win);
 				if (rem !== null && (lowest === null || rem < lowest.remaining)) {
 					lowest = {

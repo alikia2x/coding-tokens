@@ -15,10 +15,20 @@ import {
 	type QuotaStatusPayload,
 	type StoreStreamEvent,
 } from "@shared/types";
+import { nativeMenuModel } from "../../../desktop/native-menu";
 import { openStoreDatabase } from "../../../server/data/database";
+import {
+	insertQuotaSnapshots,
+	readLatestQuotaSnapshots,
+	readQuotaHistory,
+} from "../../../server/data/quota-db";
 import { QuotaService } from "../../../server/data/quotas";
 import { DefaultPlatformPathService } from "../../../src/platform/paths";
-import { antigravityAdapter } from "../../../src/quotas/providers/antigravity";
+import {
+	antigravityAdapter,
+	parseQuotaSummaryReport,
+	parseUserStatusResponse,
+} from "../../../src/quotas/providers/antigravity";
 import { codexAdapter } from "../../../src/quotas/providers/codex";
 import { commandcodeAdapter } from "../../../src/quotas/providers/commandcode";
 import { copilotAdapter } from "../../../src/quotas/providers/copilot";
@@ -102,6 +112,63 @@ afterEach(() => {
 });
 
 describe("Quota Provider CodexBar Parity & Live Fixes", () => {
+	test("Antigravity preserves idle quotas and an exhausted ninth window across all three sources", async () => {
+		const { platformPaths, dbPath } = makeTempEnv();
+		const buckets = Array.from({ length: 9 }, (_, i) => ({
+			id: i === 0 ? "3p-5h" : `gemini-${i}`,
+			remainingFraction: i === 8 ? 0 : i === 0 ? 1 : 0.6,
+		}));
+		const models = buckets.map(({ id, remainingFraction }) => ({
+			label: id,
+			quotaInfo: { remainingFraction },
+		}));
+		const cli = parseQuotaSummaryReport({ buckets }, NOW_MS);
+		const rpc = parseUserStatusResponse(
+			{
+				userStatus: { cascadeModelConfigData: { clientModelConfigs: models } },
+			},
+			NOW_MS,
+		);
+		const snapshot = await antigravityAdapter.probe(
+			makeCtx(platformPaths, {
+				env: { ANTIGRAVITY_ACCESS_TOKEN: "fixture" },
+				fetchFn: async () =>
+					Response.json({
+						models: Object.fromEntries(models.map((m) => [m.label, m])),
+					}),
+			}),
+		);
+		for (const windows of [cli, rpc?.windows, snapshot.windows]) {
+			expect(windows).toHaveLength(9);
+			expect(windows?.find((w) => w.isPrimary)?.remainingPercent).toBe(0);
+		}
+		const db = openStoreDatabase(dbPath);
+		try {
+			insertQuotaSnapshots(db, [{ ...snapshot, windows: cli }]);
+			const providers = readLatestQuotaSnapshots(db);
+			const series = readQuotaHistory(db, { from: NOW_MS, until: NOW_MS });
+			expect(series).toHaveLength(9);
+			const menu = nativeMenuModel(
+				{
+					providers,
+					configs: [],
+					refreshing: false,
+					lastRefreshedAt: NOW_MS,
+					nextRefreshAt: null,
+				},
+				DEFAULT_SETTINGS,
+				true,
+				NOW_MS,
+			);
+			const agy = menu.providers.find((p) => p.id === "antigravity");
+			expect(agy?.rows).toHaveLength(9);
+			expect(agy?.rows.map((row) => row.fill)).toContain(100);
+			expect(agy?.fill).toBe(0);
+		} finally {
+			db.close();
+		}
+	});
+
 	test("antigravity runs agy usage --json with auto-update disabled, orders 5h before weekly, normalizes labels, and skips disabled buckets", async () => {
 		const { platformPaths } = makeTempEnv();
 		let seenCmd = "";
