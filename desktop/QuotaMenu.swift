@@ -76,6 +76,10 @@ private final class Section: NSView {
     }
 }
 
+private final class TabContent: NSStackView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private final class QuotaMenu: NSObject {
     let menu = NSMenu()
     let model: Model
@@ -93,29 +97,56 @@ private final class QuotaMenu: NSObject {
         if data.providers.count > 1 {
             let columns = min(4, data.providers.count + 1)
             let cell = (width - 10) / CGFloat(columns)
-            let header = Section(CGFloat(data.providers.count / columns + 1) * 43)
+            let stacked = data.providers.count > 2
+            let height: CGFloat = stacked ? 38 : 30
+            let stride = height + 4
+            let header = Section(CGFloat(data.providers.count / columns + 1) * stride)
             for index in 0...data.providers.count {
                 let provider = index == 0 ? nil : data.providers[index - 1]
                 let tab = NSButton(title: provider?.name ?? data.overview, target: self, action: #selector(selectTab))
                 tab.tag = index
-                tab.frame = NSRect(x: 5 + cell * CGFloat(index % columns), y: CGFloat(index / columns) * 43,
-                                   width: cell - 2, height: 40)
+                tab.frame = NSRect(x: 5 + cell * CGFloat(index % columns), y: CGFloat(index / columns) * stride,
+                                   width: cell - 2, height: height)
                 tab.isBordered = false
-                tab.font = .systemFont(ofSize: 10, weight: .medium)
-                tab.cell?.lineBreakMode = .byTruncatingTail
-                tab.toolTip = tab.title
-                tab.imagePosition = .imageAbove
-                tab.image = provider.flatMap { NSImage(contentsOfFile: data.icons + "/" + $0.id + "Template@2x.png") }
-                    ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: tab.title)
-                tab.image?.size = NSSize(width: 14, height: 14)
-                tab.image?.isTemplate = true
+                let title = tab.title
+                tab.toolTip = title
+                tab.setAccessibilityLabel(title)
+                tab.title = ""
+                let icon = NSImageView()
+                icon.image = provider.flatMap { NSImage(contentsOfFile: data.icons + "/" + $0.id + "Template@2x.png") }
+                    ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: title)
+                icon.image?.isTemplate = true
+                icon.imageScaling = .scaleProportionallyUpOrDown
+                let label = NSTextField(labelWithString: title)
+                label.font = .systemFont(ofSize: stacked ? 9 : 11, weight: .medium)
+                label.lineBreakMode = .byTruncatingTail
+                let content = TabContent(views: [icon, label])
+                content.orientation = stacked ? .vertical : .horizontal
+                content.alignment = stacked ? .centerX : .centerY
+                content.spacing = stacked ? 1 : 4
+                content.translatesAutoresizingMaskIntoConstraints = false
+                tab.addSubview(content)
+                NSLayoutConstraint.activate([
+                    icon.widthAnchor.constraint(equalToConstant: 13),
+                    icon.heightAnchor.constraint(equalToConstant: 13),
+                    content.centerXAnchor.constraint(equalTo: tab.centerXAnchor),
+                    content.centerYAnchor.constraint(equalTo: tab.centerYAnchor, constant: -1),
+                    content.widthAnchor.constraint(lessThanOrEqualTo: tab.widthAnchor, constant: -8)
+                ])
                 tab.wantsLayer = true
                 tab.layer?.cornerRadius = 7
                 if let provider, let fill = provider.fill {
-                    let bar = Meter(frame: NSRect(x: 8, y: 2, width: cell - 18, height: 2))
+                    let bar = Meter()
+                    bar.translatesAutoresizingMaskIntoConstraints = false
                     bar.fill = fill
                     bar.accent = provider.accent
                     tab.addSubview(bar)
+                    NSLayoutConstraint.activate([
+                        bar.leadingAnchor.constraint(equalTo: tab.leadingAnchor, constant: 8),
+                        bar.trailingAnchor.constraint(equalTo: tab.trailingAnchor, constant: -8),
+                        bar.bottomAnchor.constraint(equalTo: tab.bottomAnchor, constant: -2),
+                        bar.heightAnchor.constraint(equalToConstant: 2)
+                    ])
                 }
                 tabs.append(tab)
                 header.addSubview(tab)
@@ -130,8 +161,8 @@ private final class QuotaMenu: NSObject {
             let group = index + 1
             if !tabs.isEmpty { divider(group) }
             let heading = Section(43)
-            heading.line([provider.name, provider.plan], y: 4)
-            heading.line([provider.status], y: 23, small: true)
+            heading.line([provider.name], y: 4)
+            heading.line([provider.status, provider.plan], y: 23, small: true)
             add(heading, group)
             for row in provider.rows {
                 let notes = [row.note, row.forecast, row.hint]
@@ -187,14 +218,26 @@ private final class QuotaMenu: NSObject {
         for tab in tabs {
             let active = tab.tag == selected
             tab.layer?.backgroundColor = active ? NSColor.controlAccentColor.cgColor : nil
-            tab.contentTintColor = active ? .white : .secondaryLabelColor
+            let tint: NSColor = active ? .white : .secondaryLabelColor
+            for content in tab.subviews.compactMap({ $0 as? TabContent }) {
+                for view in content.arrangedSubviews {
+                    (view as? NSTextField)?.textColor = tint
+                    (view as? NSImageView)?.contentTintColor = tint
+                }
+            }
             tab.setAccessibilitySelected(active)
         }
         for (group, item) in groups { item.isHidden = selected != 0 && group != selected }
     }
     func present() {
         var point = NSEvent.mouseLocation
-        if let b = model.bounds, b.width > 0 { point = NSPoint(x: b.x + b.width / 2, y: b.y) }
+        if let b = model.bounds, b.width > 0 {
+            point = NSPoint(x: b.x + b.width / 2, y: b.y)
+        }
+        // Use the clicked display even when the tray reports a stale vertical origin.
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
+            point.y = screen.visibleFrame.maxY - 6
+        }
         point.x -= width / 2
         menu.popUp(positioning: nil, at: point, in: nil)
     }
