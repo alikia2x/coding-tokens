@@ -670,8 +670,7 @@ export const en = {
 	"updates.releases": "Release notes",
 	"updates.openReleases": "GitHub Releases",
 	"nav.quotas": "Quotas",
-	"quotas.description":
-		"Track active subscription windows, reset times, and usage trends across your coding tools.",
+	"quotas.description": "See how much quota you have left and when it resets.",
 	"quotas.refreshAction": "Refresh",
 	"quotas.refreshProvider": "Refresh quota",
 	"quotas.configureProviders": "Configure",
@@ -725,9 +724,9 @@ export const en = {
 	"quotas.resetCreditsNoExpiry": "No expiry",
 	"quotas.resetCreditsExpiresIn": "Expires in {{time}}",
 	"quotas.spendOf": "{{used}} of {{limit}}",
-	"quotas.pace.ahead": "Under pace",
-	"quotas.pace.onTrack": "On pace",
-	"quotas.pace.overPace": "High pace",
+	"quotas.pace.ahead": "Below pace",
+	"quotas.pace.onTrack": "On track",
+	"quotas.pace.overPace": "Above pace",
 	"quotas.pace.expectedTooltip":
 		"Expected {{expected}}% remaining at this point in the window",
 	"quotas.pace.inReserve": "{{percent}}% in reserve",
@@ -736,8 +735,8 @@ export const en = {
 	"quotas.pace.headroomHint": "1.5× headroom",
 	"quotas.pace.runsOutIn": "Runs out in {{time}}",
 	"quotas.pace.runsOutNow": "Runs out now",
-	"quotas.pace.projectedEmptyIn": "Projected empty in {{time}}",
-	"quotas.pace.projectedEmptyNow": "Projected empty now",
+	"quotas.pace.projectedEmptyIn": "Likely to run out in {{time}}",
+	"quotas.pace.projectedEmptyNow": "About to run out",
 	"quotas.pace.dailyTarget": "≈ {{amount}} / day to last until reset",
 	"quotas.pace.sessionEquivalentsLeft": "Est. {{count}} session quotas left",
 	"quotas.pace.sessionEquivalentLeftSingle":
@@ -751,9 +750,8 @@ export const en = {
 	"quotas.popover.showWindow": "Show Main Window",
 	"quotas.popover.hideWindow": "Hide Main Window",
 	"quotas.popover.quit": "Quit",
-	"quotas.popover.empty": "No active quota tools yet",
-	"quotas.popover.emptyHint":
-		"Open Quotas to configure tools or refresh credentials.",
+	"quotas.popover.empty": "No quotas to show",
+	"quotas.popover.emptyHint": "Open Quotas to set up a tool or sign in again.",
 	"quotas.window.fiveHour": "5-hour session",
 	"quotas.window.hoursSession": "{{hours}}-hour session",
 	"quotas.window.weekly": "Weekly",
@@ -804,26 +802,24 @@ export const en = {
 	"quotas.state.unavailable": "Unavailable",
 	"quotas.state.error": "Unable to read",
 	"quotas.hint.active": "Subscription quota is up to date.",
-	"quotas.hint.stale": "Showing previous data while the latest refresh failed.",
+	"quotas.hint.stale":
+		"The last refresh failed. Showing the most recent data available.",
 	"quotas.hint.staleAged":
 		"Showing previous data from {{time}}. Refresh to update.",
 	"quotas.hint.missing":
 		"Sign in locally with this tool or add an API key in Configure.",
-	"quotas.hint.expired":
-		"Local sign-in credentials expired. Sign in again in the tool.",
+	"quotas.hint.expired": "Your session has expired. Sign in to the tool again.",
 	"quotas.hint.refreshPending":
 		"Credentials are waiting to refresh in the local client.",
 	"quotas.hint.discontinued":
 		"Free personal quota tracking is no longer available for this account.",
 	"quotas.hint.rateLimited":
 		"Temporarily rate limited. Will retry automatically shortly.",
-	"quotas.hint.unavailable":
-		"No active quota window was returned for this account.",
+	"quotas.hint.unavailable": "No quota data is available for this account.",
 	"quotas.hint.error":
 		"Could not reach the quota service. Try refreshing again later.",
 	"quotas.historyTitle": "Quota history",
-	"quotas.historyDescription":
-		"Recorded remaining quota percentage across reset windows over time.",
+	"quotas.historyDescription": "See how much quota remained at each refresh.",
 	"quotas.allProviders": "All tools",
 	"quotas.historyRange": "History range",
 	"quotas.range.24h": "24h",
@@ -832,7 +828,7 @@ export const en = {
 	"quotas.range.90d": "90d",
 	"quotas.historyEmptyTitle": "No quota history yet",
 	"quotas.historyEmptyDescription":
-		"Usage records appear here after quotas refresh over time.",
+		"Quota history appears here as your quotas refresh.",
 	"quotas.configTitle": "Configure quota tracking",
 	"quotas.configDescription":
 		"Choose which tools and coding plans to track, set regional endpoints, or add manual API keys.",
@@ -844,70 +840,69 @@ export const en = {
 	"quotas.setKey": "Set key",
 	"quotas.replaceKey": "Replace key",
 	"quotas.enterKeyPlaceholder": "Enter API key or token",
-	"quotas.replaceKeyPlaceholder": "Enter new key to replace",
+	"quotas.replaceKeyPlaceholder": "Enter a new API key or token",
 	"quotas.saveKey": "Save",
 	"quotas.clearKey": "Remove saved key",
 	"quotas.region.global": "Global",
 	"quotas.region.cn": "China (CN)",
 	"quotas.region.sgp": "Singapore",
-	"settings.tray.section": "Menu bar & resident mode",
-	"settings.tray.sectionSystemTray": "System tray & resident mode",
+	"settings.tray.section": "Menu bar & background activity",
+	"settings.tray.sectionSystemTray": "System tray & background activity",
 	"settings.tray.subtitle":
-		"Configure the menu bar quota meter, readout text, and automatic background refresh.",
+		"Choose how to display quotas and how often to refresh them.",
 	"settings.tray.preview": "Live preview",
-	"settings.tray.mergeIcons": "Merge menu bar icons",
+	"settings.tray.mergeIcons": "Use a single icon",
 	"settings.tray.mergeIconsHint":
-		"Combine all tools into a single menu bar icon. Turn off to show a separate icon for each active tool (up to 6).",
-	"settings.tray.iconStyle": "Menu bar style",
+		"Turn this off to show a separate icon for each active tool, up to six.",
+	"settings.tray.iconStyle": "Icon style",
 	"settings.tray.iconStyleHint":
-		"Choose between a tool brand icon with text or a dual-bar meter icon.",
-	"settings.tray.styleBrandWithText": "Brand icon and text",
-	"settings.tray.styleMeter": "Dual bars",
-	"settings.tray.styleMeterWithText": "Dual bars and text",
-	"settings.tray.textMode": "Readout text",
-	"settings.tray.textModeHint":
-		"Choose what text appears beside the menu bar icon.",
+		"Show the tool’s logo or two bars that track quota usage.",
+	"settings.tray.styleBrandWithText": "Logo and text",
+	"settings.tray.styleMeter": "Two bars",
+	"settings.tray.styleMeterWithText": "Two bars and text",
+	"settings.tray.textMode": "Icon text",
+	"settings.tray.textModeHint": "Choose what to show next to the icon.",
 	"settings.tray.textModePercent": "Percentage (60%)",
 	"settings.tray.textModeResetTime": "Reset time (23m)",
-	"settings.tray.textModeBoth": "Percent and reset (60% 23m)",
-	"settings.tray.textModePace": "Percent and pace (60% +12%)",
+	"settings.tray.textModeBoth": "Percentage and reset time",
+	"settings.tray.textModePace": "Percentage and pace",
 	"settings.tray.textModeIconOnly": "Icon only",
-	"settings.tray.showWindowLabel": "Show window prefix",
+	"settings.tray.showWindowLabel": "Show quota labels",
 	"settings.tray.showWindowLabelHint":
-		"Prefix multi-window readouts with a short label such as G W or 5h.",
-	"settings.tray.mergedSource": "Merged icon source",
+		"For tools with multiple quotas, show a label like 5h before the value.",
+	"settings.tray.mergedSource": "Tool to display",
 	"settings.tray.mergedSourceHint":
-		"Choose which tool drives the single merged menu bar icon.",
+		"Choose which tool’s quota to show when tools share one icon.",
 	"settings.tray.mergedSourceCurrent": "Current selection",
-	"settings.tray.mergedSourceAuto": "Auto (preferred or lowest)",
-	"settings.tray.mergedSourceLowest": "Lowest remaining",
+	"settings.tray.mergedSourceAuto": "Automatic",
+	"settings.tray.mergedSourceLowest": "Least quota left",
 	"settings.tray.mergedSourcePrimary": "Preferred tool",
-	"settings.tray.providerWindows": "Menu bar window per tool",
+	"settings.tray.providerWindows": "Tools in the menu bar",
 	"settings.tray.providerWindowsHint":
-		"Choose which quota window drives each tool's menu bar readout.",
+		"Choose which tools to show and which quota to display for each.",
 	"settings.tray.windowAuto": "Automatic",
 	"settings.tray.windowSession": "5-hour session",
 	"settings.tray.windowWeekly": "Weekly",
 	"settings.tray.primaryProvider": "Preferred tool",
 	"settings.tray.primaryProviderHint":
-		"Tool shown first when using automatic or preferred tool source.",
+		"Automatic mode shows this tool first. If it’s unavailable, it shows the tool with the least quota left.",
 	"settings.tray.primaryProviderAuto": "Automatic",
-	"settings.tray.showUsed": "Show used instead of remaining",
+	"settings.tray.showUsed": "Show quota used",
 	"settings.tray.showUsedHint":
-		"Flip the menu bar meter fill and percentage to show used quota instead of remaining quota.",
+		"The bars and percentage show how much you’ve used. Turn this off to see how much is left.",
 	"settings.tray.resetTimeStyle": "Reset time format",
 	"settings.tray.resetTimeStyleHint":
 		"Display reset time in the menu bar as a countdown or a local clock time.",
 	"settings.tray.resetTimeCountdown": "Countdown",
 	"settings.tray.resetTimeClock": "Clock time",
-	"settings.tray.closeToTray": "Keep running in background on close",
+	"settings.tray.closeToTray": "Keep running in the background",
 	"settings.tray.closeToTrayHint":
-		"Hide to the menu bar or system tray when closing the main window instead of quitting.",
-	"settings.tray.quotaAutoRefresh": "Background auto refresh interval",
+		"After you close the main window, you can reopen it from the menu bar or system tray.",
+	"settings.tray.quotaAutoRefresh": "Refresh interval",
 	"settings.tray.quotaAutoRefreshHint":
-		"How often subscription quotas refresh while running in the background.",
+		"Choose how often to refresh quotas in the background.",
 	"settings.tray.desktopOnlyNote":
-		"Background residency and menu bar display apply only in the desktop app.",
+		"These settings are available only in the desktop app.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

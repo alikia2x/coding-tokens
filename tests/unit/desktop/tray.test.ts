@@ -712,7 +712,7 @@ describe("buildTrayMenu", () => {
 		const visibleMenu = buildTrayMenu(null, true, nowMs, "en");
 		expect(visibleMenu[0]).toEqual({
 			type: "normal",
-			label: "Hide Dashboard",
+			label: "Hide Main Window",
 			action: "toggle-window",
 		});
 		expect(visibleMenu[1]).toEqual({
@@ -722,7 +722,7 @@ describe("buildTrayMenu", () => {
 		});
 		expect(visibleMenu[3]).toEqual({
 			type: "normal",
-			label: "No active quota tools",
+			label: "No quotas to show",
 			enabled: false,
 		});
 
@@ -734,7 +734,7 @@ describe("buildTrayMenu", () => {
 		);
 		expect(hiddenMenu[0]).toEqual({
 			type: "normal",
-			label: "Show Dashboard",
+			label: "Show Main Window",
 			action: "toggle-window",
 		});
 		const refreshItem = hiddenMenu.find(
@@ -755,12 +755,12 @@ describe("buildTrayMenu", () => {
 		});
 		expect(zhMenu[1]).toEqual({
 			type: "normal",
-			label: "打开额度",
+			label: "查看额度",
 			action: "open-quotas",
 		});
 		expect(zhMenu[3]).toEqual({
 			type: "normal",
-			label: "暂无活跃额度工具",
+			label: "暂无可显示的额度",
 			enabled: false,
 		});
 		expect(
@@ -1398,7 +1398,7 @@ describe("buildTrayMenu", () => {
 			),
 		).toEqual({
 			type: "normal",
-			label: "Show Dashboard",
+			label: "Show Main Window",
 			action: "toggle-window",
 		});
 		expect(
@@ -1550,7 +1550,7 @@ describe("parseTrayAction & createDesktopTrayController", () => {
 			expect(controller.getTrayId()).toBe(42);
 			expect(createdTrays[0]?.menus[0]?.[0]).toEqual({
 				type: "normal",
-				label: "Hide Dashboard",
+				label: "Hide Main Window",
 				action: "toggle-window",
 			});
 
@@ -1560,7 +1560,7 @@ describe("parseTrayAction & createDesktopTrayController", () => {
 			expect(createdTrays[0]?.setImageCalls).toEqual([]);
 			expect(createdTrays[0]?.menus[1]?.[0]).toEqual({
 				type: "normal",
-				label: "Show Dashboard",
+				label: "Show Main Window",
 				action: "toggle-window",
 			});
 
@@ -1612,7 +1612,7 @@ describe("parseTrayAction & createDesktopTrayController", () => {
 			});
 			expect(createdTrays[1]?.menus.at(-1)?.[1]).toEqual({
 				type: "normal",
-				label: "打开额度",
+				label: "查看额度",
 				action: "open-quotas",
 			});
 

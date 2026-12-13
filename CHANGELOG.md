@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Simplify quota and menu bar labels in all eight languages.
+
 - Choose which tools appear in the menu bar without disabling quota tracking. The preview follows the selected tools and quota periods.
 
 - Keep the macOS menu anchored to its status item and switch the icon and quota readout as soon as a tab is selected.
