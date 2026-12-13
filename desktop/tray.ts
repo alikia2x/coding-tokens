@@ -127,7 +127,24 @@ export interface TrayMenuDisplayOptions {
 	resetTimeStyle?: TrayResetTimeStyle;
 }
 
+export interface NativeTrayReadout {
+	key: string;
+	title: string;
+	imagePath: string;
+}
+export interface NativeStatusBar {
+	sync(
+		payload: QuotaStatusPayload | null,
+		settings: AppSettings,
+		visible: boolean,
+		items: NativeTrayReadout[],
+		choices: NativeTrayReadout[],
+	): boolean;
+	remove(): void;
+}
+
 export interface DesktopTrayControllerOptions {
+	nativeStatusBar?: NativeStatusBar | null;
 	createTray: (options: TrayOptions) => DesktopTrayInstance;
 	platform?: NodeJS.Platform;
 	viewsDir?: string;
@@ -1144,8 +1161,67 @@ export function createDesktopTrayController(
 		};
 	};
 
+	let native = options.nativeStatusBar;
 	const sync = () => {
 		if (removed || unavailable) return;
+		if (native) {
+			const effective = resolveEffectiveTraySettings(currentSettings);
+			const nowMs = now();
+			const readout = (
+				candidate: MeterCandidate | null,
+				key: string,
+			): NativeTrayReadout => ({
+				key,
+				title: buildTrayTitleForProvider(
+					candidate?.snapshot ?? null,
+					currentSettings,
+					nowMs,
+				),
+				imagePath: resolveIconPathForCandidate(candidate, effective).replace(
+					"views://mainview/",
+					`${options.viewsDir}/`,
+				),
+			});
+			const choices = extractMeterCandidates(
+				currentPayload,
+				currentSettings,
+				nowMs,
+			).map((c) => readout(c, c.providerId));
+			choices.push(
+				readout(
+					selectTrayMeterCandidate(
+						currentPayload,
+						{ ...currentSettings, traySelectedProvider: null },
+						nowMs,
+					),
+					MERGED_TRAY_KEY,
+				),
+			);
+			const items = effective.trayMergeIcons
+				? []
+				: selectMultiTrayCandidates(currentPayload, currentSettings, nowMs).map(
+						(c) => readout(c, c.providerId),
+					);
+			if (!items.length)
+				items.push(
+					readout(
+						selectTrayMeterCandidate(currentPayload, currentSettings, nowMs),
+						MERGED_TRAY_KEY,
+					),
+				);
+			if (
+				native.sync(
+					currentPayload,
+					currentSettings,
+					currentWindowVisible,
+					items,
+					choices,
+				)
+			)
+				return;
+			native.remove();
+			native = null;
+		}
 		const desiredSpecs = buildDesiredSpecs();
 		const desiredKeys = new Set(desiredSpecs.map((spec) => spec.key));
 
@@ -1212,7 +1288,8 @@ export function createDesktopTrayController(
 
 	sync();
 
-	const isAvailable = () => !removed && !unavailable && trays.size > 0;
+	const isAvailable = () =>
+		!removed && !unavailable && (!!native || trays.size > 0);
 
 	return {
 		isAvailable,
@@ -1240,6 +1317,7 @@ export function createDesktopTrayController(
 		remove: () => {
 			if (removed) return;
 			removed = true;
+			native?.remove();
 			for (const entry of trays.values()) {
 				if (entry.instance.id !== 0) {
 					try {

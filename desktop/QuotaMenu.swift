@@ -8,6 +8,7 @@ private struct Model: Decodable {
             let warning: Bool
         }
         struct Detail: Decodable { let title, value, time: String }
+        let token: Int
         let id, name, plan, status, color: String
         let fill: CGFloat?
         let rows: [Row]
@@ -19,11 +20,11 @@ private struct Model: Decodable {
         }
     }
     struct Command: Decodable { let label, key: String; let disabled: Bool? }
-    struct Bounds: Decodable { let x, y, width: CGFloat }
+    struct Readout: Decodable { let key, title, imagePath: String }
     let providers: [Provider]
     let overview, empty, icons: String
     let selected: String?
-    let bounds: Bounds?
+    let items, choices: [Readout]
     let actions: [Command]
 }
 
@@ -84,17 +85,18 @@ private final class QuotaMenu: NSObject {
     let menu = NSMenu()
     let model: Model
     var selected = 0
-    var action = 0
+    weak var slot: StatusSlot?
     var tabs = [NSButton]()
     var groups = [(Int, NSMenuItem)]()
 
-    init(_ data: Model) {
+    init(_ data: Model, slot: StatusSlot) {
         model = data
+        self.slot = slot
         super.init()
         menu.autoenablesItems = false
-        selected = data.providers.firstIndex { $0.id == data.selected }.map { $0 + 1 } ?? 0
+        selected = data.providers.firstIndex { $0.id == (slot.merged ? data.selected : slot.key) }.map { $0 + 1 } ?? 0
         if data.providers.count == 1 { selected = 1 }
-        if data.providers.count > 1 {
+        if slot.merged && data.providers.count > 1 {
             let columns = min(4, data.providers.count + 1)
             let cell = (width - 10) / CGFloat(columns)
             let stacked = data.providers.count > 2
@@ -209,10 +211,24 @@ private final class QuotaMenu: NSObject {
         menu.addItem(item)
         if group > 0 { groups.append((group, item)) }
     }
-    @objc func run(_ sender: NSMenuItem) { action = sender.tag }
+    private var provider: Model.Provider? {
+        selected == 0 ? nil : model.providers[selected - 1]
+    }
+
+    @objc func run(_ sender: NSMenuItem) {
+        sendEvent(sender.tag, provider)
+    }
     @objc func selectTab(_ sender: NSButton) {
+        guard selected != sender.tag else { return }
         selected = sender.tag
-        update()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            update()
+            if let readout = model.choices.first(where: { $0.key == (provider?.id ?? slot?.key) }) {
+                slot?.display(readout)
+            }
+        }
+        sendEvent(0, provider)
     }
     func update() {
         for tab in tabs {
@@ -229,44 +245,102 @@ private final class QuotaMenu: NSObject {
         }
         for (group, item) in groups { item.isHidden = selected != 0 && group != selected }
     }
-    func present() {
-        var point = NSEvent.mouseLocation
-        if let b = model.bounds, b.width > 0 {
-            point = NSPoint(x: b.x + b.width / 2, y: b.y)
+}
+
+// Keep the system status item alive across readout changes. AppKit owns positioning,
+// display selection and menu tracking, including when a tab changes the menu height.
+private final class StatusSlot: NSObject, NSMenuDelegate {
+    let key: String
+    var merged: Bool { key == "__merged__" }
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    var content: QuotaMenu?
+    private var pending: (Model, Model.Readout)?
+    private var tracking = false
+
+    init(key: String) {
+        self.key = key
+        super.init()
+    }
+
+    func display(_ readout: Model.Readout) {
+        guard let button = item.button else { return }
+        let image = NSImage(contentsOfFile: readout.imagePath)
+        image?.size = NSSize(width: 18, height: 18)
+        image?.isTemplate = true
+        button.image = image ?? NSImage(systemSymbolName: "gauge", accessibilityDescription: "Coding Tokens")
+        button.imagePosition = readout.title.isEmpty ? .imageOnly : .imageLeading
+        button.title = readout.title
+        button.needsDisplay = true
+    }
+
+    func apply(_ model: Model, _ readout: Model.Readout) {
+        if tracking {
+            pending = (model, readout)
+            return
         }
-        // Use the clicked display even when the tray reports a stale vertical origin.
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
-            point.y = screen.visibleFrame.maxY - 6
+        pending = nil
+        let next = QuotaMenu(model, slot: self)
+        next.menu.delegate = self
+        content = next
+        item.menu = next.menu
+        display(readout)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { tracking = true }
+
+    func menuDidClose(_ menu: NSMenu) {
+        tracking = false
+        // AppKit dispatches the menu command after menuDidClose.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let (model, readout) = self.pending else { return }
+            self.pending = nil
+            self.apply(model, readout)
         }
-        point.x -= width / 2
-        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    func remove() {
+        item.menu?.cancelTracking()
+        NSStatusBar.system.removeStatusItem(item)
     }
 }
 
-// AppKit runs on the main thread. Bun polls only while the menu is tracking.
+private var slots = [String: StatusSlot]()
 private let lock = NSLock()
-private var result: Int32 = 0
+private var events = [Int32]()
 
-@_cdecl("showQuotaMenu")
-public func showQuotaMenu(_ json: UnsafePointer<CChar>) -> Bool {
-    guard let data = try? JSONDecoder().decode(Model.self, from: Data(String(cString: json).utf8)) else { return false }
+private func sendEvent(_ command: Int, _ provider: Model.Provider?) {
     lock.lock()
     defer { lock.unlock() }
-    if result == -1 { return true }
-    result = -1
+    events.append(Int32((provider?.token ?? 0) * 100 + command))
+}
+
+@_cdecl("syncStatusItems")
+public func syncStatusItems(_ json: UnsafePointer<CChar>) -> Bool {
+    guard let model = try? JSONDecoder().decode(Model.self, from: Data(String(cString: json).utf8)) else { return false }
     DispatchQueue.main.async {
-        let popup = QuotaMenu(data)
-        popup.present()
-        lock.lock()
-        result = Int32(popup.selected * 100 + popup.action)
-        lock.unlock()
+        for key in Array(slots.keys) where !model.items.contains(where: { $0.key == key }) {
+            slots.removeValue(forKey: key)?.remove()
+        }
+        for readout in model.items {
+            let slot = slots[readout.key] ?? StatusSlot(key: readout.key)
+            slots[readout.key] = slot
+            slot.apply(model, readout)
+        }
     }
     return true
 }
 
-@_cdecl("quotaMenuResult")
-public func quotaMenuResult() -> Int32 {
+@_cdecl("nextMenuEvent")
+public func nextMenuEvent() -> Int32 {
     lock.lock()
     defer { lock.unlock() }
-    return result
+    return events.isEmpty ? -1 : events.removeFirst()
+}
+
+@_cdecl("removeStatusItems")
+public func removeStatusItems() {
+    DispatchQueue.main.async {
+        for slot in slots.values { slot.remove() }
+        slots.removeAll()
+    }
 }

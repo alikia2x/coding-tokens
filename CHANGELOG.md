@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Keep the macOS menu anchored to its status item and switch the icon and quota readout as soon as a tab is selected.
+
 - Join older Antigravity quota records with their current windows and use distinct colors for history lines.
 
 - Use a native macOS menu for quota tabs, reset times, credits and commands. Focus quota charts on the recorded range and hide unused Antigravity lanes.

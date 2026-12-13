@@ -16,7 +16,7 @@ import pkg from "../package.json";
 import { resolveDatabasePath } from "../server/data/database";
 import { store } from "../server/data/store";
 import { startServer } from "../server/start";
-import { loadNativeMenu, nativeMenuModel } from "./native-menu";
+import { loadNativeMenu } from "./native-menu";
 import { createDesktopTrayController, type TrayAction } from "./tray";
 import {
 	createTrayPopoverController,
@@ -279,16 +279,37 @@ const handleTrayAction = (action: TrayAction) => {
 	}
 };
 
-popoverController = createTrayPopoverController({
-	url: `http://127.0.0.1:${port}/tray-popover`,
-	createWindow: (windowOptions) => new BrowserWindow(windowOptions),
-	getPrimaryDisplay: () => Screen.getPrimaryDisplay(),
-	getAllDisplays: () => Screen.getAllDisplays(),
-	isMac,
+const nativeStatusBar = loadNativeMenu(VIEWS_FOLDER, (command, provider) => {
+	switch (command) {
+		case 0:
+			store.writeSettings({ traySelectedProvider: provider });
+			break;
+		case 1:
+			navigateMainWindow("/quotas");
+			break;
+		case 2:
+			handleTrayAction(
+				provider
+					? { type: "refresh-provider", providerId: provider }
+					: { type: "refresh-quotas" },
+			);
+			break;
+		case 3:
+			handleTrayAction({ type: "open-tray-settings" });
+			break;
+		case 4:
+			handleTrayAction({ type: "toggle-window" });
+			break;
+		case 5:
+			void updater.checkForUpdate().catch(console.error);
+			break;
+		case 6:
+			quitDesktopApp();
+			break;
+	}
 });
-
-const nativeMenu = loadNativeMenu(VIEWS_FOLDER);
 const trayController = createDesktopTrayController({
+	nativeStatusBar,
 	createTray: (options) => new Tray(options),
 	platform: process.platform,
 	viewsDir: staticDir,
@@ -299,52 +320,25 @@ const trayController = createDesktopTrayController({
 	onAction: handleTrayAction,
 	onTrayClick: (click) => {
 		const { providerId, bounds } = click;
-		if (nativeMenu) {
-			const settings = store.readSettings();
-			const selected = settings.traySelectedProvider ?? null;
-			const shown = nativeMenu(
-				nativeMenuModel(readInitialQuotas(), settings, mainWindowVisible),
-				click,
-				selected,
-				(command, provider) => {
-					if (!providerId && provider !== selected)
-						store.writeSettings({ traySelectedProvider: provider });
-					switch (command) {
-						case 1:
-							navigateMainWindow("/quotas");
-							break;
-						case 2:
-							handleTrayAction(
-								provider
-									? { type: "refresh-provider", providerId: provider }
-									: { type: "refresh-quotas" },
-							);
-							break;
-						case 3:
-							handleTrayAction({ type: "open-tray-settings" });
-							break;
-						case 4:
-							handleTrayAction({ type: "toggle-window" });
-							break;
-						case 5:
-							void updater.checkForUpdate().catch(console.error);
-							break;
-						case 6:
-							quitDesktopApp();
-							break;
-					}
-				},
-			);
-			if (shown) return;
-		}
+		popoverController ??= createTrayPopoverController({
+			url: `http://127.0.0.1:${port}/tray-popover`,
+			createWindow: (windowOptions) => new BrowserWindow(windowOptions),
+			getPrimaryDisplay: () => Screen.getPrimaryDisplay(),
+			getAllDisplays: () => Screen.getAllDisplays(),
+			isMac,
+		});
 
-		popoverController?.toggle({
+		popoverController.toggle({
 			providerId,
 			trayBounds: bounds,
 			mainWindowVisible,
 		});
 	},
 });
+
+if (nativeStatusBar) {
+	setInterval(() => trayController.update({}), 30000).unref();
+}
 
 unsubscribeEvents = store.subscribeEvents((event) => {
 	if (event.event === "quota:updated") {

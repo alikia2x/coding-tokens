@@ -27,7 +27,7 @@ import {
 	type TranslateFn,
 } from "../app/components/quota-format";
 import { LOCALE_RESOURCES } from "../app/lib/locale-resources";
-import type { TrayClickContext } from "./tray";
+import type { NativeStatusBar } from "./tray";
 import { formatTrayResetLabel, normalizeTrayLocale } from "./tray-locales";
 
 export function nativeMenuModel(
@@ -123,6 +123,7 @@ export function nativeMenuModel(
 			const extra = s.extraUsage;
 			return {
 				id,
+				token: providerIds.indexOf(id) + 1,
 				name: s.displayName,
 				plan: formatQuotaPlanName(s.planName) ?? "",
 				color: PROVIDER_ACCENT_COLORS[id],
@@ -188,38 +189,45 @@ export function nativeMenuModel(
 	};
 }
 
-export function loadNativeMenu(views: string) {
+const providerIds = Object.keys(PROVIDER_ACCENT_COLORS) as QuotaProviderId[];
+
+export function loadNativeMenu(
+	views: string,
+	dispatch: (command: number, provider: QuotaProviderId | null) => void,
+): NativeStatusBar | null {
 	if (process.platform !== "darwin") return null;
 	try {
 		const { symbols } = dlopen(path.join(views, "../quota-menu.dylib"), {
-			showQuotaMenu: { args: [FFIType.ptr], returns: FFIType.bool },
-			quotaMenuResult: { args: [], returns: FFIType.i32 },
+			syncStatusItems: { args: [FFIType.ptr], returns: FFIType.bool },
+			nextMenuEvent: { args: [], returns: FFIType.i32 },
+			removeStatusItems: { args: [], returns: FFIType.void },
 		});
-		return (
-			model: ReturnType<typeof nativeMenuModel>,
-			click: TrayClickContext,
-			selected: QuotaProviderId | null,
-			finish: (action: number, provider: QuotaProviderId | null) => void,
-		) => {
-			const data = Buffer.from(
-				`${JSON.stringify({
-					...model,
-					icons: path.join(views, "mainview/tray-providers"),
-					bounds: click.bounds,
-					selected: click.providerId ?? selected,
-				})}\0`,
-			);
-			if (!symbols.showQuotaMenu(ptr(data))) return false;
-			const timer = setInterval(() => {
-				const result = symbols.quotaMenuResult();
-				if (result < 0) return;
-				clearInterval(timer);
-				finish(
-					result % 100,
-					model.providers[Math.floor(result / 100) - 1]?.id ?? null,
+		const events = setInterval(() => {
+			for (
+				let value = symbols.nextMenuEvent();
+				value >= 0;
+				value = symbols.nextMenuEvent()
+			) {
+				dispatch(value % 100, providerIds[Math.floor(value / 100) - 1] ?? null);
+			}
+		}, 100);
+		return {
+			sync(payload, settings, visible, items, choices) {
+				const data = Buffer.from(
+					`${JSON.stringify({
+						...nativeMenuModel(payload, settings, visible),
+						icons: path.join(views, "mainview/tray-providers"),
+						selected: settings.traySelectedProvider ?? null,
+						items,
+						choices,
+					})}\0`,
 				);
-			}, 60);
-			return true;
+				return symbols.syncStatusItems(ptr(data));
+			},
+			remove() {
+				clearInterval(events);
+				symbols.removeStatusItems();
+			},
 		};
 	} catch (error) {
 		console.warn("Native menu unavailable", error);

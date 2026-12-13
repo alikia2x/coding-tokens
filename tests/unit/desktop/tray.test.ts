@@ -2616,3 +2616,47 @@ test("native quota menu uses the chosen meter direction and excludes expired res
 	]);
 	expect(model.actions.find((item) => item.key === "r")?.disabled).toBe(true);
 });
+
+test("the native status item gets per-tab readouts and follows selection without recreating the tray", () => {
+	const payload = makePayload([
+		makeSnapshot(),
+		makeSnapshot({
+			providerId: "codex",
+			displayName: "Codex",
+			windows: [makeWindow({ remainingPercent: 58, usedPercent: 42 })],
+		}),
+	]);
+	const initialSettings = makeSettings({
+		traySelectedProvider: "claude",
+		trayShowWindowLabel: false,
+		trayIconStyle: "brand_with_text",
+		trayMergedSource: "current_selection",
+	});
+	const titles: string[] = [];
+	const choices = new Map<string, string>();
+	const controller = createDesktopTrayController({
+		platform: "darwin",
+		initialPayload: payload,
+		initialSettings,
+		onAction: () => {},
+		createTray: () => {
+			throw Error("unexpected fallback tray");
+		},
+		nativeStatusBar: {
+			sync(_payload, _settings, _visible, items, options) {
+				titles.push(items[0]?.title ?? "");
+				for (const readout of options) choices.set(readout.key, readout.title);
+				return true;
+			},
+			remove() {},
+		},
+	});
+	expect(choices.get("codex")).toBe("58%");
+	expect(choices.get("claude")).toBe("68%");
+	controller.update({
+		settings: { ...initialSettings, traySelectedProvider: "codex" },
+	});
+	expect(titles).toEqual(["68%", "58%"]);
+	controller.remove();
+	expect(controller.isAvailable()).toBe(false);
+});
