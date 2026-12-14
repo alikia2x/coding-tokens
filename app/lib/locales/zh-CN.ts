@@ -691,13 +691,13 @@ export const zhCN: Record<TranslationKey, string> = {
 	"quotas.value.cadence.other": "周期",
 	"quotas.value.perMonth": "{{price}}/月",
 	"quotas.value.setPrice": "设置月费",
-	"quotas.value.savePrice": "保存月费",
-	"quotas.value.resetPrice": "恢复套餐默认价格",
+	"quotas.value.savePrice": "保存",
+	"quotas.value.resetPrice": "恢复默认",
 	"quotas.value.detailHeading": "{{provider}} 容量拆解与历史趋势",
 	"quotas.value.actualTokens": "{{tokens}} Tokens",
 	"quotas.value.actualRequests": "{{count}} 次请求",
 	"quotas.value.actualSessions": "{{count}} 个会话",
-	"quotas.value.capacityTitle": "完整周期容量估算（100% 额度）",
+	"quotas.value.capacityTitle": "周期容量",
 	"quotas.value.distributionHint":
 		"主值为估算值或中位数，下方为 P25 至 P75 分布",
 	"quotas.value.noObservations":
@@ -712,7 +712,7 @@ export const zhCN: Record<TranslationKey, string> = {
 	"quotas.value.dist.median": "中位数",
 	"quotas.value.dist.iqr": "P25 至 P75",
 	"quotas.value.dist.minMax": "最小至最大",
-	"quotas.value.historyTitle": "容量与倍率历史追踪",
+	"quotas.value.historyTitle": "历史趋势",
 	"quotas.value.metricCapacity": "周期容量 ($)",
 	"quotas.value.metricMultiplier": "套餐倍率 (×)",
 	"quotas.value.historyPending":

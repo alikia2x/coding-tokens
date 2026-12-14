@@ -694,13 +694,13 @@ export const zhTW: Record<TranslationKey, string> = {
 	"quotas.value.cadence.other": "週期",
 	"quotas.value.perMonth": "{{price}}/月",
 	"quotas.value.setPrice": "設定月費",
-	"quotas.value.savePrice": "儲存月費",
-	"quotas.value.resetPrice": "重設為方案預設價格",
+	"quotas.value.savePrice": "儲存",
+	"quotas.value.resetPrice": "重設為預設",
 	"quotas.value.detailHeading": "{{provider}} 容量拆解與歷史趨勢",
 	"quotas.value.actualTokens": "{{tokens}} Tokens",
 	"quotas.value.actualRequests": "{{count}} 次請求",
 	"quotas.value.actualSessions": "{{count}} 個工作階段",
-	"quotas.value.capacityTitle": "完整週期容量估算（100% 額度）",
+	"quotas.value.capacityTitle": "週期容量",
 	"quotas.value.distributionHint":
 		"主值為估算值或中位數，下方為 P25 至 P75 分布",
 	"quotas.value.noObservations":
@@ -715,7 +715,7 @@ export const zhTW: Record<TranslationKey, string> = {
 	"quotas.value.dist.median": "中位數",
 	"quotas.value.dist.iqr": "P25 至 P75",
 	"quotas.value.dist.minMax": "最小至最大",
-	"quotas.value.historyTitle": "容量與倍率歷史追蹤",
+	"quotas.value.historyTitle": "歷史趨勢",
 	"quotas.value.metricCapacity": "週期容量 ($)",
 	"quotas.value.metricMultiplier": "方案倍率 (×)",
 	"quotas.value.historyPending":

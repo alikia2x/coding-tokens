@@ -30,6 +30,8 @@ import { useT } from "~/lib/i18n";
 import { useQuotaHistory } from "~/lib/queries";
 import { useResolvedRange } from "~/lib/range";
 import { useAppStore } from "~/lib/store";
+import { isMacOS } from "~/lib/use-app-shortcuts";
+import { CodexBarImport } from "./quota-config-dialog";
 import {
 	type QuotaChartPoint as ChartPoint,
 	localizeQuotaWindowLabel,
@@ -663,6 +665,7 @@ export function QuotaHistoryChart({
 								</SelectContent>
 							</Select>
 						) : null}
+						{isMacOS() ? <CodexBarImport compact /> : null}
 					</div>
 				}
 			/>

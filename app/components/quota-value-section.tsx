@@ -3,11 +3,9 @@ import type {
 	QuotaProviderId,
 	QuotaProviderValueReport,
 	QuotaValueHistoryPoint,
-	QuotaWindowCadence,
 	QuotaWindowCapacityEstimate,
 } from "@shared/types";
 import { cn } from "cn";
-import { Check, Pencil, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
 	CartesianGrid,
@@ -21,6 +19,11 @@ import {
 import { SectionHeading } from "~/components/section-heading";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "~/components/ui/popover";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
@@ -28,7 +31,7 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
-import { colorForKey } from "~/lib/chart-colors";
+import { categoricalColors } from "~/lib/chart-colors";
 import {
 	type DateLocaleCode,
 	formatBucketLabelFor,
@@ -37,7 +40,6 @@ import {
 } from "~/lib/date-locale";
 import {
 	formatCompact,
-	formatCost,
 	formatCostAxis,
 	formatNumber,
 	formatTokens,
@@ -45,9 +47,28 @@ import {
 import { useT } from "~/lib/i18n";
 import { useQuotaValue, useUpdateQuotaConfig } from "~/lib/queries";
 import { QuotaBrandMark } from "./quota-brand-mark";
-import { formatQuotaPlanName } from "./quota-format";
+import { formatQuotaPlanName, localizeQuotaWindowLabel } from "./quota-format";
 
 type HistoryChartMetric = "capacity" | "multiplier";
+
+function formatUsd(value: number, compactWhole = false): string {
+	if (!Number.isFinite(value)) return "—";
+	const abs = Math.abs(value);
+	const sign = value < 0 ? "-" : "";
+	if (abs > 0 && abs < 0.01) {
+		const formatted = new Intl.NumberFormat("en-US", {
+			minimumFractionDigits: 2,
+			maximumFractionDigits: 4,
+		}).format(abs);
+		return `${sign}$${formatted}`;
+	}
+	const whole = compactWhole && Math.abs(abs - Math.round(abs)) < 0.005;
+	const formatted = new Intl.NumberFormat("en-US", {
+		minimumFractionDigits: whole ? 0 : 2,
+		maximumFractionDigits: whole ? 0 : 2,
+	}).format(whole ? Math.round(abs) : abs);
+	return `${sign}$${formatted}`;
+}
 
 function formatMultiplier(value: number | null): string {
 	if (value === null || !Number.isFinite(value)) return "—";
@@ -58,36 +79,6 @@ function formatMultiplier(value: number | null): string {
 function formatUtilization(ratio: number | null): string {
 	if (ratio === null || !Number.isFinite(ratio)) return "—";
 	return `${Math.round(ratio * 100)}%`;
-}
-
-function cadenceLabelKey(cadence: QuotaWindowCadence) {
-	switch (cadence) {
-		case "five_hour":
-			return "quotas.value.cadence.fiveHour" as const;
-		case "daily":
-			return "quotas.value.cadence.daily" as const;
-		case "weekly":
-			return "quotas.value.cadence.weekly" as const;
-		case "monthly":
-			return "quotas.value.cadence.monthly" as const;
-		default:
-			return "quotas.value.cadence.other" as const;
-	}
-}
-
-function confidenceLabelKey(
-	confidence: QuotaProviderValueReport["confidence"],
-) {
-	switch (confidence) {
-		case "high":
-			return "quotas.value.confidence.high" as const;
-		case "medium":
-			return "quotas.value.confidence.medium" as const;
-		case "low":
-			return "quotas.value.confidence.low" as const;
-		default:
-			return "quotas.value.confidence.none" as const;
-	}
 }
 
 function DistributionCell({
@@ -164,14 +155,16 @@ function PriceEditor({
 }) {
 	const t = useT();
 	const updateConfig = useUpdateQuotaConfig();
-	const [editing, setEditing] = useState(false);
+	const [open, setOpen] = useState(false);
 	const [draft, setDraft] = useState("");
 
-	function openEditor() {
-		setDraft(
-			report.monthlyPriceUsd !== null ? String(report.monthlyPriceUsd) : "",
-		);
-		setEditing(true);
+	function handleOpenChange(nextOpen: boolean) {
+		if (nextOpen) {
+			setDraft(
+				report.monthlyPriceUsd !== null ? String(report.monthlyPriceUsd) : "",
+			);
+		}
+		setOpen(nextOpen);
 	}
 
 	async function save() {
@@ -184,7 +177,7 @@ function PriceEditor({
 			providerId: report.providerId,
 			monthlyPriceUsd: parsed,
 		});
-		setEditing(false);
+		setOpen(false);
 		onSaved?.();
 	}
 
@@ -193,108 +186,91 @@ function PriceEditor({
 			providerId: report.providerId,
 			monthlyPriceUsd: null,
 		});
-		setEditing(false);
+		setOpen(false);
 		onSaved?.();
 	}
 
-	if (editing) {
-		return (
-			<form
-				className="flex items-center gap-1"
-				onSubmit={(event) => {
-					event.preventDefault();
-					event.stopPropagation();
-					void save();
-				}}
-			>
-				<span className="text-[11px] text-muted-foreground">$</span>
-				<Input
-					type="number"
-					min="0"
-					step="1"
-					value={draft}
-					onClick={(event) => event.stopPropagation()}
-					onChange={(event) => setDraft(event.target.value)}
-					onKeyDown={(event) => {
-						event.stopPropagation();
-						if (event.key === "Escape") {
-							setEditing(false);
-						}
-					}}
-					placeholder={
-						report.inferredMonthlyPriceUsd !== null
-							? String(report.inferredMonthlyPriceUsd)
-							: "20"
-					}
-					className="h-6.5 w-18 px-2 text-[11.5px] tabular"
-					autoFocus
-				/>
-				<Button
-					type="submit"
-					variant="ghost"
-					size="icon-xs"
-					disabled={updateConfig.isPending}
-					onClick={(event) => event.stopPropagation()}
-					aria-label={t("quotas.value.savePrice")}
-				>
-					<Check className="size-3" />
-				</Button>
-				{report.priceSource === "user" ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-xs"
-								disabled={updateConfig.isPending}
-								onClick={(event) => {
-									event.stopPropagation();
-									void resetToDefault();
-								}}
-								aria-label={t("quotas.value.resetPrice")}
-							>
-								<RotateCcw className="size-3" />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("quotas.value.resetPrice")}</TooltipContent>
-					</Tooltip>
-				) : null}
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon-xs"
-					onClick={(event) => {
-						event.stopPropagation();
-						setEditing(false);
-					}}
-					aria-label={t("common.cancel")}
-				>
-					<X className="size-3" />
-				</Button>
-			</form>
-		);
-	}
-
 	return (
-		<button
-			type="button"
-			onClick={(event) => {
-				event.stopPropagation();
-				openEditor();
-			}}
-			className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground tabular"
-		>
-			{report.monthlyPriceUsd !== null ? (
-				<span>
-					{t("quotas.value.perMonth", {
-						price: formatCost(report.monthlyPriceUsd),
-					})}
-				</span>
-			) : (
-				<span className="text-primary">{t("quotas.value.setPrice")}</span>
-			)}
-			<Pencil className="size-2.5 opacity-70" />
-		</button>
+		<Popover open={open} onOpenChange={handleOpenChange}>
+			<PopoverTrigger asChild>
+				<button
+					type="button"
+					onClick={(e) => e.stopPropagation()}
+					className="rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-hover hover:text-foreground tabular"
+				>
+					{report.monthlyPriceUsd !== null ? (
+						t("quotas.value.perMonth", {
+							price: formatUsd(report.monthlyPriceUsd, true),
+						})
+					) : (
+						<span className="text-primary">{t("quotas.value.setPrice")}</span>
+					)}
+				</button>
+			</PopoverTrigger>
+			<PopoverContent
+				align="end"
+				className="w-56 p-3"
+				onClick={(e) => e.stopPropagation()}
+			>
+				<div className="flex items-center justify-between gap-2 pb-2">
+					<span className="text-[12px] font-medium text-foreground">
+						{t("quotas.value.setPrice")}
+					</span>
+					{report.priceSource === "user" ? (
+						<button
+							type="button"
+							disabled={updateConfig.isPending}
+							onClick={() => void resetToDefault()}
+							className="text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
+						>
+							{t("quotas.value.resetPrice")}
+						</button>
+					) : null}
+				</div>
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						void save();
+					}}
+				>
+					<div className="relative">
+						<span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+							$
+						</span>
+						<Input
+							type="text"
+							inputMode="decimal"
+							value={draft}
+							onChange={(e) => setDraft(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Escape") setOpen(false);
+							}}
+							placeholder={
+								report.inferredMonthlyPriceUsd !== null
+									? String(report.inferredMonthlyPriceUsd)
+									: "20"
+							}
+							className="h-8 pl-6 pr-3 text-[13px] tabular"
+							autoFocus
+						/>
+					</div>
+					<div className="flex items-center justify-end gap-1.5 pt-2.5">
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onClick={() => setOpen(false)}
+						>
+							{t("common.cancel")}
+						</Button>
+						<Button type="submit" size="xs" disabled={updateConfig.isPending}>
+							{t("quotas.value.savePrice")}
+						</Button>
+					</div>
+				</form>
+			</PopoverContent>
+		</Popover>
 	);
 }
 
@@ -354,7 +330,7 @@ function ValueHistoryTooltip({
 							<span className="font-medium text-foreground tabular">
 								{metric === "multiplier"
 									? formatMultiplier(val)
-									: formatCost(val)}
+									: formatUsd(val)}
 							</span>
 						</div>
 					);
@@ -381,7 +357,7 @@ function ProviderValueTrendChart({
 	const effectiveMetric: HistoryChartMetric =
 		metric === "multiplier" && !hasPrice ? "capacity" : metric;
 
-	const { rows, seriesMeta } = useMemo(() => {
+	const { rows, seriesMeta, tickUnit } = useMemo(() => {
 		const seriesMap = new Map<string, TrendSeriesMeta>();
 		const byTimestamp = new Map<number, TrendChartRow>();
 
@@ -396,8 +372,14 @@ function ProviderValueTrendChart({
 			if (!seriesMap.has(key)) {
 				seriesMap.set(key, {
 					key,
-					label: pt.windowLabel || pt.windowId,
-					color: colorForKey(`${report.providerId}:${key}`),
+					label: localizeQuotaWindowLabel(t, {
+						id: pt.windowId,
+						label: pt.windowLabel || pt.windowId,
+						windowMinutes: null,
+					}),
+					color:
+						categoricalColors[seriesMap.size % categoricalColors.length] ??
+						"#4F83FF",
 				});
 			}
 
@@ -412,11 +394,25 @@ function ProviderValueTrendChart({
 		const sortedRows = Array.from(byTimestamp.values()).sort(
 			(a, b) => a.timestamp - b.timestamp,
 		);
+		const firstTs = sortedRows[0]?.timestamp;
+		const lastTs = sortedRows[sortedRows.length - 1]?.timestamp;
+		const span =
+			sortedRows.length >= 2 && firstTs !== undefined && lastTs !== undefined
+				? lastTs - firstTs
+				: 0;
+		const resolvedTickUnit: "hour" | "day" | "month" =
+			span <= 48 * 3_600_000
+				? "hour"
+				: span > 120 * 86_400_000
+					? "month"
+					: "day";
+
 		return {
 			rows: sortedRows,
 			seriesMeta: Array.from(seriesMap.values()),
+			tickUnit: resolvedTickUnit,
 		};
-	}, [report.history, report.providerId, effectiveMetric]);
+	}, [report.history, effectiveMetric, t]);
 
 	return (
 		<div className="space-y-3">
@@ -468,13 +464,14 @@ function ProviderValueTrendChart({
 									dataKey="timestamp"
 									type="number"
 									domain={["dataMin", "dataMax"]}
+									tickCount={Math.min(5, Math.max(2, rows.length))}
 									tickFormatter={(ts: number) =>
-										formatBucketLabelFor(ts, "day", localeCode)
+										formatBucketLabelFor(ts, tickUnit, localeCode)
 									}
 									tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 									axisLine={false}
 									tickLine={false}
-									minTickGap={28}
+									minTickGap={40}
 								/>
 								<YAxis
 									tickFormatter={(v: number) =>
@@ -549,7 +546,7 @@ function WindowCapacityTable({
 	}
 
 	return (
-		<div className="overflow-x-auto rounded-xl border border-border-subtle/75 bg-card/25">
+		<div className="overflow-x-auto">
 			<table className="w-full border-collapse text-left">
 				<thead>
 					<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
@@ -576,20 +573,21 @@ function WindowCapacityTable({
 						>
 							<td className="px-3.5 py-2.5">
 								<div className="text-[12.5px] font-medium text-foreground">
-									{win.windowLabel}
+									{localizeQuotaWindowLabel(t, {
+										id: win.windowId,
+										label: win.windowLabel,
+										windowMinutes: win.windowMinutes,
+									})}
 								</div>
-								<div className="mt-0.5 flex items-center gap-2 text-[10.5px] text-muted-foreground tabular">
-									<span>{t(cadenceLabelKey(win.cadence))}</span>
-									<span>
-										{t("quotas.value.sampleCount", { count: win.sampleCount })}
-									</span>
+								<div className="mt-0.5 text-[10.5px] text-muted-foreground tabular">
+									{t("quotas.value.sampleCount", { count: win.sampleCount })}
 								</div>
 							</td>
 							<td className="px-3.5 py-2.5">
 								<DistributionCell
-									primary={formatCost(win.estimatedCapacityUsd)}
+									primary={formatUsd(win.estimatedCapacityUsd)}
 									dist={win.usdDistribution}
-									formatValue={formatCost}
+									formatValue={formatUsd}
 								/>
 							</td>
 							<td className="px-3.5 py-2.5">
@@ -675,7 +673,6 @@ export function QuotaValueSection() {
 			<SectionHeading
 				as="h2"
 				title={t("quotas.value.title")}
-				description={t("quotas.value.description")}
 				actions={
 					<ToggleGroup
 						type="single"
@@ -762,9 +759,7 @@ export function QuotaValueSection() {
 									<div className="text-[11px] text-muted-foreground tabular">
 										{report.estimatedMonthlyCapacityUsd !== null
 											? t("quotas.value.monthlyEquivalent", {
-													amount: formatCost(
-														report.estimatedMonthlyCapacityUsd,
-													),
+													amount: formatUsd(report.estimatedMonthlyCapacityUsd),
 												})
 											: t("quotas.value.awaitingQuotaDelta")}
 									</div>
@@ -779,46 +774,41 @@ export function QuotaValueSection() {
 									</div>
 									<div className="text-[11px] text-muted-foreground tabular">
 										{t("quotas.value.actualUsageShort", {
-											amount: formatCost(report.actualUsageUsd),
+											amount: formatUsd(report.actualUsageUsd),
 											days: report.actualPeriodDays,
 										})}
 									</div>
 								</div>
 							</button>
 
-							<div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular">
-								<div className="flex items-center gap-2">
-									{report.bindingCadence ? (
-										<span className="rounded-md bg-surface/80 px-1.5 py-0.5 text-[10.5px]">
-											{t("quotas.value.boundBy", {
-												cadence: t(cadenceLabelKey(report.bindingCadence)),
-											})}
-										</span>
-									) : null}
+							{report.utilizationRatio !== null ||
+							report.totalObservations > 0 ? (
+								<div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular">
 									{report.utilizationRatio !== null ? (
 										<span>
 											{t("quotas.value.utilization", {
 												percent: formatUtilization(report.utilizationRatio),
 											})}
 										</span>
+									) : (
+										<span />
+									)}
+									{report.totalObservations > 0 ? (
+										<span>
+											{t("quotas.value.sampleCount", {
+												count: report.totalObservations,
+											})}
+										</span>
 									) : null}
 								</div>
-								<span>
-									{report.totalObservations > 0
-										? t("quotas.value.confidenceSummary", {
-												level: t(confidenceLabelKey(report.confidence)),
-												count: report.totalObservations,
-											})
-										: t("quotas.value.confidence.none")}
-								</span>
-							</div>
+							) : null}
 						</article>
 					);
 				})}
 			</div>
 
 			{activeReport ? (
-				<div className="space-y-5 rounded-xl border border-border-subtle/80 bg-card/25 p-4">
+				<div className="space-y-6 pt-2">
 					<div className="flex flex-wrap items-center justify-between gap-3">
 						<div className="flex items-center gap-2">
 							<QuotaBrandMark
@@ -826,9 +816,7 @@ export function QuotaValueSection() {
 								harnessId={activeReport.harnessId}
 							/>
 							<h3 className="text-[13.5px] font-semibold text-foreground">
-								{t("quotas.value.detailHeading", {
-									provider: activeReport.displayName,
-								})}
+								{activeReport.displayName}
 							</h3>
 						</div>
 						<div className="flex flex-wrap items-center gap-4 text-[11.5px] text-muted-foreground tabular">
@@ -851,14 +839,9 @@ export function QuotaValueSection() {
 					</div>
 
 					<div className="space-y-2.5">
-						<div className="flex items-baseline justify-between gap-2">
-							<h4 className="text-[12.5px] font-medium text-foreground">
-								{t("quotas.value.capacityTitle")}
-							</h4>
-							<span className="text-[11px] text-muted-foreground">
-								{t("quotas.value.distributionHint")}
-							</span>
-						</div>
+						<h4 className="text-[12.5px] font-medium text-foreground">
+							{t("quotas.value.capacityTitle")}
+						</h4>
 						<WindowCapacityTable windows={activeReport.windows} />
 					</div>
 
