@@ -37,6 +37,7 @@ export const es: Record<TranslationKey, string> = {
 	"common.done": "Listo",
 	"common.edit": "Editar",
 	"common.export": "Exportar",
+	"common.import": "Importar",
 	"common.exportFailed": "Error al exportar",
 	"common.exporting": "Exportando",
 	"common.exportMarkdown": "Exportar Markdown",

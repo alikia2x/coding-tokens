@@ -37,6 +37,7 @@ export const ko: Record<TranslationKey, string> = {
 	"common.done": "완료",
 	"common.edit": "편집",
 	"common.export": "내보내기",
+	"common.import": "가져오기",
 	"common.exportFailed": "내보내기 실패",
 	"common.exporting": "내보내는 중",
 	"common.exportMarkdown": "Markdown 내보내기",

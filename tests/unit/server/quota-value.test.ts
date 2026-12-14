@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { QuotaProviderConfig, QuotaProviderSnapshot } from "@shared/types";
+import { openStoreDatabase } from "../../../server/data/database";
 import {
 	insertQuotaSnapshots,
 	pruneQuotaSnapshots,
@@ -169,5 +173,300 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 		expect(codexAfter.priceSource).toBe("user");
 		expect(codexAfter.planMultiplier).toBeCloseTo((50 * (30 / 7)) / 10, 2);
 		expect(codexAfter.realizedMultiplier).toBeCloseTo(1, 3);
+	});
+
+	test("attributes opencode-go and commandcode records across harnesses without cross-contamination and resolves history planName fallback", () => {
+		const db = openSqliteDatabase(":memory:");
+		db.exec(`
+			CREATE TABLE usage_records (
+				harness TEXT NOT NULL,
+				session_id TEXT NOT NULL,
+				message_id TEXT NOT NULL,
+				model TEXT NOT NULL,
+				raw_model TEXT,
+				pricing_model TEXT,
+				timestamp INTEGER,
+				input_tokens INTEGER NOT NULL DEFAULT 0,
+				output_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+				cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+				cost_usd REAL,
+				PRIMARY KEY (harness, session_id, message_id)
+			);
+			CREATE TABLE quota_snapshots (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				provider_id TEXT NOT NULL,
+				account_key TEXT NOT NULL,
+				credential_status TEXT NOT NULL,
+				fetch_status TEXT NOT NULL,
+				auth_source TEXT NOT NULL,
+				plan_name TEXT,
+				account_label TEXT,
+				primary_used_percent REAL,
+				secondary_used_percent REAL,
+				primary_resets_at INTEGER,
+				secondary_resets_at INTEGER,
+				windows_json TEXT NOT NULL,
+				extra_usage_json TEXT,
+				reset_credits_count INTEGER,
+				reset_credits_json TEXT,
+				error_code TEXT,
+				error_message TEXT,
+				fetched_at INTEGER NOT NULL
+			);
+		`);
+
+		const nowMs = Date.UTC(2026, 5, 10, 12, 0, 0);
+		const insertUsage = db.prepare(
+			`INSERT INTO usage_records (
+				harness, session_id, message_id, model, raw_model, pricing_model,
+				timestamp, input_tokens, output_tokens, cost_usd
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		);
+
+		// opencode harness has mixed providers: opencode-go, commandcode, command-c, and unrelated chn-gemini
+		insertUsage.run(
+			"opencode",
+			"s-og",
+			"m1",
+			"GLM 5.2",
+			"opencode-go/glm-5.2",
+			"opencode-go/glm-5.2",
+			nowMs - 2 * HOUR_MS,
+			1000,
+			200,
+			0.06,
+		);
+		insertUsage.run(
+			"opencode",
+			"s-cc1",
+			"m2",
+			"DeepSeek V4.1",
+			"commandcode/deepseek/deepseek-v4.1",
+			"commandcode/deepseek/deepseek-v4.1",
+			nowMs - 2 * HOUR_MS,
+			5000,
+			1000,
+			9.15,
+		);
+		insertUsage.run(
+			"opencode",
+			"s-cc2",
+			"m3",
+			"Minimax M4",
+			"command-c/minimax-m4",
+			"command-c/minimax-m4",
+			nowMs - 2 * HOUR_MS,
+			4000,
+			800,
+			3.92,
+		);
+		insertUsage.run(
+			"opencode",
+			"s-other",
+			"m4",
+			"Gemini 3.8 Flash",
+			"chn-gemini/gemini-3.8-flash",
+			"chn-gemini/gemini-3.8-flash",
+			nowMs - 2 * HOUR_MS,
+			10000,
+			2000,
+			12.5,
+		);
+		// dsh harness using command-code prefix + native commandcode harness
+		insertUsage.run(
+			"dsh",
+			"s-dsh",
+			"m5",
+			"DeepSeek V4.1 Flash",
+			"command-code/deepseek/deepseek-v4.1-flash",
+			"command-code/deepseek/deepseek-v4.1-flash",
+			nowMs - HOUR_MS,
+			3000,
+			500,
+			1.5,
+		);
+		insertUsage.run(
+			"commandcode",
+			"s-native",
+			"m6",
+			"DeepSeek V4.1 Flash",
+			"deepseek/deepseek-v4.1-flash",
+			null,
+			nowMs - HOUR_MS,
+			2000,
+			400,
+			2.4,
+		);
+
+		// Seed earlier opencode-go snapshot with planName="Go", while latest snapshot has planName=null
+		const ogHistSnap: QuotaProviderSnapshot = {
+			providerId: "opencode-go",
+			accountKey: "default",
+			displayName: "OpenCode Go",
+			harnessId: "opencode",
+			credentialStatus: "valid",
+			fetchStatus: "ok",
+			authSource: "credential_file",
+			planName: "Go",
+			accountLabel: null,
+			windows: [
+				{
+					id: "monthly",
+					label: "Monthly",
+					usedPercent: 0,
+					remainingPercent: 100,
+					windowMinutes: 43_200,
+					resetsAt: nowMs + 20 * 24 * HOUR_MS,
+					resetDescription: null,
+					usedAmount: null,
+					limitAmount: null,
+					unit: null,
+					isPrimary: true,
+					paceExpectedPercent: null,
+				},
+			],
+			extraUsage: null,
+			resetCreditsCount: null,
+			errorCode: null,
+			errorMessage: null,
+			fetchedAt: nowMs - 4 * HOUR_MS,
+			lastValidAt: nowMs - 4 * HOUR_MS,
+			stale: false,
+		};
+		insertQuotaSnapshots(db, [ogHistSnap]);
+
+		const ogLatest: QuotaProviderSnapshot = {
+			...ogHistSnap,
+			fetchStatus: "error",
+			planName: null,
+			windows: [],
+			fetchedAt: nowMs,
+		};
+		const ccLatest: QuotaProviderSnapshot = {
+			providerId: "commandcode",
+			accountKey: "default",
+			displayName: "Command Code",
+			harnessId: "commandcode",
+			credentialStatus: "valid",
+			fetchStatus: "ok",
+			authSource: "credential_file",
+			planName: "individual-goat",
+			accountLabel: null,
+			windows: [
+				{
+					id: "monthly_credits",
+					label: "Monthly",
+					usedPercent: 24.2,
+					remainingPercent: 75.8,
+					windowMinutes: 43_200,
+					resetsAt: nowMs + 20 * 24 * HOUR_MS,
+					resetDescription: null,
+					usedAmount: 16.97,
+					limitAmount: 70,
+					unit: "USD",
+					isPrimary: true,
+					paceExpectedPercent: null,
+				},
+			],
+			extraUsage: null,
+			resetCreditsCount: null,
+			errorCode: null,
+			errorMessage: null,
+			fetchedAt: nowMs,
+			lastValidAt: nowMs,
+			stale: false,
+		};
+
+		const payload = computeQuotaValuePayload(db, [ogLatest, ccLatest], [], {
+			nowMs,
+			periodDays: 30,
+			historyDays: 90,
+		});
+
+		const og = payload.providers.find((p) => p.providerId === "opencode-go");
+		expect(og).toBeDefined();
+		expect(og?.actualUsageUsd).toBeCloseTo(0.06, 4);
+		expect(og?.actualRequests).toBe(1);
+		expect(og?.planName).toBe("Go");
+		expect(og?.monthlyPriceUsd).toBe(10);
+
+		const cc = payload.providers.find((p) => p.providerId === "commandcode");
+		expect(cc).toBeDefined();
+		expect(cc?.actualUsageUsd).toBeCloseTo(9.15 + 3.92 + 1.5 + 2.4, 4);
+		expect(cc?.actualRequests).toBe(4);
+		expect(cc?.monthlyPriceUsd).toBe(10);
+		expect(cc?.estimatedMonthlyCapacityUsd).toBe(70);
+		expect(cc?.planMultiplier).toBeCloseTo(7, 4);
+	});
+
+	test("v12 migration purges stale quota_capacity_observations while preserving snapshots and usage_records", () => {
+		const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ct-v12-migration-"));
+		try {
+			const dbPath = path.join(tmpDir, "legacy-v11.sqlite");
+			const seed = openStoreDatabase(dbPath);
+			seed.exec(`
+				CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+					provider_id TEXT NOT NULL,
+					account_key TEXT NOT NULL,
+					window_id TEXT NOT NULL,
+					resets_at_bucket INTEGER NOT NULL,
+					resets_at INTEGER NOT NULL,
+					window_label TEXT NOT NULL,
+					window_minutes INTEGER NOT NULL,
+					pool_key TEXT NOT NULL,
+					cycle_start_ms INTEGER NOT NULL,
+					cycle_end_ms INTEGER NOT NULL,
+					start_percent REAL NOT NULL,
+					end_percent REAL NOT NULL,
+					delta_percent REAL NOT NULL,
+					usage_usd REAL NOT NULL,
+					tokens INTEGER NOT NULL,
+					requests INTEGER NOT NULL,
+					sessions INTEGER NOT NULL,
+					priced_record_ratio REAL NOT NULL,
+					implied_capacity_usd REAL NOT NULL,
+					implied_capacity_tokens REAL NOT NULL,
+					implied_capacity_requests REAL NOT NULL,
+					implied_capacity_sessions REAL NOT NULL,
+					updated_at INTEGER NOT NULL,
+					PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+				);
+				INSERT INTO quota_capacity_observations VALUES (
+					'antigravity', 'default', 'antigravity-quota-summary-gemini-5h',
+					100, 100000, 'Gemini 5-hour', 300, 'gemini', 1000, 90000,
+					0, 10, 10, 50, 1000, 10, 1, 1, 500, 10000, 100, 10, 90000
+				);
+				INSERT INTO usage_records (
+					harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd
+				) VALUES ('codex', 's1', 'm1', 'gpt-5', 1740000000000, 100, 50, 0.25);
+				PRAGMA user_version = 11;
+			`);
+			seed.close();
+
+			const migrated = openStoreDatabase(dbPath);
+			try {
+				const version = migrated
+					.query<{ user_version: number }, []>("PRAGMA user_version")
+					.get()?.user_version;
+				expect(version).toBe(12);
+
+				const obsCount = migrated
+					.query<{ c: number }, []>(
+						"SELECT COUNT(*) AS c FROM quota_capacity_observations",
+					)
+					.get()?.c;
+				expect(obsCount).toBe(0);
+
+				const usageCount = migrated
+					.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM usage_records")
+					.get()?.c;
+				expect(usageCount).toBe(1);
+			} finally {
+				migrated.close();
+			}
+		} finally {
+			rmSync(tmpDir, { recursive: true, force: true });
+		}
 	});
 });

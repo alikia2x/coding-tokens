@@ -3,9 +3,11 @@ import type {
 	QuotaExtraUsage,
 	QuotaProviderConfig,
 	QuotaProviderSnapshot,
+	QuotaValueHistoryPoint,
 	QuotaWindow,
 } from "@shared/types";
 import {
+	buildValueTrendChartData,
 	classifyQuotaPace,
 	filterQuotaSnapshots,
 	formatExtraUsageValueLocalized,
@@ -548,13 +550,13 @@ describe("quota-format helpers", () => {
 			"Unlimited",
 		);
 	});
-	test("asynchronous polls preserve steps without bridging missing hours", () => {
+	test("asynchronous polls preserve steps without bridging multi-hour outages", () => {
 		const result = quotaChartRows(
 			[
 				{ capturedAt: 0, a: 80 },
 				{ capturedAt: 4000, b: 50 },
 				{ capturedAt: 5000, a: 60 },
-				{ capturedAt: 7200000, a: 30 },
+				{ capturedAt: 4 * 3_600_000, a: 30 },
 			],
 			["a", "b"],
 		);
@@ -566,6 +568,259 @@ describe("quota-format helpers", () => {
 			undefined,
 			undefined,
 		]);
+	});
+	test("CodexBar hourly imports with 61-125 minute gaps stay continuous while multi-hour outages break", () => {
+		const min = 60_000;
+		const rows = [
+			{ capturedAt: 0, codexbar: 100 },
+			{ capturedAt: 61 * min, codexbar: 92 },
+			{ capturedAt: 186 * min, codexbar: 78 }, // +125m gap
+			{ capturedAt: 266 * min, codexbar: 70 }, // +80m gap
+			{ capturedAt: 447 * min, codexbar: 95 }, // +181m (3h+) outage
+		];
+		const result = quotaChartRows(rows, ["codexbar"]);
+		expect(result.map((row) => row.codexbar)).toEqual([
+			100,
+			92,
+			78,
+			70,
+			undefined,
+			95,
+		]);
+		expect(rows.map((row) => row.codexbar)).toEqual([100, 92, 78, 70, 95]);
+
+		const staggered = quotaChartRows(
+			[
+				{ capturedAt: 0, a: 90 },
+				{ capturedAt: 65 * min, b: 80 },
+				{ capturedAt: 125 * min, a: 70 },
+				{ capturedAt: 320 * min, a: 50 }, // +195m outage for a
+			],
+			["a", "b"],
+		);
+		expect(staggered.map((row) => row.a)).toEqual([90, 90, 70, undefined, 50]);
+		expect(staggered.map((row) => row.b)).toEqual([
+			undefined,
+			80,
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+	test("buildValueTrendChartData isolates incompatible cadences and filters null multipliers", () => {
+		const tEn = fixedT("en");
+		const base = 1_750_000_000_000;
+		const hour = 3_600_000;
+		const makePoint = (
+			overrides: Partial<QuotaValueHistoryPoint>,
+		): QuotaValueHistoryPoint => ({
+			timestamp: base,
+			resetsAt: base + 5 * hour,
+			windowId: "five_hour",
+			windowLabel: "5-hour session",
+			cadence: "five_hour",
+			poolKey: "default",
+			deltaPercent: 40,
+			impliedCapacityUsd: 15,
+			impliedMonthlyUsd: 2160,
+			impliedPlanMultiplier: 10.8,
+			tokens: 1_000_000,
+			requests: 20,
+			sessions: 2,
+			...overrides,
+		});
+
+		const history: QuotaValueHistoryPoint[] = [
+			makePoint({
+				timestamp: base + 1 * hour,
+				windowId: "five_hour",
+				windowLabel: "5-hour session",
+				cadence: "five_hour",
+				impliedCapacityUsd: 15,
+				impliedPlanMultiplier: 10.8,
+			}),
+			makePoint({
+				timestamp: base + 6 * hour,
+				windowId: "five_hour",
+				windowLabel: "5-hour session",
+				cadence: "five_hour",
+				impliedCapacityUsd: 18,
+				impliedPlanMultiplier: 12.96,
+			}),
+			makePoint({
+				timestamp: base + 24 * hour,
+				windowId: "seven_day",
+				windowLabel: "Weekly",
+				cadence: "weekly",
+				impliedCapacityUsd: 150,
+				impliedPlanMultiplier: 3.21,
+			}),
+			makePoint({
+				timestamp: base + 24 * hour,
+				windowId: "seven_day_opus",
+				windowLabel: "Weekly Opus",
+				cadence: "weekly",
+				impliedCapacityUsd: 42,
+				impliedMonthlyUsd: null,
+				impliedPlanMultiplier: null,
+			}),
+			makePoint({
+				timestamp: base + 192 * hour,
+				windowId: "seven_day",
+				windowLabel: "Weekly",
+				cadence: "weekly",
+				impliedCapacityUsd: 165,
+				impliedPlanMultiplier: 3.54,
+			}),
+			makePoint({
+				timestamp: base + 192 * hour,
+				windowId: "seven_day_opus",
+				windowLabel: "Weekly Opus",
+				cadence: "weekly",
+				impliedCapacityUsd: 48,
+				impliedMonthlyUsd: null,
+				impliedPlanMultiplier: null,
+			}),
+		];
+
+		// Capacity mode prefers bindingCadence ("weekly") when plottable and never mixes 5h on the same axis.
+		const weeklyCap = buildValueTrendChartData({
+			report: {
+				history,
+				monthlyPriceUsd: 200,
+				bindingCadence: "weekly",
+			},
+			metric: "capacity",
+			selectedCadence: null,
+			t: tEn,
+		});
+		expect(weeklyCap.availableCadences).toEqual(["five_hour", "weekly"]);
+		expect(weeklyCap.effectiveCadence).toBe("weekly");
+		expect(weeklyCap.seriesMeta.map((s) => s.key)).toEqual([
+			"seven_day",
+			"seven_day_opus",
+		]);
+		expect(weeklyCap.rows).toEqual([
+			{
+				timestamp: base + 24 * hour,
+				seven_day: 150,
+				seven_day_opus: 42,
+			},
+			{
+				timestamp: base + 192 * hour,
+				seven_day: 165,
+				seven_day_opus: 48,
+			},
+		]);
+
+		// Selecting 5h shows only 5h series on its own scale.
+		const fiveHourCap = buildValueTrendChartData({
+			report: {
+				history,
+				monthlyPriceUsd: 200,
+				bindingCadence: "weekly",
+			},
+			metric: "capacity",
+			selectedCadence: "five_hour",
+			t: tEn,
+		});
+		expect(fiveHourCap.effectiveCadence).toBe("five_hour");
+		expect(fiveHourCap.seriesMeta.map((s) => s.key)).toEqual(["five_hour"]);
+		expect(fiveHourCap.rows).toEqual([
+			{ timestamp: base + 1 * hour, five_hour: 15 },
+			{ timestamp: base + 6 * hour, five_hour: 18 },
+		]);
+
+		// Multiplier mode drops sub-windows with null impliedPlanMultiplier.
+		const weeklyMult = buildValueTrendChartData({
+			report: {
+				history,
+				monthlyPriceUsd: 200,
+				bindingCadence: "weekly",
+			},
+			metric: "multiplier",
+			selectedCadence: "weekly",
+			t: tEn,
+		});
+		expect(weeklyMult.effectiveMetric).toBe("multiplier");
+		expect(weeklyMult.seriesMeta.map((s) => s.key)).toEqual(["seven_day"]);
+		expect(weeklyMult.rows).toEqual([
+			{ timestamp: base + 24 * hour, seven_day: 3.21 },
+			{ timestamp: base + 192 * hour, seven_day: 3.54 },
+		]);
+
+		// When a cadence only has null multipliers (sub-windows only), multiplier mode drops that cadence.
+		const subWindowOnlyWeekly = history.filter(
+			(pt) => pt.windowId !== "seven_day",
+		);
+		const fallbackFromSubWindowOnly = buildValueTrendChartData({
+			report: {
+				history: subWindowOnlyWeekly,
+				monthlyPriceUsd: 200,
+				bindingCadence: "weekly",
+			},
+			metric: "multiplier",
+			selectedCadence: "weekly",
+			t: tEn,
+		});
+		expect(fallbackFromSubWindowOnly.availableCadences).toEqual(["five_hour"]);
+		expect(fallbackFromSubWindowOnly.effectiveCadence).toBe("five_hour");
+		expect(fallbackFromSubWindowOnly.seriesMeta.map((s) => s.key)).toEqual([
+			"five_hour",
+		]);
+
+		// When bindingCadence has < 2 timestamps, auto-pick falls back to a plottable cadence.
+		const oneWeeklyPoint = history.filter(
+			(pt) => pt.cadence === "five_hour" || pt.timestamp === base + 24 * hour,
+		);
+		const autoPlottable = buildValueTrendChartData({
+			report: {
+				history: oneWeeklyPoint,
+				monthlyPriceUsd: 200,
+				bindingCadence: "weekly",
+			},
+			metric: "capacity",
+			selectedCadence: null,
+			t: tEn,
+		});
+		expect(autoPlottable.availableCadences).toEqual(["five_hour", "weekly"]);
+		expect(autoPlottable.effectiveCadence).toBe("five_hour");
+		expect(autoPlottable.rows.length).toBe(2);
+
+		// Missing price forces multiplier back to capacity.
+		const noPrice = buildValueTrendChartData({
+			report: {
+				history,
+				monthlyPriceUsd: null,
+				bindingCadence: "five_hour",
+			},
+			metric: "multiplier",
+			selectedCadence: null,
+			t: tEn,
+		});
+		expect(noPrice.hasMultiplierPoints).toBe(false);
+		expect(noPrice.effectiveMetric).toBe("capacity");
+		expect(noPrice.effectiveCadence).toBe("five_hour");
+
+		// Even with a price, if history has zero finite impliedPlanMultiplier points, gate multiplier back to capacity.
+		const priceWithoutMultipliers = buildValueTrendChartData({
+			report: {
+				history: history.map((pt) => ({
+					...pt,
+					impliedMonthlyUsd: null,
+					impliedPlanMultiplier: null,
+				})),
+				monthlyPriceUsd: 200,
+				bindingCadence: "weekly",
+			},
+			metric: "multiplier",
+			selectedCadence: null,
+			t: tEn,
+		});
+		expect(priceWithoutMultipliers.hasMultiplierPoints).toBe(false);
+		expect(priceWithoutMultipliers.effectiveMetric).toBe("capacity");
+		expect(priceWithoutMultipliers.effectiveCadence).toBe("weekly");
+		expect(priceWithoutMultipliers.rows.length).toBe(2);
 	});
 	test("quota history uses local midnight ticks and excludes the next day", () => {
 		const from = new Date(2026, 6, 12, 0).getTime();

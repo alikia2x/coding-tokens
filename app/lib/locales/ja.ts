@@ -37,6 +37,7 @@ export const ja: Record<TranslationKey, string> = {
 	"common.done": "完了",
 	"common.edit": "編集",
 	"common.export": "エクスポート",
+	"common.import": "インポート",
 	"common.exportFailed": "エクスポートに失敗しました",
 	"common.exporting": "エクスポート中",
 	"common.exportMarkdown": "Markdown をエクスポート",

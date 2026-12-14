@@ -216,21 +216,84 @@ interface UsageRow {
 	cache_write_tokens: number;
 }
 
-function readHarnessUsageRecords(
+interface UsageTableColumns {
+	hasRawModel: boolean;
+	hasPricingModel: boolean;
+}
+
+const usageColumnsCache = new WeakMap<StoreDatabase, UsageTableColumns>();
+
+function getUsageTableColumns(db: StoreDatabase): UsageTableColumns {
+	const cached = usageColumnsCache.get(db);
+	if (cached) return cached;
+	const cols = new Set(
+		db
+			.query<{ name: string }, []>("PRAGMA table_info(usage_records)")
+			.all()
+			.map((row) => row.name),
+	);
+	const resolved: UsageTableColumns = {
+		hasRawModel: cols.has("raw_model"),
+		hasPricingModel: cols.has("pricing_model"),
+	};
+	usageColumnsCache.set(db, resolved);
+	return resolved;
+}
+
+function buildAttributionModelExpr(cols: UsageTableColumns): string {
+	const candidates: string[] = [];
+	if (cols.hasPricingModel) {
+		candidates.push("NULLIF(pricing_model, '')");
+	}
+	if (cols.hasRawModel) {
+		candidates.push("NULLIF(raw_model, '')");
+	}
+	candidates.push("model");
+	const expr =
+		candidates.length > 1 ? `COALESCE(${candidates.join(", ")})` : "model";
+	return `LOWER(${expr})`;
+}
+
+function readProviderUsageRecords(
 	db: StoreDatabase,
+	providerId: QuotaProviderId,
 	harnessId: HarnessName,
 	fromMs: number,
 	untilMs: number,
 ): UsageCorrelationRecord[] {
+	const cols = getUsageTableColumns(db);
+	const modelExpr = buildAttributionModelExpr(cols);
+
+	let whereClause: string;
+	let params: Array<string | number>;
+
+	if (providerId === "opencode-go") {
+		whereClause = `(${modelExpr} LIKE ? OR ${modelExpr} LIKE ?)`;
+		params = ["opencode-go/%", "opencodego/%", fromMs, untilMs];
+	} else if (providerId === "commandcode") {
+		whereClause = `(harness = ? OR ${modelExpr} LIKE ? OR ${modelExpr} LIKE ? OR ${modelExpr} LIKE ?)`;
+		params = [
+			"commandcode",
+			"commandcode/%",
+			"command-code/%",
+			"command-c/%",
+			fromMs,
+			untilMs,
+		];
+	} else {
+		whereClause = "harness = ?";
+		params = [harnessId, fromMs, untilMs];
+	}
+
 	const rows = db
-		.query<UsageRow, [string, number, number]>(
+		.query<UsageRow, Array<string | number>>(
 			`SELECT timestamp, model, session_id, cost_usd,
 				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
 			FROM usage_records
-			WHERE harness = ? AND timestamp IS NOT NULL AND timestamp >= ? AND timestamp <= ?
+			WHERE ${whereClause} AND timestamp IS NOT NULL AND timestamp >= ? AND timestamp <= ?
 			ORDER BY timestamp ASC`,
 		)
-		.all(harnessId, fromMs, untilMs);
+		.all(...params);
 
 	return rows.map((row) => {
 		const cost =
@@ -252,6 +315,27 @@ function readHarnessUsageRecords(
 			tokens,
 		};
 	});
+}
+
+function resolveFallbackPlanName(
+	currentPlanName: string | null,
+	historySeries: ReturnType<typeof readQuotaHistory>,
+): string | null {
+	if (currentPlanName?.trim()) {
+		return currentPlanName.trim();
+	}
+	let bestTimestamp = -Infinity;
+	let bestPlan: string | null = null;
+	for (const series of historySeries) {
+		for (const pt of series.points) {
+			const trimmed = pt.planName?.trim();
+			if (trimmed && pt.capturedAt >= bestTimestamp) {
+				bestTimestamp = pt.capturedAt;
+				bestPlan = trimmed;
+			}
+		}
+	}
+	return bestPlan;
 }
 
 export interface ComputeQuotaValueOptions {
@@ -286,7 +370,7 @@ export function computeQuotaValuePayload(
 	}
 
 	const configMap = new Map(configs.map((cfg) => [cfg.providerId, cfg]));
-	const usageCache = new Map<HarnessName, UsageCorrelationRecord[]>();
+	const usageCache = new Map<QuotaProviderId, UsageCorrelationRecord[]>();
 
 	const reports: QuotaProviderValueReport[] = [];
 
@@ -302,15 +386,16 @@ export function computeQuotaValuePayload(
 			continue;
 		}
 
-		let sortedUsage = usageCache.get(snap.harnessId);
+		let sortedUsage = usageCache.get(snap.providerId);
 		if (!sortedUsage) {
-			sortedUsage = readHarnessUsageRecords(
+			sortedUsage = readProviderUsageRecords(
 				db,
+				snap.providerId,
 				snap.harnessId,
 				historyFromMs,
 				nowMs,
 			);
-			usageCache.set(snap.harnessId, sortedUsage);
+			usageCache.set(snap.providerId, sortedUsage);
 		}
 
 		// Compute trailing periodDays actual usage.
@@ -366,13 +451,18 @@ export function computeQuotaValuePayload(
 			continue;
 		}
 
+		const resolvedPlanName = resolveFallbackPlanName(
+			snap.planName,
+			historySeries,
+		);
+
 		reports.push(
 			buildProviderValueReport({
 				providerId: snap.providerId,
 				accountKey: snap.accountKey,
 				displayName: snap.displayName,
 				harnessId: snap.harnessId,
-				planName: snap.planName,
+				planName: resolvedPlanName,
 				userMonthlyPriceUsd: cfg?.monthlyPriceUsd,
 				currentWindows: snap.windows,
 				observations: mergedObs,

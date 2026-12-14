@@ -37,6 +37,7 @@ export const zhCN: Record<TranslationKey, string> = {
 	"common.done": "完成",
 	"common.edit": "编辑",
 	"common.export": "导出",
+	"common.import": "导入",
 	"common.exportFailed": "导出失败",
 	"common.exporting": "导出中",
 	"common.exportMarkdown": "导出 Markdown",

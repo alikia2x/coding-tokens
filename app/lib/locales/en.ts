@@ -35,6 +35,7 @@ export const en = {
 	"common.done": "Done",
 	"common.edit": "Edit",
 	"common.export": "Export",
+	"common.import": "Import",
 	"common.exportFailed": "Export failed",
 	"common.exporting": "Exporting",
 	"common.exportMarkdown": "Export Markdown",

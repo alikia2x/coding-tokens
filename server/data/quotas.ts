@@ -428,6 +428,7 @@ export class QuotaService {
 					enriched.windows.some((w) => w.windowMinutes === 10_080);
 				if (hasSessionAndWeekly) {
 					const historySeries = readQuotaHistory(db, {
+						includeImports: true,
 						providerId: enriched.providerId,
 						accountKey: enriched.accountKey,
 						from: nowMs - SESSION_EQUIVALENT_HISTORY_RANGE_MS,

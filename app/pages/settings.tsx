@@ -62,6 +62,7 @@ import {
 	useCancelRefresh,
 	useCheckForUpdate,
 	useDownloadUpdate,
+	useImportCodexBarHistory,
 	usePricing,
 	useRefreshData,
 	useStatus,
@@ -69,7 +70,7 @@ import {
 import { useSettings } from "~/lib/settings";
 import { useTheme } from "~/lib/theme";
 import { RANGE_PRESETS } from "~/lib/time-range";
-import { modKeyLabel, SHORTCUT_GROUPS } from "~/lib/use-app-shortcuts";
+import { isMacOS, modKeyLabel, SHORTCUT_GROUPS } from "~/lib/use-app-shortcuts";
 
 type SettingsSectionId =
 	| "appearance"
@@ -100,6 +101,7 @@ export function SettingsPage() {
 	const pricingStatus = pricing.data?.status;
 	const refresh = useRefreshData();
 	const cancelRefresh = useCancelRefresh();
+	const importCodexBar = useImportCodexBarHistory();
 	const checkForUpdate = useCheckForUpdate();
 	const downloadUpdate = useDownloadUpdate();
 	const applyUpdate = useApplyUpdate();
@@ -125,6 +127,9 @@ export function SettingsPage() {
 	}, [sectionParam]);
 
 	const desktopPlatform = status.data?.desktopPlatform;
+	const showCodexBarImport = desktopPlatform
+		? desktopPlatform === "darwin"
+		: isMacOS();
 	const traySectionTitle = t(getTraySectionTitleKey(desktopPlatform));
 	const trayEntries = useResidentTrayEntries({ settings, update, t });
 
@@ -190,6 +195,16 @@ export function SettingsPage() {
 
 	const isIndexing = Boolean(status.data?.indexing);
 	const canCancel = Boolean(status.data?.indexing && status.data?.canCancel);
+	const codexBarImportStatus = importCodexBar.isPending
+		? t("quotas.popover.refreshing")
+		: importCodexBar.isError
+			? t("quotas.importFailed")
+			: importCodexBar.data
+				? importCodexBar.data.inserted === 0 &&
+					importCodexBar.data.duplicates > 0
+					? t("quotas.importUpToDate")
+					: t("quotas.imported", { count: importCodexBar.data.inserted })
+				: null;
 	const updateState = status.data?.update;
 	const appVersion =
 		updateState?.currentVersion ?? status.data?.appVersion ?? "0.0.0";
@@ -657,6 +672,44 @@ export function SettingsPage() {
 					</div>
 				),
 			},
+			...(showCodexBarImport
+				? [
+						{
+							id: "import-codexbar",
+							label: t("quotas.importCodexBar"),
+							keywords: "codexbar import quota history 导入 额度 历史",
+							control: (
+								<div className="flex items-center gap-2.5">
+									{codexBarImportStatus ? (
+										<span
+											role="status"
+											className={cn(
+												"text-[12px]",
+												importCodexBar.isError
+													? "text-destructive"
+													: "text-muted-foreground",
+											)}
+										>
+											{codexBarImportStatus}
+										</span>
+									) : null}
+									<Button
+										type="button"
+										variant="subtle"
+										size="sm"
+										disabled={importCodexBar.isPending}
+										onClick={() => importCodexBar.mutate()}
+									>
+										{importCodexBar.isPending ? (
+											<RotateCw className="size-3.5 animate-spin" />
+										) : null}
+										<span>{t("common.import")}</span>
+									</Button>
+								</div>
+							),
+						} satisfies SettingEntry,
+					]
+				: []),
 		],
 		explore: [
 			{

@@ -30,8 +30,6 @@ import { useT } from "~/lib/i18n";
 import { useQuotaHistory } from "~/lib/queries";
 import { useResolvedRange } from "~/lib/range";
 import { useAppStore } from "~/lib/store";
-import { isMacOS } from "~/lib/use-app-shortcuts";
-import { CodexBarImport } from "./quota-config-dialog";
 import {
 	type QuotaChartPoint as ChartPoint,
 	localizeQuotaWindowLabel,
@@ -273,14 +271,16 @@ function HistoryPlot({
 							</span>
 						) : null,
 					)}
-					<svg
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-0 size-full"
-						viewBox={`${(view.start - origin) / 60000} -1 ${span / 60000} 102`}
-						preserveAspectRatio="none"
-					>
-						{paths}
-					</svg>
+					<div className="pointer-events-none absolute inset-0 overflow-hidden">
+						<svg
+							aria-hidden="true"
+							className="size-full overflow-hidden"
+							viewBox={`${(view.start - origin) / 60000} -1 ${span / 60000} 102`}
+							preserveAspectRatio="none"
+						>
+							{paths}
+						</svg>
+					</div>
 					{nearby && (
 						<div
 							className="pointer-events-none absolute inset-y-0 z-10 border-l border-muted-foreground/60"
@@ -665,7 +665,6 @@ export function QuotaHistoryChart({
 								</SelectContent>
 							</Select>
 						) : null}
-						{isMacOS() ? <CodexBarImport compact /> : null}
 					</div>
 				}
 			/>

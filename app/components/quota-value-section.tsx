@@ -2,7 +2,7 @@ import type {
 	QuotaMetricDistribution,
 	QuotaProviderId,
 	QuotaProviderValueReport,
-	QuotaValueHistoryPoint,
+	QuotaWindowCadence,
 	QuotaWindowCapacityEstimate,
 } from "@shared/types";
 import { cn } from "cn";
@@ -31,7 +31,6 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
-import { categoricalColors } from "~/lib/chart-colors";
 import {
 	type DateLocaleCode,
 	formatBucketLabelFor,
@@ -47,9 +46,14 @@ import {
 import { useT } from "~/lib/i18n";
 import { useQuotaValue, useUpdateQuotaConfig } from "~/lib/queries";
 import { QuotaBrandMark } from "./quota-brand-mark";
-import { formatQuotaPlanName, localizeQuotaWindowLabel } from "./quota-format";
-
-type HistoryChartMetric = "capacity" | "multiplier";
+import {
+	buildValueTrendChartData,
+	formatQuotaPlanName,
+	localizeQuotaWindowLabel,
+	type ValueTrendChartMetric,
+	type ValueTrendChartRow,
+	type ValueTrendSeriesMeta,
+} from "./quota-format";
 
 function formatUsd(value: number, compactWhole = false): string {
 	if (!Number.isFinite(value)) return "—";
@@ -157,12 +161,14 @@ function PriceEditor({
 	const updateConfig = useUpdateQuotaConfig();
 	const [open, setOpen] = useState(false);
 	const [draft, setDraft] = useState("");
+	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
 	function handleOpenChange(nextOpen: boolean) {
 		if (nextOpen) {
 			setDraft(
 				report.monthlyPriceUsd !== null ? String(report.monthlyPriceUsd) : "",
 			);
+			setErrorMessage(null);
 		}
 		setOpen(nextOpen);
 	}
@@ -173,21 +179,31 @@ function PriceEditor({
 		if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
 			return;
 		}
-		await updateConfig.mutateAsync({
-			providerId: report.providerId,
-			monthlyPriceUsd: parsed,
-		});
-		setOpen(false);
-		onSaved?.();
+		setErrorMessage(null);
+		try {
+			await updateConfig.mutateAsync({
+				providerId: report.providerId,
+				monthlyPriceUsd: parsed,
+			});
+			setOpen(false);
+			onSaved?.();
+		} catch (error) {
+			setErrorMessage(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	async function resetToDefault() {
-		await updateConfig.mutateAsync({
-			providerId: report.providerId,
-			monthlyPriceUsd: null,
-		});
-		setOpen(false);
-		onSaved?.();
+		setErrorMessage(null);
+		try {
+			await updateConfig.mutateAsync({
+				providerId: report.providerId,
+				monthlyPriceUsd: null,
+			});
+			setOpen(false);
+			onSaved?.();
+		} catch (error) {
+			setErrorMessage(error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	return (
@@ -255,6 +271,11 @@ function PriceEditor({
 							autoFocus
 						/>
 					</div>
+					{errorMessage ? (
+						<p className="mt-1.5 text-[11px] text-destructive">
+							{errorMessage}
+						</p>
+					) : null}
 					<div className="flex items-center justify-end gap-1.5 pt-2.5">
 						<Button
 							type="button"
@@ -274,15 +295,19 @@ function PriceEditor({
 	);
 }
 
-interface TrendChartRow {
-	timestamp: number;
-	[seriesKey: string]: number | undefined;
-}
-
-interface TrendSeriesMeta {
-	key: string;
-	label: string;
-	color: string;
+function cadenceLabelKey(cadence: QuotaWindowCadence) {
+	switch (cadence) {
+		case "five_hour":
+			return "quotas.value.cadence.fiveHour" as const;
+		case "daily":
+			return "quotas.value.cadence.daily" as const;
+		case "weekly":
+			return "quotas.value.cadence.weekly" as const;
+		case "monthly":
+			return "quotas.value.cadence.monthly" as const;
+		default:
+			return "quotas.value.cadence.other" as const;
+	}
 }
 
 function ValueHistoryTooltip({
@@ -293,9 +318,9 @@ function ValueHistoryTooltip({
 	localeCode,
 }: {
 	active?: boolean;
-	payload?: Array<{ payload?: TrendChartRow }>;
-	metric: HistoryChartMetric;
-	seriesMeta: TrendSeriesMeta[];
+	payload?: Array<{ payload?: ValueTrendChartRow }>;
+	metric: ValueTrendChartMetric;
+	seriesMeta: ValueTrendSeriesMeta[];
 	localeCode: DateLocaleCode;
 }) {
 	if (!active || !payload || payload.length === 0) return null;
@@ -346,73 +371,33 @@ function ProviderValueTrendChart({
 	onMetricChange,
 }: {
 	report: QuotaProviderValueReport;
-	metric: HistoryChartMetric;
-	onMetricChange: (metric: HistoryChartMetric) => void;
+	metric: ValueTrendChartMetric;
+	onMetricChange: (metric: ValueTrendChartMetric) => void;
 }) {
 	const t = useT();
 	const dateLocale = useDateLocale();
 	const localeCode = dateLocale.code;
-	const hasPrice =
-		report.monthlyPriceUsd !== null && report.monthlyPriceUsd > 0;
-	const effectiveMetric: HistoryChartMetric =
-		metric === "multiplier" && !hasPrice ? "capacity" : metric;
+	const [selectedCadence, setSelectedCadence] =
+		useState<QuotaWindowCadence | null>(null);
 
-	const { rows, seriesMeta, tickUnit } = useMemo(() => {
-		const seriesMap = new Map<string, TrendSeriesMeta>();
-		const byTimestamp = new Map<number, TrendChartRow>();
-
-		for (const pt of report.history as QuotaValueHistoryPoint[]) {
-			const val =
-				effectiveMetric === "multiplier"
-					? pt.impliedPlanMultiplier
-					: pt.impliedCapacityUsd;
-			if (val === null || !Number.isFinite(val)) continue;
-
-			const key = pt.windowId;
-			if (!seriesMap.has(key)) {
-				seriesMap.set(key, {
-					key,
-					label: localizeQuotaWindowLabel(t, {
-						id: pt.windowId,
-						label: pt.windowLabel || pt.windowId,
-						windowMinutes: null,
-					}),
-					color:
-						categoricalColors[seriesMap.size % categoricalColors.length] ??
-						"#4F83FF",
-				});
-			}
-
-			let row = byTimestamp.get(pt.timestamp);
-			if (!row) {
-				row = { timestamp: pt.timestamp };
-				byTimestamp.set(pt.timestamp, row);
-			}
-			row[key] = Math.round(val * 100) / 100;
-		}
-
-		const sortedRows = Array.from(byTimestamp.values()).sort(
-			(a, b) => a.timestamp - b.timestamp,
-		);
-		const firstTs = sortedRows[0]?.timestamp;
-		const lastTs = sortedRows[sortedRows.length - 1]?.timestamp;
-		const span =
-			sortedRows.length >= 2 && firstTs !== undefined && lastTs !== undefined
-				? lastTs - firstTs
-				: 0;
-		const resolvedTickUnit: "hour" | "day" | "month" =
-			span <= 48 * 3_600_000
-				? "hour"
-				: span > 120 * 86_400_000
-					? "month"
-					: "day";
-
-		return {
-			rows: sortedRows,
-			seriesMeta: Array.from(seriesMap.values()),
-			tickUnit: resolvedTickUnit,
-		};
-	}, [report.history, effectiveMetric, t]);
+	const {
+		effectiveMetric,
+		hasMultiplierPoints,
+		availableCadences,
+		effectiveCadence,
+		rows,
+		seriesMeta,
+		tickUnit,
+	} = useMemo(
+		() =>
+			buildValueTrendChartData({
+				report,
+				metric,
+				selectedCadence,
+				t,
+			}),
+		[report, metric, selectedCadence, t],
+	);
 
 	return (
 		<div className="space-y-3">
@@ -420,27 +405,51 @@ function ProviderValueTrendChart({
 				<h4 className="text-[12.5px] font-medium text-foreground">
 					{t("quotas.value.historyTitle")}
 				</h4>
-				<ToggleGroup
-					type="single"
-					value={effectiveMetric}
-					onValueChange={(value) => {
-						if (value === "capacity" || value === "multiplier") {
-							onMetricChange(value);
-						}
-					}}
-					size="sm"
-				>
-					<ToggleGroupItem value="capacity" className="text-[11px]">
-						{t("quotas.value.metricCapacity")}
-					</ToggleGroupItem>
-					<ToggleGroupItem
-						value="multiplier"
-						disabled={!hasPrice}
-						className="text-[11px]"
+				<div className="flex flex-wrap items-center gap-2">
+					{availableCadences.length > 1 && effectiveCadence ? (
+						<ToggleGroup
+							type="single"
+							value={effectiveCadence}
+							onValueChange={(value) => {
+								if (value) {
+									setSelectedCadence(value as QuotaWindowCadence);
+								}
+							}}
+							size="sm"
+						>
+							{availableCadences.map((cadence) => (
+								<ToggleGroupItem
+									key={cadence}
+									value={cadence}
+									className="text-[11px]"
+								>
+									{t(cadenceLabelKey(cadence))}
+								</ToggleGroupItem>
+							))}
+						</ToggleGroup>
+					) : null}
+					<ToggleGroup
+						type="single"
+						value={effectiveMetric}
+						onValueChange={(value) => {
+							if (value === "capacity" || value === "multiplier") {
+								onMetricChange(value);
+							}
+						}}
+						size="sm"
 					>
-						{t("quotas.value.metricMultiplier")}
-					</ToggleGroupItem>
-				</ToggleGroup>
+						<ToggleGroupItem value="capacity" className="text-[11px]">
+							{t("quotas.value.metricCapacity")}
+						</ToggleGroupItem>
+						<ToggleGroupItem
+							value="multiplier"
+							disabled={!hasMultiplierPoints}
+							className="text-[11px]"
+						>
+							{t("quotas.value.metricMultiplier")}
+						</ToggleGroupItem>
+					</ToggleGroup>
+				</div>
 			</div>
 
 			{rows.length < 2 ? (
@@ -476,7 +485,7 @@ function ProviderValueTrendChart({
 								<YAxis
 									tickFormatter={(v: number) =>
 										effectiveMetric === "multiplier"
-											? `${Math.round(v)}×`
+											? `${Number.isInteger(v) ? v : Number(v.toFixed(1))}×`
 											: formatCostAxis(v)
 									}
 									tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
@@ -628,7 +637,7 @@ export function QuotaValueSection() {
 	const [periodDays, setPeriodDays] = useState<number>(30);
 	const [selectedKey, setSelectedKey] = useState<string | null>(null);
 	const [chartMetric, setChartMetric] =
-		useState<HistoryChartMetric>("capacity");
+		useState<ValueTrendChartMetric>("capacity");
 
 	const query = useQuotaValue({ periodDays, historyDays: 90 });
 	const providers = query.data?.providers ?? [];
@@ -846,6 +855,7 @@ export function QuotaValueSection() {
 					</div>
 
 					<ProviderValueTrendChart
+						key={`${activeReport.providerId}:${activeReport.accountKey}`}
 						report={activeReport}
 						metric={chartMetric}
 						onMetricChange={setChartMetric}

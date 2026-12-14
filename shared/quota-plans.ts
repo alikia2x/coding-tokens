@@ -56,7 +56,7 @@ const PLAN_PRICE_RULES: Partial<Record<QuotaProviderId, PlanPriceRule[]>> = {
 		{ match: /(?:^|[\s_-])free(?:$|[\s_-])/i, monthlyPriceUsd: 0 },
 	],
 	zed: [
-		{ match: /\bpro\b/i, monthlyPriceUsd: 20 },
+		{ match: /(?:^|[\s_-])pro(?:$|[\s_-])/i, monthlyPriceUsd: 20 },
 		{ match: /(?:^|[\s_-])free(?:$|[\s_-])/i, monthlyPriceUsd: 0 },
 	],
 	kimi: [
@@ -67,6 +67,14 @@ const PLAN_PRICE_RULES: Partial<Record<QuotaProviderId, PlanPriceRule[]>> = {
 		{ match: /(?:^|[\s_-])free(?:$|[\s_-])/i, monthlyPriceUsd: 0 },
 	],
 	"opencode-go": [{ match: /\bgo\b|\bpro\b/i, monthlyPriceUsd: 10 }],
+	commandcode: [
+		{ match: /\b(ultra|max[\s_-]*20x)\b/i, monthlyPriceUsd: 200 },
+		{ match: /\bmax\b/i, monthlyPriceUsd: 100 },
+		{ match: /\bpro\b/i, monthlyPriceUsd: 20 },
+		{ match: /\bgoat\b/i, monthlyPriceUsd: 10 },
+		{ match: /\bgo\b/i, monthlyPriceUsd: 1 },
+		{ match: /(?:^|[\s_-])free(?:$|[\s_-])/i, monthlyPriceUsd: 0 },
+	],
 };
 
 export function inferPlanMonthlyPriceUsd(

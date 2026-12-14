@@ -37,6 +37,7 @@ export const zhTW: Record<TranslationKey, string> = {
 	"common.done": "完成",
 	"common.edit": "編輯",
 	"common.export": "匯出",
+	"common.import": "匯入",
 	"common.exportFailed": "匯出失敗",
 	"common.exporting": "匯出中",
 	"common.exportMarkdown": "匯出 Markdown",

@@ -20,7 +20,9 @@ const DAY_MINUTES = 1_440;
 const MONTH_MINUTES = 30 * DAY_MINUTES;
 const RESET_TOLERANCE_MS = 5 * MINUTE_MS;
 const ANCHOR_START_TOLERANCE_MS = 10 * MINUTE_MS;
-const MIN_DELTA_PERCENT = 3;
+const EXTENDED_ANCHOR_TOLERANCE_MS = 90 * MINUTE_MS;
+const MIN_DELTA_PERCENT = 10;
+const MIN_PRICED_RECORD_RATIO = 0.8;
 
 export interface UsageCorrelationRecord {
 	timestamp: number;
@@ -243,6 +245,8 @@ function aggregateUsageInRange(
 interface CycleGroup {
 	resetsAt: number | null;
 	points: QuotaHistoryPoint[];
+	lastZero: { capturedAt: number; resetsAt: number | null } | null;
+	prevPointAt: number | null;
 }
 
 function groupSeriesIntoCycles(
@@ -260,36 +264,85 @@ function groupSeriesIntoCycles(
 		.sort((a, b) => a.capturedAt - b.capturedAt);
 
 	const groups: CycleGroup[] = [];
+	let pendingZero: { capturedAt: number; resetsAt: number | null } | null =
+		null;
+	let lastAnyAt: number | null = null;
+	let sawResetToZeroSinceLast = false;
+
 	for (const pt of sorted) {
-		const last = groups[groups.length - 1];
-		if (
-			pt.resetsAt !== null &&
-			Number.isFinite(pt.resetsAt) &&
-			last &&
-			last.resetsAt !== null &&
-			Math.abs(last.resetsAt - pt.resetsAt) <= RESET_TOLERANCE_MS
-		) {
-			last.points.push(pt);
+		const ptReset =
+			pt.resetsAt !== null && Number.isFinite(pt.resetsAt) ? pt.resetsAt : null;
+
+		// Idle zero-usage polls often slide resetsAt forward every tick; track the latest
+		// zero-baseline anchor for the upcoming active cycle instead of emitting pseudo-groups.
+		if (pt.usedPercent <= 0) {
+			pendingZero = { capturedAt: pt.capturedAt, resetsAt: ptReset };
+			lastAnyAt = pt.capturedAt;
+			const last = groups[groups.length - 1];
+			if (last && last.points.length > 0) {
+				const maxUsed = last.points.reduce(
+					(m, p) => Math.max(p.usedPercent, m),
+					0,
+				);
+				if (maxUsed >= 5) {
+					sawResetToZeroSinceLast = true;
+				}
+			}
 			continue;
 		}
-		if (pt.resetsAt === null && last && last.resetsAt === null) {
+
+		const last = groups[groups.length - 1];
+
+		if (
+			!sawResetToZeroSinceLast &&
+			ptReset !== null &&
+			last &&
+			last.resetsAt !== null &&
+			Math.abs(last.resetsAt - ptReset) <= RESET_TOLERANCE_MS
+		) {
 			const prev = last.points[last.points.length - 1];
-			if (
-				prev &&
-				pt.capturedAt - prev.capturedAt <= durationMs &&
-				pt.usedPercent >= prev.usedPercent - 1
-			) {
+			if (!prev || !(prev.usedPercent > 15 && pt.usedPercent <= 2)) {
 				last.points.push(pt);
+				lastAnyAt = pt.capturedAt;
+				pendingZero = null;
 				continue;
 			}
 		}
+
+		if (
+			!sawResetToZeroSinceLast &&
+			ptReset === null &&
+			last &&
+			last.resetsAt === null
+		) {
+			const first = last.points[0];
+			const peakUsed = last.points.reduce(
+				(m, p) => Math.max(p.usedPercent, m),
+				0,
+			);
+			// Allow small non-monotonic micro-jitter (up to 5%) without splitting before true peak,
+			// while bounding total span so reset-free series cannot span multiple windows.
+			if (
+				first &&
+				pt.capturedAt - first.capturedAt <= durationMs + RESET_TOLERANCE_MS &&
+				pt.usedPercent >= peakUsed - 5
+			) {
+				last.points.push(pt);
+				lastAnyAt = pt.capturedAt;
+				pendingZero = null;
+				continue;
+			}
+		}
+
 		groups.push({
-			resetsAt:
-				pt.resetsAt !== null && Number.isFinite(pt.resetsAt)
-					? pt.resetsAt
-					: null,
+			resetsAt: ptReset,
 			points: [pt],
+			lastZero: pendingZero,
+			prevPointAt: lastAnyAt,
 		});
+		pendingZero = null;
+		sawResetToZeroSinceLast = false;
+		lastAnyAt = pt.capturedAt;
 	}
 	return groups;
 }
@@ -337,11 +390,34 @@ export function extractWindowObservations(options: {
 			const plausibleWindowStart =
 				first.capturedAt >= windowStart - RESET_TOLERANCE_MS &&
 				first.capturedAt <= resetsAt + RESET_TOLERANCE_MS;
+			const sameResetAsZero =
+				group.lastZero !== null &&
+				group.lastZero.resetsAt !== null &&
+				Math.abs(group.lastZero.resetsAt - resetsAt) <= RESET_TOLERANCE_MS;
+			const withinDefaultTolerance =
+				first.capturedAt - windowStart <= ANCHOR_START_TOLERANCE_MS;
+			const withinExtendedTolerance =
+				first.capturedAt - windowStart <=
+				Math.min(EXTENDED_ANCHOR_TOLERANCE_MS, durationMs * 0.35);
+			const hasPriorPollCoverage =
+				(group.lastZero !== null &&
+					group.lastZero.capturedAt <= first.capturedAt &&
+					windowStart - group.lastZero.capturedAt <=
+						EXTENDED_ANCHOR_TOLERANCE_MS) ||
+				(group.prevPointAt !== null &&
+					group.prevPointAt <= windowStart + RESET_TOLERANCE_MS &&
+					windowStart - group.prevPointAt <= EXTENDED_ANCHOR_TOLERANCE_MS);
 			const anchorFromWindowStart =
 				plausibleWindowStart &&
 				(first.usedPercent <= 1 ||
-					first.capturedAt - windowStart <= ANCHOR_START_TOLERANCE_MS);
-			if (anchorFromWindowStart) {
+					withinDefaultTolerance ||
+					(withinExtendedTolerance && hasPriorPollCoverage));
+			if (sameResetAsZero && group.lastZero) {
+				cycleStartMs = plausibleWindowStart
+					? windowStart
+					: group.lastZero.capturedAt;
+				startPercent = 0;
+			} else if (anchorFromWindowStart) {
 				cycleStartMs = windowStart;
 				startPercent = 0;
 			} else {
@@ -349,8 +425,20 @@ export function extractWindowObservations(options: {
 				startPercent = first.usedPercent;
 			}
 		} else {
-			cycleStartMs = first.capturedAt;
-			startPercent = first.usedPercent;
+			const zeroAnchorTolerance = Math.min(
+				EXTENDED_ANCHOR_TOLERANCE_MS,
+				durationMs * 0.35,
+			);
+			if (
+				group.lastZero !== null &&
+				first.capturedAt - group.lastZero.capturedAt <= zeroAnchorTolerance
+			) {
+				cycleStartMs = group.lastZero.capturedAt;
+				startPercent = 0;
+			} else {
+				cycleStartMs = first.capturedAt;
+				startPercent = first.usedPercent;
+			}
 			resetsAt = peak.capturedAt;
 		}
 
@@ -369,7 +457,11 @@ export function extractWindowObservations(options: {
 			peak.capturedAt,
 			pool.modelMatches,
 		);
-		if (usage.usageUsd <= 0 || usage.requests <= 0) {
+		if (
+			usage.usageUsd <= 0 ||
+			usage.requests <= 0 ||
+			usage.pricedRecordRatio < MIN_PRICED_RECORD_RATIO
+		) {
 			continue;
 		}
 
@@ -400,31 +492,105 @@ export function extractWindowObservations(options: {
 	return observations;
 }
 
+function weightedQuantile(
+	items: readonly { value: number; weight: number }[],
+	p: number,
+): number {
+	const sorted = items
+		.filter((item) => item.weight > 0 && Number.isFinite(item.value))
+		.sort((a, b) => a.value - b.value);
+	if (sorted.length === 0) return 0;
+	if (sorted.length === 1) return sorted[0]?.value ?? 0;
+
+	const totalWeight = sorted.reduce((sum, item) => sum + item.weight, 0);
+	if (totalWeight <= 0) return 0;
+
+	const midpoints: number[] = [];
+	let acc = 0;
+	for (const item of sorted) {
+		midpoints.push((acc + item.weight / 2) / totalWeight);
+		acc += item.weight;
+	}
+
+	const first = sorted[0];
+	const last = sorted[sorted.length - 1];
+	const firstMid = midpoints[0] ?? 0;
+	const lastMid = midpoints[midpoints.length - 1] ?? 1;
+	if (p <= firstMid) return first?.value ?? 0;
+	if (p >= lastMid) return last?.value ?? 0;
+
+	for (let i = 1; i < sorted.length; i++) {
+		const curMid = midpoints[i] ?? 1;
+		if (p <= curMid) {
+			const prevMid = midpoints[i - 1] ?? 0;
+			const prevVal = sorted[i - 1]?.value ?? 0;
+			const curVal = sorted[i]?.value ?? prevVal;
+			const span = curMid - prevMid;
+			const t = span > 0 ? (p - prevMid) / span : 0;
+			return prevVal + (curVal - prevVal) * t;
+		}
+	}
+	return last?.value ?? 0;
+}
+
 function computeDeltaWeightedUsdCapacity(
 	observations: readonly QuotaCapacityObservation[],
 ): number {
-	if (observations.length === 0) return 0;
-	let candidates = observations;
-	if (observations.length >= 4) {
-		const dist = computeMetricDistribution(
-			observations.map((obs) => obs.impliedCapacityUsd),
-		);
-		const iqr = dist.p75 - dist.p25;
-		if (iqr > 0) {
-			const lower = dist.p25 - 1.5 * iqr;
-			const upper = dist.p75 + 1.5 * iqr;
-			const trimmed = observations.filter(
-				(obs) =>
-					obs.impliedCapacityUsd >= lower && obs.impliedCapacityUsd <= upper,
-			);
-			if (trimmed.length >= 2) {
-				candidates = trimmed;
-			}
-		}
+	const qualityPool = observations.filter(
+		(obs) =>
+			Number.isFinite(obs.impliedCapacityUsd) &&
+			obs.impliedCapacityUsd > 0 &&
+			Number.isFinite(obs.deltaPercent) &&
+			obs.deltaPercent > 0 &&
+			obs.pricedRecordRatio >= MIN_PRICED_RECORD_RATIO,
+	);
+	const pool =
+		qualityPool.length > 0
+			? qualityPool
+			: observations.filter(
+					(obs) =>
+						Number.isFinite(obs.impliedCapacityUsd) &&
+						obs.impliedCapacityUsd > 0 &&
+						Number.isFinite(obs.deltaPercent) &&
+						obs.deltaPercent > 0,
+				);
+	if (pool.length === 0) return 0;
+	if (pool.length === 1) return pool[0]?.impliedCapacityUsd ?? 0;
+
+	// Operate in log-space weighted by deltaPercent * pricedRecordRatio so high-coverage
+	// full cycles anchor the estimate and symmetric multiplicative bounds filter both
+	// remote-usage low outliers and extreme model-tier spikes, including for n = 2..3.
+	const weighted = pool.map((obs) => ({
+		value: Math.log(obs.impliedCapacityUsd),
+		weight: obs.deltaPercent * Math.max(0.1, obs.pricedRecordRatio),
+	}));
+	const logMed = weightedQuantile(weighted, 0.5);
+	const med = Math.exp(logMed);
+
+	let factor: number;
+	if (pool.length < 4) {
+		factor = 2.2;
+	} else {
+		const devs = weighted.map((item) => ({
+			value: Math.abs(item.value - logMed),
+			weight: item.weight,
+		}));
+		const mad = weightedQuantile(devs, 0.5);
+		const sigma = Math.max(1.4826 * mad, Math.log(1.35));
+		factor = Math.min(Math.max(Math.exp(2.2 * sigma), 2.2), 3.0);
+	}
+	const lower = med / factor;
+	const upper = med * factor;
+
+	const trimmed = pool.filter(
+		(obs) => obs.impliedCapacityUsd >= lower && obs.impliedCapacityUsd <= upper,
+	);
+	if (trimmed.length === 0) {
+		return med;
 	}
 
-	const totalUsd = candidates.reduce((sum, obs) => sum + obs.usageUsd, 0);
-	const totalDelta = candidates.reduce((sum, obs) => sum + obs.deltaPercent, 0);
+	const totalUsd = trimmed.reduce((sum, obs) => sum + obs.usageUsd, 0);
+	const totalDelta = trimmed.reduce((sum, obs) => sum + obs.deltaPercent, 0);
 	if (totalDelta <= 0) return 0;
 	return totalUsd / (totalDelta / 100);
 }
@@ -437,6 +603,10 @@ export function computeImpliedMonthlyUsd(
 	if (!Number.isFinite(capacityUsd) || capacityUsd <= 0) return null;
 	if (cadence === "monthly") return capacityUsd;
 	if (!Number.isFinite(windowMinutes) || windowMinutes <= 0) return null;
+	// Short burst rate-limit windows (such as 5-hour session caps) are not sustainable
+	// monthly allowances; multiplying them by 43200 / windowMinutes (144x) produces
+	// misleadingly inflated monthly capacity and multiplier figures.
+	if (cadence === "five_hour" || windowMinutes < DAY_MINUTES) return null;
 	return capacityUsd * (MONTH_MINUTES / windowMinutes);
 }
 
@@ -486,6 +656,19 @@ export function buildProviderValueReport(
 		else byWindow.set(obs.windowId, [obs]);
 	}
 
+	const hasExplicitUsdLimit = (win: QuotaWindow | undefined): number | null => {
+		if (!win) return null;
+		if (win.unit?.trim().toUpperCase() !== "USD") return null;
+		if (
+			typeof win.limitAmount !== "number" ||
+			!Number.isFinite(win.limitAmount) ||
+			win.limitAmount <= 0
+		) {
+			return null;
+		}
+		return win.limitAmount;
+	};
+
 	const windowEstimates: QuotaWindowCapacityEstimate[] = [];
 	for (const [windowId, obsList] of byWindow.entries()) {
 		const latest = obsList.reduce((a, b) =>
@@ -496,7 +679,9 @@ export function buildProviderValueReport(
 		const windowMinutes = latest.windowMinutes;
 		const cadence = classifyWindowCadence(windowMinutes, windowId, windowLabel);
 		const pool = classifyWindowPool(input.providerId, windowId, windowLabel);
-		const estimatedCapacityUsd = computeDeltaWeightedUsdCapacity(obsList);
+		const explicitUsdLimit = hasExplicitUsdLimit(meta);
+		const estimatedCapacityUsd =
+			explicitUsdLimit ?? computeDeltaWeightedUsdCapacity(obsList);
 		const totalDeltaPercent = obsList.reduce(
 			(sum, obs) => sum + obs.deltaPercent,
 			0,
@@ -528,6 +713,39 @@ export function buildProviderValueReport(
 				obsList.map((o) => o.impliedCapacitySessions),
 			),
 			latestObservationAt: latest.cycleEndMs,
+			impliedMonthlyUsd,
+		});
+	}
+
+	for (const win of input.currentWindows) {
+		if (byWindow.has(win.id)) continue;
+		const explicitUsdLimit = hasExplicitUsdLimit(win);
+		if (explicitUsdLimit === null) continue;
+		const inferredMinutes = inferWindowMinutes(win, win.id, win.label);
+		const cadence = classifyWindowCadence(inferredMinutes, win.id, win.label);
+		const windowMinutes =
+			inferredMinutes ?? (cadence === "monthly" ? MONTH_MINUTES : 0);
+		const pool = classifyWindowPool(input.providerId, win.id, win.label);
+		const impliedMonthlyUsd = pool.isSubWindow
+			? null
+			: computeImpliedMonthlyUsd(explicitUsdLimit, cadence, windowMinutes);
+		const emptyDist = computeMetricDistribution([]);
+
+		windowEstimates.push({
+			windowId: win.id,
+			windowLabel: win.label || win.id,
+			windowMinutes,
+			cadence,
+			poolKey: pool.poolKey,
+			isSubWindow: pool.isSubWindow,
+			sampleCount: 0,
+			totalDeltaPercent: 0,
+			estimatedCapacityUsd: explicitUsdLimit,
+			usdDistribution: emptyDist,
+			tokensDistribution: emptyDist,
+			requestsDistribution: emptyDist,
+			sessionsDistribution: emptyDist,
+			latestObservationAt: 0,
 			impliedMonthlyUsd,
 		});
 	}

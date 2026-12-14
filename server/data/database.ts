@@ -11,6 +11,7 @@ import {
 } from "../../src/platform/sqlite-driver";
 import type { SessionDiscoveryItem } from "../../src/providers/types";
 import type { SessionMeta, SessionSource } from "./catalog";
+import { decontaminateCodexBarHistory } from "./codexbar";
 import { sessionKey } from "./totals";
 
 export type { SourceStateRow };
@@ -347,7 +348,31 @@ const MIGRATIONS: Migration[] = [
 			`);
 		},
 	},
+	{
+		version: 11,
+		name: "decontaminate_codexbar_history",
+		up: (db) => {
+			decontaminateCodexBarHistory(db);
+		},
+	},
+	{
+		version: 12,
+		name: "purge_stale_quota_capacity_observations",
+		up: (db) => {
+			const table = db
+				.query<{ name: string }, []>(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quota_capacity_observations'",
+				)
+				.get();
+			if (table) {
+				db.exec("DELETE FROM quota_capacity_observations;");
+			}
+		},
+	},
 ];
+
+const LATEST_MIGRATION_VERSION =
+	MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
 
 export function runMigrations(db: SqliteDatabase): void {
 	const currentVersion =
@@ -425,7 +450,11 @@ export function openStoreDatabase(dbPath: string): StoreDatabase {
 	const userVersion =
 		db.query<{ user_version: number }, []>("PRAGMA user_version").get()
 			?.user_version ?? 0;
-	if (!existed || !initializedDbPaths.has(resolvedPath) || userVersion < 10) {
+	if (
+		!existed ||
+		!initializedDbPaths.has(resolvedPath) ||
+		userVersion < LATEST_MIGRATION_VERSION
+	) {
 		db.exec("PRAGMA journal_mode = WAL;");
 		runMigrations(db);
 		ensureUsageRecordColumns(db);

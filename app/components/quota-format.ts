@@ -8,9 +8,13 @@ import type {
 	QuotaProviderConfig,
 	QuotaProviderId,
 	QuotaProviderSnapshot,
+	QuotaProviderValueReport,
+	QuotaValueHistoryPoint,
 	QuotaWindow,
+	QuotaWindowCadence,
 	TrayResetTimeStyle,
 } from "@shared/types";
+import { categoricalColors } from "../lib/chart-colors";
 import type { TranslationKey } from "../lib/locales/en";
 
 export { formatClockResetTime };
@@ -1030,16 +1034,17 @@ export interface QuotaChartPoint {
 	[key: string]: number;
 }
 
-// Polls from different providers rarely share timestamps. Hold a step only
-// between nearby observations and leave longer gaps blank.
+// Polls from different providers rarely share timestamps, and CodexBar
+// hourly compaction leaves 61-125 minute gaps between consecutive samples.
+// Hold steps across normal hourly gaps and break only on multi-hour outages.
 export function quotaChartRows(rows: QuotaChartPoint[], keys: string[]) {
 	const result: QuotaChartPoint[] = [];
-	const maxGap = 3600000;
+	const maxGap = 2.5 * 3_600_000;
 	for (const row of rows) {
 		const prev = result.at(-1);
 		if (prev && row.capturedAt - prev.capturedAt > maxGap)
 			result.push({ capturedAt: prev.capturedAt + 1 });
-		result.push(row);
+		result.push({ ...row });
 	}
 	for (const key of keys) {
 		let last = -1;
@@ -1125,4 +1130,159 @@ export function sanitizeDiagnosticDetail(
 		return `${cleanedMessage} (${cleanedCode})`;
 	}
 	return cleanedMessage || cleanedCode || null;
+}
+
+export type ValueTrendChartMetric = "capacity" | "multiplier";
+
+const VALUE_TREND_CADENCE_ORDER: Record<QuotaWindowCadence, number> = {
+	five_hour: 0,
+	daily: 1,
+	weekly: 2,
+	monthly: 3,
+	other: 4,
+};
+
+export interface ValueTrendChartRow {
+	timestamp: number;
+	[seriesKey: string]: number | undefined;
+}
+
+export interface ValueTrendSeriesMeta {
+	key: string;
+	label: string;
+	color: string;
+}
+
+export interface ValueTrendChartModel {
+	effectiveMetric: ValueTrendChartMetric;
+	hasMultiplierPoints: boolean;
+	availableCadences: QuotaWindowCadence[];
+	effectiveCadence: QuotaWindowCadence | null;
+	rows: ValueTrendChartRow[];
+	seriesMeta: ValueTrendSeriesMeta[];
+	tickUnit: "hour" | "day" | "month";
+}
+
+export function buildValueTrendChartData({
+	report,
+	metric,
+	selectedCadence,
+	t,
+}: {
+	report: Pick<
+		QuotaProviderValueReport,
+		"history" | "monthlyPriceUsd" | "bindingCadence"
+	>;
+	metric: ValueTrendChartMetric;
+	selectedCadence: QuotaWindowCadence | null;
+	t: TranslateFn;
+}): ValueTrendChartModel {
+	const hasPrice =
+		report.monthlyPriceUsd !== null && report.monthlyPriceUsd > 0;
+	const hasMultiplierPoints =
+		hasPrice &&
+		report.history.some(
+			(pt) =>
+				pt.impliedPlanMultiplier !== null &&
+				Number.isFinite(pt.impliedPlanMultiplier),
+		);
+	const effectiveMetric: ValueTrendChartMetric =
+		metric === "multiplier" && !hasMultiplierPoints ? "capacity" : metric;
+
+	const validPoints: Array<{ pt: QuotaValueHistoryPoint; val: number }> = [];
+	const timestampsByCadence = new Map<QuotaWindowCadence, Set<number>>();
+
+	for (const pt of report.history) {
+		const val =
+			effectiveMetric === "multiplier"
+				? pt.impliedPlanMultiplier
+				: pt.impliedCapacityUsd;
+		if (val === null || !Number.isFinite(val)) continue;
+		validPoints.push({ pt, val });
+		let timestamps = timestampsByCadence.get(pt.cadence);
+		if (!timestamps) {
+			timestamps = new Set<number>();
+			timestampsByCadence.set(pt.cadence, timestamps);
+		}
+		timestamps.add(pt.timestamp);
+	}
+
+	const availableCadences = Array.from(timestampsByCadence.keys()).sort(
+		(a, b) =>
+			(VALUE_TREND_CADENCE_ORDER[a] ?? 99) -
+			(VALUE_TREND_CADENCE_ORDER[b] ?? 99),
+	);
+
+	let effectiveCadence: QuotaWindowCadence | null = null;
+	if (selectedCadence !== null && timestampsByCadence.has(selectedCadence)) {
+		effectiveCadence = selectedCadence;
+	} else {
+		const plottable = availableCadences.filter(
+			(cadence) => (timestampsByCadence.get(cadence)?.size ?? 0) >= 2,
+		);
+		if (report.bindingCadence && plottable.includes(report.bindingCadence)) {
+			effectiveCadence = report.bindingCadence;
+		} else if (plottable.length > 0) {
+			effectiveCadence = plottable[0] ?? null;
+		} else if (
+			report.bindingCadence &&
+			availableCadences.includes(report.bindingCadence)
+		) {
+			effectiveCadence = report.bindingCadence;
+		} else {
+			effectiveCadence = availableCadences[0] ?? null;
+		}
+	}
+
+	const seriesMap = new Map<string, ValueTrendSeriesMeta>();
+	const byTimestamp = new Map<number, ValueTrendChartRow>();
+
+	if (effectiveCadence !== null) {
+		for (const { pt, val } of validPoints) {
+			if (pt.cadence !== effectiveCadence) continue;
+			const key = pt.windowId;
+			if (!seriesMap.has(key)) {
+				seriesMap.set(key, {
+					key,
+					label: localizeQuotaWindowLabel(t, {
+						id: pt.windowId,
+						label: pt.windowLabel || pt.windowId,
+						windowMinutes: null,
+					}),
+					color:
+						categoricalColors[seriesMap.size % categoricalColors.length] ??
+						"#4F83FF",
+				});
+			}
+
+			let row = byTimestamp.get(pt.timestamp);
+			if (!row) {
+				row = { timestamp: pt.timestamp };
+				byTimestamp.set(pt.timestamp, row);
+			}
+			row[key] = Math.round(val * 100) / 100;
+		}
+	}
+
+	const sortedRows = Array.from(byTimestamp.values()).sort(
+		(a, b) => a.timestamp - b.timestamp,
+	);
+	const firstTs = sortedRows[0]?.timestamp;
+	const lastTs = sortedRows[sortedRows.length - 1]?.timestamp;
+	const span =
+		sortedRows.length >= 2 && firstTs !== undefined && lastTs !== undefined
+			? lastTs - firstTs
+			: 0;
+	const tickUnit: "hour" | "day" | "month" =
+		span <= 48 * 3_600_000 ? "hour" : span > 120 * 86_400_000 ? "month" : "day";
+
+	return {
+		effectiveMetric,
+		hasMultiplierPoints,
+		availableCadences,
+		effectiveCadence,
+		rows: sortedRows,
+		seriesMeta: Array.from(seriesMap.values()),
+		tickUnit,
+	};
 }

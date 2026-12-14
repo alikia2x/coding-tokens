@@ -130,7 +130,7 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 			]);
 			const before = readLatestQuotaSnapshots(db);
 			expect(importCodexBar(db, root)).toEqual({
-				inserted: 4,
+				inserted: 2,
 				duplicates: 1,
 				skipped: 1,
 			});
@@ -138,12 +138,11 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 			expect(readLatestQuotaSnapshots(db)).toEqual(before);
 			const range = { from: 0, until: fetchedAt, includeImports: true };
 			const series = readQuotaHistory(db, range);
-			expect(series).toHaveLength(3);
-			expect(
-				series
-					.filter((s) => s.windowId !== "secondary")
-					.map((s) => s.windowLabel),
-			).toEqual(["Weekly", "Weekly"]);
+			expect(series).toHaveLength(1);
+			expect(series[0]).toMatchObject({
+				providerId: "codex",
+				windowId: "secondary",
+			});
 			expect(
 				readQuotaHistory(db, { ...range, accountKey })[0]?.points.map(
 					(p) => p.usedPercent,
@@ -304,7 +303,7 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 			const version = db
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(10);
+			expect(version).toBe(12);
 
 			const indexes = db
 				.query<{ name: string }, []>(
