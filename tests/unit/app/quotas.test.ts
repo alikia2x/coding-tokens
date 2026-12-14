@@ -14,6 +14,7 @@ import {
 	formatQuotaPlanName,
 	formatResetCountdown,
 	formatResetCountdownLocalized,
+	formatValueHistoryTooltipDate,
 	formatWindowAmount,
 	formatWindowAmountLocalized,
 	getQuotaAuthSourceLabelKey,
@@ -36,6 +37,7 @@ import {
 	sortQuotaWindows,
 	type TranslateFn,
 } from "../../../app/components/quota-format";
+import { formatBucketTooltipLabelFor } from "../../../app/lib/date-locale";
 import i18n, { LOCALE_RESOURCES } from "../../../app/lib/i18n";
 
 function fixedT(locale: "en" | "zh-CN"): TranslateFn {
@@ -821,6 +823,120 @@ describe("quota-format helpers", () => {
 		expect(priceWithoutMultipliers.effectiveMetric).toBe("capacity");
 		expect(priceWithoutMultipliers.effectiveCadence).toBe("weekly");
 		expect(priceWithoutMultipliers.rows.length).toBe(2);
+
+		// Preserves per-series dominantModel on ValueTrendChartRow only when present.
+		const withModels = buildValueTrendChartData({
+			report: {
+				history: [
+					makePoint({
+						timestamp: Date.UTC(2026, 9, 5, 0, 0, 0),
+						windowId: "seven_day",
+						windowLabel: "Weekly",
+						cadence: "weekly",
+						impliedCapacityUsd: 90,
+						impliedPlanMultiplier: 4.5,
+						dominantModel: "GPT-6.1 Sol",
+					}),
+					makePoint({
+						timestamp: Date.UTC(2026, 9, 5, 0, 0, 0),
+						windowId: "gemini_weekly",
+						windowLabel: "Gemini (Weekly)",
+						cadence: "weekly",
+						impliedCapacityUsd: 120,
+						impliedPlanMultiplier: null,
+						dominantModel: "Gemini 4 Neon",
+					}),
+					makePoint({
+						timestamp: Date.UTC(2026, 9, 12, 0, 0, 0),
+						windowId: "seven_day",
+						windowLabel: "Weekly",
+						cadence: "weekly",
+						impliedCapacityUsd: 210,
+						impliedPlanMultiplier: 10.5,
+						dominantModel: "  GPT-6.3 Astra  ",
+					}),
+					makePoint({
+						timestamp: Date.UTC(2026, 9, 12, 0, 0, 0),
+						windowId: "gemini_weekly",
+						windowLabel: "Gemini (Weekly)",
+						cadence: "weekly",
+						impliedCapacityUsd: 115,
+						impliedPlanMultiplier: null,
+						dominantModel: "   ",
+					}),
+				],
+				monthlyPriceUsd: 20,
+				bindingCadence: "weekly",
+			},
+			metric: "capacity",
+			selectedCadence: null,
+			t: tEn,
+		});
+		expect(withModels.rows).toEqual([
+			{
+				timestamp: Date.UTC(2026, 9, 5, 0, 0, 0),
+				seven_day: 90,
+				gemini_weekly: 120,
+				dominantModels: {
+					seven_day: "GPT-6.1 Sol",
+					gemini_weekly: "Gemini 4 Neon",
+				},
+			},
+			{
+				timestamp: Date.UTC(2026, 9, 12, 0, 0, 0),
+				seven_day: 210,
+				gemini_weekly: 115,
+				dominantModels: {
+					seven_day: "GPT-6.3 Astra",
+				},
+			},
+		]);
+	});
+
+	test("formatValueHistoryTooltipDate matches cadence for calendar buckets and point timestamps", () => {
+		const mondayUtc = Date.UTC(2026, 9, 5, 0, 0, 0);
+		const firstOfMonthUtc = Date.UTC(2026, 9, 1, 0, 0, 0);
+		const cycleEndMs = Date.UTC(2026, 9, 5, 14, 30, 0);
+
+		for (const locale of ["en", "zh-CN"] as const) {
+			const expectedWeek = formatBucketTooltipLabelFor(
+				new Date(2026, 9, 5).getTime(),
+				"week",
+				locale,
+			);
+			const expectedMonth = formatBucketTooltipLabelFor(
+				new Date(2026, 9, 1).getTime(),
+				"month",
+				locale,
+			);
+			const expectedDay = formatBucketTooltipLabelFor(
+				new Date(2026, 9, 5).getTime(),
+				"day",
+				locale,
+			);
+			const expectedHour = formatBucketTooltipLabelFor(
+				cycleEndMs,
+				"hour",
+				locale,
+			);
+
+			expect(formatValueHistoryTooltipDate(mondayUtc, "weekly", locale)).toBe(
+				expectedWeek,
+			);
+			expect(
+				formatValueHistoryTooltipDate(firstOfMonthUtc, "monthly", locale),
+			).toBe(expectedMonth);
+			expect(formatValueHistoryTooltipDate(mondayUtc, "daily", locale)).toBe(
+				expectedDay,
+			);
+			expect(
+				formatValueHistoryTooltipDate(cycleEndMs, "five_hour", locale),
+			).toBe(expectedHour);
+			expect(formatValueHistoryTooltipDate(cycleEndMs, null, locale)).toBe(
+				expectedHour,
+			);
+		}
+		expect(formatValueHistoryTooltipDate(Number.NaN, "weekly", "en")).toBe("");
 	});
 	test("quota history uses local midnight ticks and excludes the next day", () => {
 		const from = new Date(2026, 6, 12, 0).getTime();

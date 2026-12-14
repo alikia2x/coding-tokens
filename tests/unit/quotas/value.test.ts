@@ -6,6 +6,7 @@ import {
 import type { QuotaHistorySeries, QuotaWindow } from "@shared/types";
 import {
 	buildProviderValueReport,
+	buildValueHistory,
 	computeImpliedMonthlyUsd,
 	computeMetricDistribution,
 	extractWindowObservations,
@@ -723,12 +724,14 @@ describe("quota capacity and multiplier estimation", () => {
 			actualRequests: 100,
 			actualSessions: 5,
 		});
+		// Recency weighting gives the newer cycle (t0 + 7d, $100, 24%) slightly more weight than t0 ($71, 44%)
+		const decay = 0.5 ** (7 / 21);
 		expect(smallNReport.estimatedMonthlyCapacityUsd).toBeCloseTo(
-			(71 * 0.44 + 100 * 0.24) / (0.44 + 0.24),
-			1,
+			(71 * 0.44 * decay + 100 * 0.24) / (0.44 * decay + 0.24),
+			2,
 		);
 
-		// n = 2 equal-weight [100, 500] must treat both symmetrically via weighted median
+		// n = 2 equal-weight [100, 500] at equal recency must treat both symmetrically via weighted median
 		// instead of dropping $100 and keeping the $500 spike.
 		const equalTwoReport = buildProviderValueReport({
 			providerId: "opencode-go",
@@ -740,7 +743,12 @@ describe("quota capacity and multiplier estimation", () => {
 			currentWindows: [],
 			observations: [
 				{ ...makeObs(0, 50, 100), windowId: "monthly", windowMinutes: 43_200 },
-				{ ...makeObs(1, 50, 500), windowId: "monthly", windowMinutes: 43_200 },
+				{
+					...makeObs(0, 50, 500),
+					resetsAt: t0 + 14 * DAY_MS,
+					windowId: "monthly",
+					windowMinutes: 43_200,
+				},
 			],
 			actualPeriodDays: 30,
 			actualUsageUsd: 50,
@@ -876,5 +884,283 @@ describe("quota capacity and multiplier estimation", () => {
 		// Non-USD unit: null on weekly must NOT override weekly's observed $20 estimate
 		const weeklyWin = report.windows.find((w) => w.windowId === "weekly");
 		expect(weeklyWin?.estimatedCapacityUsd).toBeCloseTo(20, 4);
+	});
+
+	test("uses token-weighted pricedRecordRatio and tracks dominantModel by cost share", () => {
+		const t0 = Date.UTC(2026, 5, 1, 0, 0, 0);
+		const resetsAt = t0 + 7 * DAY_MS;
+		const series: QuotaHistorySeries = {
+			providerId: "codex",
+			windowId: "secondary",
+			windowLabel: "Weekly",
+			points: [
+				{
+					capturedAt: t0 + 60_000,
+					windowId: "secondary",
+					usedPercent: 0,
+					resetsAt,
+					planName: "plus",
+				},
+				{
+					capturedAt: t0 + 3 * DAY_MS,
+					windowId: "secondary",
+					usedPercent: 50,
+					resetsAt,
+					planName: "plus",
+				},
+			],
+		};
+
+		// Many tiny unpriced review records (400 tokens total) must not sink a 1M-token priced cycle
+		const usage: UsageCorrelationRecord[] = [
+			{
+				timestamp: t0 + DAY_MS,
+				model: "GPT-6.3 Astra",
+				sessionId: "s1",
+				costUsd: 40,
+				hasPrice: true,
+				tokens: 600_000,
+			},
+			{
+				timestamp: t0 + 2 * DAY_MS,
+				model: "GPT-6 Luna",
+				sessionId: "s2",
+				costUsd: 10,
+				hasPrice: true,
+				tokens: 1_400_000,
+			},
+			...Array.from({ length: 6 }, (_, idx) => ({
+				timestamp: t0 + 2 * DAY_MS + (idx + 1) * 60_000,
+				model: "Codex Auto Review",
+				sessionId: "s-rev",
+				costUsd: 0,
+				hasPrice: false,
+				tokens: 100,
+			})),
+		];
+
+		const obs = extractWindowObservations({
+			providerId: "codex",
+			series,
+			sortedUsage: usage,
+		});
+		expect(obs).toHaveLength(1);
+		expect(obs[0]?.pricedRecordRatio).toBeGreaterThan(0.999);
+		// GPT-6.3 Astra contributed $40 vs GPT-6 Luna $10 (even though Luna used more tokens)
+		expect(obs[0]?.dominantModel).toBe("GPT-6.3 Astra");
+		expect(obs[0]?.impliedCapacityUsd).toBeCloseTo(100, 4);
+	});
+
+	test("aggregates daily, weekly, and monthly history by calendar bucket while keeping five_hour per-cycle", () => {
+		const w1Mon = Date.UTC(2026, 9, 5, 0, 0, 0); // 2026-10-05 (Monday)
+		const w2Mon = Date.UTC(2026, 9, 12, 0, 0, 0); // 2026-10-12 (Monday)
+		const makeWeekly = (
+			endMs: number,
+			delta: number,
+			usageUsd: number,
+			dominantModel: string,
+		) => ({
+			windowId: "secondary",
+			windowLabel: "Weekly",
+			windowMinutes: 10_080,
+			poolKey: "default",
+			cycleStartMs: endMs - 6 * HOUR_MS,
+			cycleEndMs: endMs,
+			resetsAt: endMs + 7 * DAY_MS,
+			startPercent: 0,
+			endPercent: delta,
+			deltaPercent: delta,
+			usageUsd,
+			tokens: 1_000_000,
+			requests: 100,
+			sessions: 2,
+			pricedRecordRatio: 1,
+			dominantModel,
+			impliedCapacityUsd: usageUsd * (100 / delta),
+			impliedCapacityTokens: 1_000_000 * (100 / delta),
+			impliedCapacityRequests: 100 * (100 / delta),
+			impliedCapacitySessions: 2 * (100 / delta),
+		});
+
+		const history = buildValueHistory({
+			providerId: "codex",
+			monthlyPriceUsd: 20,
+			observations: [
+				// Two early-reset cycles in the same ISO week (W41)
+				makeWeekly(w1Mon + 1 * DAY_MS + 10 * HOUR_MS, 93, 60.17, "GPT-6 Sol"),
+				makeWeekly(w1Mon + 1 * DAY_MS + 13 * HOUR_MS, 15, 6.87, "GPT-6.1 Sol"),
+				// Separate ISO week (W42)
+				makeWeekly(w2Mon + 2 * DAY_MS, 50, 25, "GPT-6.1 Sol"),
+				// Two 5-hour cycles on the same day must stay per-cycle
+				{
+					...makeWeekly(w1Mon + 10 * HOUR_MS, 40, 8, "GPT-6 Sol"),
+					windowId: "primary",
+					windowLabel: "5-hour session",
+					windowMinutes: 300,
+				},
+				{
+					...makeWeekly(w1Mon + 16 * HOUR_MS, 60, 12, "GPT-6.1 Sol"),
+					windowId: "primary",
+					windowLabel: "5-hour session",
+					windowMinutes: 300,
+				},
+				// Two daily cycles on the same UTC day collapse into 1 day bucket
+				{
+					...makeWeekly(w1Mon + 8 * HOUR_MS, 20, 4, "GPT-6 Sol"),
+					windowId: "daily",
+					windowLabel: "Daily",
+					windowMinutes: 1_440,
+				},
+				{
+					...makeWeekly(w1Mon + 18 * HOUR_MS, 30, 9, "GPT-6.3 Astra"),
+					windowId: "daily",
+					windowLabel: "Daily",
+					windowMinutes: 1_440,
+				},
+				// Two monthly cycles in October collapse into 1 month bucket
+				{
+					...makeWeekly(Date.UTC(2026, 9, 3, 12, 0, 0), 40, 20, "GPT-6 Sol"),
+					windowId: "monthly",
+					windowLabel: "Monthly",
+					windowMinutes: 43_200,
+				},
+				{
+					...makeWeekly(
+						Date.UTC(2026, 9, 20, 12, 0, 0),
+						60,
+						40,
+						"GPT-6.3 Astra",
+					),
+					windowId: "monthly",
+					windowLabel: "Monthly",
+					windowMinutes: 43_200,
+				},
+			],
+		});
+
+		const weeklyPts = history.filter((pt) => pt.windowId === "secondary");
+		expect(weeklyPts).toHaveLength(2);
+		expect(weeklyPts[0]?.timestamp).toBe(w1Mon);
+		expect(weeklyPts[0]?.deltaPercent).toBeCloseTo(108, 4);
+		expect(weeklyPts[0]?.impliedCapacityUsd).toBeCloseTo(
+			(60.17 + 6.87) / 1.08,
+			4,
+		);
+		expect(weeklyPts[0]?.dominantModel).toBe("GPT-6 Sol");
+		expect(weeklyPts[1]?.timestamp).toBe(w2Mon);
+
+		const fiveHourPts = history.filter((pt) => pt.windowId === "primary");
+		expect(fiveHourPts).toHaveLength(2);
+
+		const dailyPts = history.filter((pt) => pt.windowId === "daily");
+		expect(dailyPts).toHaveLength(1);
+		expect(dailyPts[0]?.timestamp).toBe(w1Mon);
+		expect(dailyPts[0]?.impliedCapacityUsd).toBeCloseTo(13 / 0.5, 4);
+		expect(dailyPts[0]?.dominantModel).toBe("GPT-6.3 Astra");
+
+		const monthlyPts = history.filter((pt) => pt.windowId === "monthly");
+		expect(monthlyPts).toHaveLength(1);
+		expect(monthlyPts[0]?.timestamp).toBe(Date.UTC(2026, 9, 1, 0, 0, 0));
+		expect(monthlyPts[0]?.impliedCapacityUsd).toBeCloseTo(60, 4);
+		expect(monthlyPts[0]?.dominantModel).toBe("GPT-6.3 Astra");
+	});
+
+	test("anchors on >=2x recent substantial regime shifts and computes honest contemporaneous utilization", () => {
+		const t0 = Date.UTC(2026, 10, 12, 0, 0, 0);
+		const makeWeeklyObs = (
+			dayOffset: number,
+			deltaPercent: number,
+			capUsd: number,
+		) => ({
+			windowId: "antigravity-quota-summary-gemini-weekly",
+			windowLabel: "Gemini weekly",
+			windowMinutes: 10_080,
+			poolKey: "gemini",
+			cycleStartMs: t0 + (dayOffset - 2) * DAY_MS,
+			cycleEndMs: t0 + dayOffset * DAY_MS,
+			resetsAt: t0 + (dayOffset + 3) * DAY_MS,
+			startPercent: 0,
+			endPercent: deltaPercent,
+			deltaPercent,
+			usageUsd: capUsd * (deltaPercent / 100),
+			tokens: 10_000_000,
+			requests: 500,
+			sessions: 5,
+			pricedRecordRatio: 1,
+			dominantModel: "Gemini 4 Neon",
+			impliedCapacityUsd: capUsd,
+			impliedCapacityTokens: 10_000_000 * (100 / deltaPercent),
+			impliedCapacityRequests: 500 * (100 / deltaPercent),
+			impliedCapacitySessions: 5 * (100 / deltaPercent),
+		});
+
+		// Mirrors Antigravity: $90/wk -> $530/wk (7 cycles over 24d) -> $2,311/wk (44% delta)
+		const obs = [
+			makeWeeklyObs(0, 99, 87),
+			makeWeeklyObs(3, 78, 91),
+			makeWeeklyObs(5, 43, 530),
+			makeWeeklyObs(9, 46, 550),
+			makeWeeklyObs(11, 25, 533),
+			makeWeeklyObs(14, 32, 566),
+			makeWeeklyObs(18, 94, 510),
+			makeWeeklyObs(22, 99, 514),
+			makeWeeklyObs(29, 97, 539),
+			makeWeeklyObs(32, 44, 2311),
+		];
+		const nowMs = t0 + 32 * DAY_MS;
+		const actual30d = obs
+			.filter((o) => o.cycleEndMs >= nowMs - 30 * DAY_MS)
+			.reduce((s, o) => s + o.usageUsd, 0);
+
+		const report = buildProviderValueReport({
+			providerId: "antigravity",
+			accountKey: "default",
+			displayName: "Antigravity",
+			harnessId: "antigravity",
+			planName: null,
+			userMonthlyPriceUsd: null,
+			currentWindows: [],
+			observations: obs,
+			actualPeriodDays: 30,
+			actualUsageUsd: actual30d,
+			actualTokens: 100_000_000,
+			actualRequests: 5000,
+			actualSessions: 50,
+			nowMs,
+		});
+
+		// Anchors on $2,311/wk instead of discarding it as a 90d log-MAD outlier
+		expect(report.windows[0]?.estimatedCapacityUsd).toBeCloseTo(2311, 2);
+		expect(report.estimatedMonthlyCapacityUsd).toBeCloseTo(2311 * (30 / 7), 1);
+		// Contemporaneous capacity across the 9 cycles in 30d prevents fabricated >100% utilization
+		expect(report.utilizationRatio).not.toBeNull();
+		expect(report.utilizationRatio ?? 0).toBeGreaterThan(0.5);
+		expect(report.utilizationRatio ?? 0).toBeLessThan(0.65);
+
+		// A single small-delta (<25%) 2x cycle must NOT hijack the baseline
+		const smallDeltaSpike = buildProviderValueReport({
+			providerId: "codex",
+			accountKey: "acc",
+			displayName: "Codex",
+			harnessId: "codex",
+			planName: "plus",
+			userMonthlyPriceUsd: null,
+			currentWindows: [],
+			observations: [
+				makeWeeklyObs(0, 60, 50),
+				makeWeeklyObs(7, 70, 52),
+				makeWeeklyObs(14, 80, 49),
+				makeWeeklyObs(21, 15, 106),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 120,
+			actualTokens: 1_000_000,
+			actualRequests: 100,
+			actualSessions: 5,
+			nowMs: t0 + 21 * DAY_MS,
+		});
+		expect(smallDeltaSpike.windows[0]?.estimatedCapacityUsd ?? 0).toBeLessThan(
+			75,
+		);
 	});
 });

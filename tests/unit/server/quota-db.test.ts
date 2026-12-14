@@ -303,7 +303,7 @@ describe("Server: Quota Snapshot Persistence & Migrations (v10)", () => {
 			const version = db
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(12);
+			expect(version).toBe(13);
 
 			const indexes = db
 				.query<{ name: string }, []>(

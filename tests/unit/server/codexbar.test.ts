@@ -782,7 +782,7 @@ describe("CodexBar history import, merging, and DB decontamination", () => {
 			const version = healed
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(12);
+			expect(version).toBe(13);
 
 			// Native quota_snapshots are completely untouched.
 			const nativeCount = healed
@@ -1324,7 +1324,13 @@ describe("CodexBar history import, merging, and DB decontamination", () => {
 
 			// Seed an unrelated provider observation to verify we don't wipe other providers.
 			db.query(
-				`INSERT INTO quota_capacity_observations VALUES (
+				`INSERT INTO quota_capacity_observations (
+					provider_id, account_key, window_id, resets_at_bucket, resets_at,
+					window_label, window_minutes, pool_key, cycle_start_ms, cycle_end_ms,
+					start_percent, end_percent, delta_percent, usage_usd, tokens, requests,
+					sessions, priced_record_ratio, implied_capacity_usd, implied_capacity_tokens,
+					implied_capacity_requests, implied_capacity_sessions, updated_at
+				) VALUES (
 					'codex', 'default', 'primary', 1, 1000, '5-hour session',
 					300, 'default', 0, 1000, 0, 10, 10, 1, 100, 1, 1, 1, 10, 1000, 10, 10, 1000
 				)`,

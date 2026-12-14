@@ -152,6 +152,8 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 		expect(codex.planMultiplier).toBeCloseTo((50 * (30 / 7)) / 20, 2);
 		expect(codex.realizedMultiplier).toBeCloseTo(0.5, 3);
 
+		expect(codex?.history[0]?.dominantModel).toBe("gpt-5");
+
 		// Prune all raw quota snapshots; persisted observation should still survive!
 		pruneQuotaSnapshots(db, nowMs + HOUR_MS);
 
@@ -169,6 +171,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 		const codexAfter = afterPrune.providers[0];
 		if (!codexAfter) throw new Error("Expected codex report after prune");
 		expect(codexAfter.totalObservations).toBe(1);
+		expect(codexAfter.history[0]?.dominantModel).toBe("gpt-5");
 		expect(codexAfter.monthlyPriceUsd).toBe(10);
 		expect(codexAfter.priceSource).toBe("user");
 		expect(codexAfter.planMultiplier).toBeCloseTo((50 * (30 / 7)) / 10, 2);
@@ -449,7 +452,17 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				const version = migrated
 					.query<{ user_version: number }, []>("PRAGMA user_version")
 					.get()?.user_version;
-				expect(version).toBe(12);
+				expect(version).toBe(13);
+
+				const cols = new Set(
+					migrated
+						.query<{ name: string }, []>(
+							"PRAGMA table_info(quota_capacity_observations)",
+						)
+						.all()
+						.map((r) => r.name),
+				);
+				expect(cols.has("dominant_model")).toBe(true);
 
 				const obsCount = migrated
 					.query<{ c: number }, []>(
@@ -462,6 +475,78 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 					.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM usage_records")
 					.get()?.c;
 				expect(usageCount).toBe(1);
+			} finally {
+				migrated.close();
+			}
+		} finally {
+			rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	test("persists token-weighted pricedRecordRatio and dominantModel across v12->v13 migration and readonly fallback", () => {
+		const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ct-v13-migration-"));
+		try {
+			const dbPath = path.join(tmpDir, "legacy-v12.sqlite");
+			const seed = openStoreDatabase(dbPath);
+			seed.exec(`
+				DROP TABLE IF EXISTS quota_capacity_observations;
+				CREATE TABLE quota_capacity_observations (
+					provider_id TEXT NOT NULL,
+					account_key TEXT NOT NULL,
+					window_id TEXT NOT NULL,
+					resets_at_bucket INTEGER NOT NULL,
+					resets_at INTEGER NOT NULL,
+					window_label TEXT NOT NULL,
+					window_minutes INTEGER NOT NULL,
+					pool_key TEXT NOT NULL,
+					cycle_start_ms INTEGER NOT NULL,
+					cycle_end_ms INTEGER NOT NULL,
+					start_percent REAL NOT NULL,
+					end_percent REAL NOT NULL,
+					delta_percent REAL NOT NULL,
+					usage_usd REAL NOT NULL,
+					tokens INTEGER NOT NULL,
+					requests INTEGER NOT NULL,
+					sessions INTEGER NOT NULL,
+					priced_record_ratio REAL NOT NULL,
+					implied_capacity_usd REAL NOT NULL,
+					implied_capacity_tokens REAL NOT NULL,
+					implied_capacity_requests REAL NOT NULL,
+					implied_capacity_sessions REAL NOT NULL,
+					updated_at INTEGER NOT NULL,
+					PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+				);
+				INSERT INTO quota_capacity_observations VALUES (
+					'codex', 'default', 'secondary', 100, 100000, 'Weekly', 10080, 'default',
+					1000, 90000, 0, 20, 20, 10, 1000, 10, 1, 0.5, 50, 5000, 50, 5, 90000
+				);
+				PRAGMA user_version = 12;
+			`);
+			seed.close();
+
+			const migrated = openStoreDatabase(dbPath);
+			try {
+				const version = migrated
+					.query<{ user_version: number }, []>("PRAGMA user_version")
+					.get()?.user_version;
+				expect(version).toBe(13);
+
+				const cols = new Set(
+					migrated
+						.query<{ name: string }, []>(
+							"PRAGMA table_info(quota_capacity_observations)",
+						)
+						.all()
+						.map((r) => r.name),
+				);
+				expect(cols.has("dominant_model")).toBe(true);
+
+				const obsCount = migrated
+					.query<{ c: number }, []>(
+						"SELECT COUNT(*) AS c FROM quota_capacity_observations",
+					)
+					.get()?.c;
+				expect(obsCount).toBe(0);
 			} finally {
 				migrated.close();
 			}

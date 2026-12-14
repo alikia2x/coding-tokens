@@ -1098,6 +1098,7 @@ export interface QuotaCapacityObservation {
 	requests: number;
 	sessions: number;
 	pricedRecordRatio: number;
+	dominantModel?: string | null;
 	impliedCapacityUsd: number;
 	impliedCapacityTokens: number;
 	impliedCapacityRequests: number;
@@ -1136,6 +1137,7 @@ export interface QuotaValueHistoryPoint {
 	tokens: number;
 	requests: number;
 	sessions: number;
+	dominantModel?: string | null;
 }
 
 export type QuotaValuePriceSource = "user" | "plan_default" | "none";

@@ -47,6 +47,7 @@ function ensureQuotaCapacityTable(db: StoreDatabase): void {
 			requests INTEGER NOT NULL,
 			sessions INTEGER NOT NULL,
 			priced_record_ratio REAL NOT NULL,
+			dominant_model TEXT,
 			implied_capacity_usd REAL NOT NULL,
 			implied_capacity_tokens REAL NOT NULL,
 			implied_capacity_requests REAL NOT NULL,
@@ -57,6 +58,19 @@ function ensureQuotaCapacityTable(db: StoreDatabase): void {
 		CREATE INDEX IF NOT EXISTS idx_quota_capacity_provider_time
 			ON quota_capacity_observations (provider_id, account_key, cycle_end_ms);
 	`);
+	const cols = new Set(
+		db
+			.query<{ name: string }, []>(
+				"PRAGMA table_info(quota_capacity_observations)",
+			)
+			.all()
+			.map((row) => row.name),
+	);
+	if (!cols.has("dominant_model")) {
+		db.exec(
+			"ALTER TABLE quota_capacity_observations ADD COLUMN dominant_model TEXT;",
+		);
+	}
 	ensuredCapacityTable.add(db);
 }
 
@@ -76,6 +90,7 @@ interface PersistedObservationRow {
 	requests: number;
 	sessions: number;
 	priced_record_ratio: number;
+	dominant_model?: string | null;
 	implied_capacity_usd: number;
 	implied_capacity_tokens: number;
 	implied_capacity_requests: number;
@@ -89,12 +104,25 @@ function readPersistedObservations(
 	fromMs: number,
 ): QuotaCapacityObservation[] {
 	try {
+		const cols = new Set(
+			db
+				.query<{ name: string }, []>(
+					"PRAGMA table_info(quota_capacity_observations)",
+				)
+				.all()
+				.map((row) => row.name),
+		);
+		if (cols.size === 0) return [];
+		const dominantExpr = cols.has("dominant_model")
+			? "dominant_model"
+			: "NULL AS dominant_model";
 		const rows = db
 			.query<PersistedObservationRow, [string, string, number]>(
 				`SELECT window_id, window_label, window_minutes, pool_key,
 					cycle_start_ms, cycle_end_ms, resets_at,
 					start_percent, end_percent, delta_percent,
 					usage_usd, tokens, requests, sessions, priced_record_ratio,
+					${dominantExpr},
 					implied_capacity_usd, implied_capacity_tokens,
 					implied_capacity_requests, implied_capacity_sessions
 				FROM quota_capacity_observations
@@ -118,6 +146,7 @@ function readPersistedObservations(
 			requests: row.requests,
 			sessions: row.sessions,
 			pricedRecordRatio: row.priced_record_ratio,
+			dominantModel: row.dominant_model ?? null,
 			impliedCapacityUsd: row.implied_capacity_usd,
 			impliedCapacityTokens: row.implied_capacity_tokens,
 			impliedCapacityRequests: row.implied_capacity_requests,
@@ -142,10 +171,10 @@ function persistObservations(
 				provider_id, account_key, window_id, resets_at_bucket, resets_at,
 				window_label, window_minutes, pool_key,
 				cycle_start_ms, cycle_end_ms, start_percent, end_percent, delta_percent,
-				usage_usd, tokens, requests, sessions, priced_record_ratio,
+				usage_usd, tokens, requests, sessions, priced_record_ratio, dominant_model,
 				implied_capacity_usd, implied_capacity_tokens,
 				implied_capacity_requests, implied_capacity_sessions, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (provider_id, account_key, window_id, resets_at_bucket)
 			DO UPDATE SET
 				resets_at = excluded.resets_at,
@@ -162,6 +191,7 @@ function persistObservations(
 				requests = excluded.requests,
 				sessions = excluded.sessions,
 				priced_record_ratio = excluded.priced_record_ratio,
+				dominant_model = excluded.dominant_model,
 				implied_capacity_usd = excluded.implied_capacity_usd,
 				implied_capacity_tokens = excluded.implied_capacity_tokens,
 				implied_capacity_requests = excluded.implied_capacity_requests,
@@ -192,6 +222,7 @@ function persistObservations(
 					obs.requests,
 					obs.sessions,
 					obs.pricedRecordRatio,
+					obs.dominantModel ?? null,
 					obs.impliedCapacityUsd,
 					obs.impliedCapacityTokens,
 					obs.impliedCapacityRequests,
@@ -471,6 +502,7 @@ export function computeQuotaValuePayload(
 				actualTokens,
 				actualRequests,
 				actualSessions: actualSessions.size,
+				nowMs,
 			}),
 		);
 	}

@@ -15,6 +15,7 @@ import type {
 	QuotaWindowCapacityEstimate,
 } from "@shared/types";
 
+const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 const DAY_MINUTES = 1_440;
 const MONTH_MINUTES = 30 * DAY_MINUTES;
@@ -23,6 +24,10 @@ const ANCHOR_START_TOLERANCE_MS = 10 * MINUTE_MS;
 const EXTENDED_ANCHOR_TOLERANCE_MS = 90 * MINUTE_MS;
 const MIN_DELTA_PERCENT = 10;
 const MIN_PRICED_RECORD_RATIO = 0.8;
+const RECENCY_HALF_LIFE_DAYS = 21;
+const REGIME_MIN_DELTA_PERCENT = 25;
+const REGIME_SHIFT_FACTOR = 2;
+const REGIME_MEMBER_FACTOR = 1.5;
 
 export interface UsageCorrelationRecord {
 	timestamp: number;
@@ -210,35 +215,64 @@ function aggregateUsageInRange(
 	requests: number;
 	sessions: number;
 	pricedRecordRatio: number;
+	dominantModel: string | null;
 } {
 	const startIdx = lowerBoundByTimestamp(sortedUsage, fromMs);
 	let usageUsd = 0;
 	let tokens = 0;
 	let requests = 0;
 	let pricedCount = 0;
+	let pricedTokens = 0;
 	const sessions = new Set<string>();
+	const costByModel = new Map<string, number>();
 
 	for (let i = startIdx; i < sortedUsage.length; i++) {
 		const rec = sortedUsage[i];
 		if (!rec || rec.timestamp > untilMs) break;
 		if (!modelMatches(rec.model)) continue;
+		const recTokens = Math.max(0, Number.isFinite(rec.tokens) ? rec.tokens : 0);
 		requests += 1;
-		tokens += rec.tokens;
+		tokens += recTokens;
 		if (rec.hasPrice && Number.isFinite(rec.costUsd) && rec.costUsd > 0) {
 			usageUsd += rec.costUsd;
 			pricedCount += 1;
+			pricedTokens += recTokens;
+			const modelName = rec.model.trim();
+			if (modelName) {
+				costByModel.set(
+					modelName,
+					(costByModel.get(modelName) ?? 0) + rec.costUsd,
+				);
+			}
 		}
 		if (rec.sessionId) {
 			sessions.add(rec.sessionId);
 		}
 	}
 
+	let dominantModel: string | null = null;
+	let maxModelCost = 0;
+	for (const [model, cost] of costByModel.entries()) {
+		if (cost > maxModelCost) {
+			maxModelCost = cost;
+			dominantModel = model;
+		}
+	}
+
+	const pricedRecordRatio =
+		tokens > 0
+			? pricedTokens / tokens
+			: requests > 0
+				? pricedCount / requests
+				: 0;
+
 	return {
 		usageUsd,
 		tokens,
 		requests,
 		sessions: sessions.size,
-		pricedRecordRatio: requests > 0 ? pricedCount / requests : 0,
+		pricedRecordRatio,
+		dominantModel,
 	};
 }
 
@@ -482,6 +516,7 @@ export function extractWindowObservations(options: {
 			requests: usage.requests,
 			sessions: usage.sessions,
 			pricedRecordRatio: usage.pricedRecordRatio,
+			dominantModel: usage.dominantModel,
 			impliedCapacityUsd: usage.usageUsd * scale,
 			impliedCapacityTokens: usage.tokens * scale,
 			impliedCapacityRequests: usage.requests * scale,
@@ -533,42 +568,40 @@ function weightedQuantile(
 	return last?.value ?? 0;
 }
 
-function computeDeltaWeightedUsdCapacity(
+function computeRecencyTrimmedUsdCapacity(
 	observations: readonly QuotaCapacityObservation[],
 ): number {
-	const qualityPool = observations.filter(
-		(obs) =>
-			Number.isFinite(obs.impliedCapacityUsd) &&
-			obs.impliedCapacityUsd > 0 &&
-			Number.isFinite(obs.deltaPercent) &&
-			obs.deltaPercent > 0 &&
-			obs.pricedRecordRatio >= MIN_PRICED_RECORD_RATIO,
-	);
-	const pool =
-		qualityPool.length > 0
-			? qualityPool
-			: observations.filter(
-					(obs) =>
-						Number.isFinite(obs.impliedCapacityUsd) &&
-						obs.impliedCapacityUsd > 0 &&
-						Number.isFinite(obs.deltaPercent) &&
-						obs.deltaPercent > 0,
-				);
-	if (pool.length === 0) return 0;
-	if (pool.length === 1) return pool[0]?.impliedCapacityUsd ?? 0;
+	if (observations.length === 0) return 0;
+	if (observations.length === 1) {
+		return observations[0]?.impliedCapacityUsd ?? 0;
+	}
 
-	// Operate in log-space weighted by deltaPercent * pricedRecordRatio so high-coverage
-	// full cycles anchor the estimate and symmetric multiplicative bounds filter both
-	// remote-usage low outliers and extreme model-tier spikes, including for n = 2..3.
-	const weighted = pool.map((obs) => ({
+	let latestEndMs = observations[0]?.cycleEndMs ?? 0;
+	for (const obs of observations) {
+		if (obs.cycleEndMs > latestEndMs) {
+			latestEndMs = obs.cycleEndMs;
+		}
+	}
+	const halfLifeMs = RECENCY_HALF_LIFE_DAYS * DAY_MS;
+	const recencyWeightOf = (obs: QuotaCapacityObservation): number => {
+		const ageMs = Math.max(0, latestEndMs - obs.cycleEndMs);
+		return 0.5 ** (ageMs / halfLifeMs);
+	};
+
+	// Operate in log-space weighted by deltaPercent * pricedRecordRatio * recency so
+	// recent high-coverage cycles anchor the estimate while still filtering outliers.
+	const weighted = observations.map((obs) => ({
 		value: Math.log(obs.impliedCapacityUsd),
-		weight: obs.deltaPercent * Math.max(0.1, obs.pricedRecordRatio),
+		weight:
+			obs.deltaPercent *
+			Math.max(0.1, obs.pricedRecordRatio) *
+			recencyWeightOf(obs),
 	}));
 	const logMed = weightedQuantile(weighted, 0.5);
 	const med = Math.exp(logMed);
 
 	let factor: number;
-	if (pool.length < 4) {
+	if (observations.length < 4) {
 		factor = 2.2;
 	} else {
 		const devs = weighted.map((item) => ({
@@ -582,17 +615,85 @@ function computeDeltaWeightedUsdCapacity(
 	const lower = med / factor;
 	const upper = med * factor;
 
-	const trimmed = pool.filter(
+	const trimmed = observations.filter(
 		(obs) => obs.impliedCapacityUsd >= lower && obs.impliedCapacityUsd <= upper,
 	);
 	if (trimmed.length === 0) {
 		return med;
 	}
 
-	const totalUsd = trimmed.reduce((sum, obs) => sum + obs.usageUsd, 0);
-	const totalDelta = trimmed.reduce((sum, obs) => sum + obs.deltaPercent, 0);
+	let totalUsd = 0;
+	let totalDelta = 0;
+	for (const obs of trimmed) {
+		const w = recencyWeightOf(obs);
+		totalUsd += obs.usageUsd * w;
+		totalDelta += obs.deltaPercent * w;
+	}
 	if (totalDelta <= 0) return 0;
 	return totalUsd / (totalDelta / 100);
+}
+
+function computeDeltaWeightedUsdCapacity(
+	observations: readonly QuotaCapacityObservation[],
+): number {
+	const qualityPool = observations.filter(
+		(obs) =>
+			Number.isFinite(obs.impliedCapacityUsd) &&
+			obs.impliedCapacityUsd > 0 &&
+			Number.isFinite(obs.deltaPercent) &&
+			obs.deltaPercent > 0 &&
+			obs.pricedRecordRatio >= MIN_PRICED_RECORD_RATIO,
+	);
+	const basePool =
+		qualityPool.length > 0
+			? qualityPool
+			: observations.filter(
+					(obs) =>
+						Number.isFinite(obs.impliedCapacityUsd) &&
+						obs.impliedCapacityUsd > 0 &&
+						Number.isFinite(obs.deltaPercent) &&
+						obs.deltaPercent > 0,
+				);
+	if (basePool.length === 0) return 0;
+	if (basePool.length === 1) return basePool[0]?.impliedCapacityUsd ?? 0;
+
+	const sorted = [...basePool].sort((a, b) => a.cycleEndMs - b.cycleEndMs);
+
+	// Detect the most recent >=2x regime shift backed by at least one substantial
+	// cycle (deltaPercent >= 25%) and anchor capacity on the current regime instead
+	// of clipping it away as a 90-day outlier.
+	let regimeStart: number | null = null;
+	if (sorted.length >= 3) {
+		for (let k = sorted.length - 1; k >= 1; k--) {
+			const older = sorted.slice(0, k);
+			const recent = sorted.slice(k);
+			if (older.length < 2 && recent.length < 2) continue;
+			if (!recent.some((obs) => obs.deltaPercent >= REGIME_MIN_DELTA_PERCENT)) {
+				continue;
+			}
+			const olderCap = computeRecencyTrimmedUsdCapacity(older);
+			const recentCap = computeRecencyTrimmedUsdCapacity(recent);
+			if (olderCap <= 0 || recentCap <= 0) continue;
+			const ratio = recentCap / olderCap;
+			if (ratio < REGIME_SHIFT_FACTOR && ratio > 1 / REGIME_SHIFT_FACTOR) {
+				if (regimeStart !== null) break;
+				continue;
+			}
+			const isUp = ratio >= REGIME_SHIFT_FACTOR;
+			const allInRegime = recent.every((obs) =>
+				isUp
+					? obs.impliedCapacityUsd >= olderCap * REGIME_MEMBER_FACTOR
+					: obs.impliedCapacityUsd <= olderCap / REGIME_MEMBER_FACTOR,
+			);
+			if (!allInRegime) {
+				break;
+			}
+			regimeStart = k;
+		}
+	}
+
+	const activePool = regimeStart !== null ? sorted.slice(regimeStart) : sorted;
+	return computeRecencyTrimmedUsdCapacity(activePool);
 }
 
 export function computeImpliedMonthlyUsd(
@@ -634,6 +735,206 @@ export interface BuildProviderValueReportInput {
 	actualTokens: number;
 	actualRequests: number;
 	actualSessions: number;
+	nowMs?: number;
+}
+
+function calendarBucketStartMs(
+	timestampMs: number,
+	cadence: QuotaWindowCadence,
+): number | null {
+	if (cadence !== "daily" && cadence !== "weekly" && cadence !== "monthly") {
+		return null;
+	}
+	const d = new Date(timestampMs);
+	if (cadence === "daily") {
+		return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+	}
+	if (cadence === "weekly") {
+		const dayIdx = (d.getUTCDay() + 6) % 7;
+		return Date.UTC(
+			d.getUTCFullYear(),
+			d.getUTCMonth(),
+			d.getUTCDate() - dayIdx,
+		);
+	}
+	return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+}
+
+function pickBucketDominantModel(
+	observations: readonly QuotaCapacityObservation[],
+): string | null {
+	const costByModel = new Map<string, number>();
+	for (const obs of observations) {
+		const model = obs.dominantModel?.trim();
+		if (!model || !Number.isFinite(obs.usageUsd) || obs.usageUsd <= 0) {
+			continue;
+		}
+		costByModel.set(model, (costByModel.get(model) ?? 0) + obs.usageUsd);
+	}
+	let dominant: string | null = null;
+	let maxCost = 0;
+	for (const [model, cost] of costByModel.entries()) {
+		if (cost > maxCost) {
+			maxCost = cost;
+			dominant = model;
+		}
+	}
+	return dominant;
+}
+
+export function buildValueHistory(options: {
+	providerId: QuotaProviderId;
+	observations: readonly QuotaCapacityObservation[];
+	windowMetaById?: ReadonlyMap<string, QuotaWindow>;
+	monthlyPriceUsd: number | null;
+}): QuotaValueHistoryPoint[] {
+	const { providerId, observations, windowMetaById, monthlyPriceUsd } = options;
+	const hasPositivePrice =
+		monthlyPriceUsd !== null &&
+		Number.isFinite(monthlyPriceUsd) &&
+		monthlyPriceUsd > 0;
+
+	const sortedValid = [...observations]
+		.filter(
+			(obs) =>
+				Number.isFinite(obs.cycleEndMs) &&
+				Number.isFinite(obs.deltaPercent) &&
+				obs.deltaPercent > 0 &&
+				Number.isFinite(obs.usageUsd) &&
+				obs.usageUsd > 0 &&
+				Number.isFinite(obs.impliedCapacityUsd) &&
+				obs.impliedCapacityUsd > 0,
+		)
+		.sort((a, b) => a.cycleEndMs - b.cycleEndMs);
+
+	const history: QuotaValueHistoryPoint[] = [];
+	const buckets = new Map<
+		string,
+		{
+			bucketStartMs: number;
+			cadence: QuotaWindowCadence;
+			windowLabel: string;
+			isSubWindow: boolean;
+			observations: QuotaCapacityObservation[];
+		}
+	>();
+
+	for (const obs of sortedValid) {
+		const meta = windowMetaById?.get(obs.windowId);
+		const windowLabel = meta?.label || obs.windowLabel || obs.windowId;
+		const cadence = classifyWindowCadence(
+			obs.windowMinutes,
+			obs.windowId,
+			windowLabel,
+		);
+		const pool = classifyWindowPool(providerId, obs.windowId, windowLabel);
+		const bucketStartMs = calendarBucketStartMs(obs.cycleEndMs, cadence);
+
+		if (bucketStartMs === null) {
+			const impliedMonthlyUsd = pool.isSubWindow
+				? null
+				: computeImpliedMonthlyUsd(
+						obs.impliedCapacityUsd,
+						cadence,
+						obs.windowMinutes,
+					);
+			const impliedPlanMultiplier =
+				hasPositivePrice && impliedMonthlyUsd !== null && monthlyPriceUsd
+					? impliedMonthlyUsd / monthlyPriceUsd
+					: null;
+			history.push({
+				timestamp: obs.cycleEndMs,
+				resetsAt: obs.resetsAt,
+				windowId: obs.windowId,
+				windowLabel,
+				cadence,
+				poolKey: obs.poolKey,
+				deltaPercent: obs.deltaPercent,
+				impliedCapacityUsd: obs.impliedCapacityUsd,
+				impliedMonthlyUsd,
+				impliedPlanMultiplier,
+				tokens: obs.impliedCapacityTokens,
+				requests: obs.impliedCapacityRequests,
+				sessions: obs.impliedCapacitySessions,
+				dominantModel: obs.dominantModel ?? null,
+			});
+			continue;
+		}
+
+		const key = `${obs.windowId}\0${bucketStartMs}`;
+		const existing = buckets.get(key);
+		if (existing) {
+			existing.observations.push(obs);
+		} else {
+			buckets.set(key, {
+				bucketStartMs,
+				cadence,
+				windowLabel,
+				isSubWindow: pool.isSubWindow,
+				observations: [obs],
+			});
+		}
+	}
+
+	for (const bucket of buckets.values()) {
+		const first = bucket.observations[0];
+		if (!first) continue;
+		let latest = first;
+		let totalDeltaPercent = 0;
+		let totalUsageUsd = 0;
+		let totalTokens = 0;
+		let totalRequests = 0;
+		let totalSessions = 0;
+		for (const obs of bucket.observations) {
+			if (obs.cycleEndMs > latest.cycleEndMs) {
+				latest = obs;
+			}
+			totalDeltaPercent += obs.deltaPercent;
+			totalUsageUsd += obs.usageUsd;
+			totalTokens += obs.tokens;
+			totalRequests += obs.requests;
+			totalSessions += obs.sessions;
+		}
+		if (totalDeltaPercent <= 0 || totalUsageUsd <= 0) continue;
+
+		const scale = 100 / totalDeltaPercent;
+		const impliedCapacityUsd = totalUsageUsd * scale;
+		const impliedMonthlyUsd = bucket.isSubWindow
+			? null
+			: computeImpliedMonthlyUsd(
+					impliedCapacityUsd,
+					bucket.cadence,
+					latest.windowMinutes,
+				);
+		const impliedPlanMultiplier =
+			hasPositivePrice && impliedMonthlyUsd !== null && monthlyPriceUsd
+				? impliedMonthlyUsd / monthlyPriceUsd
+				: null;
+
+		history.push({
+			timestamp: bucket.bucketStartMs,
+			resetsAt: latest.resetsAt,
+			windowId: latest.windowId,
+			windowLabel: bucket.windowLabel,
+			cadence: bucket.cadence,
+			poolKey: latest.poolKey,
+			deltaPercent: totalDeltaPercent,
+			impliedCapacityUsd,
+			impliedMonthlyUsd,
+			impliedPlanMultiplier,
+			tokens: totalTokens * scale,
+			requests: totalRequests * scale,
+			sessions: totalSessions * scale,
+			dominantModel: pickBucketDominantModel(bucket.observations),
+		});
+	}
+
+	history.sort((a, b) => {
+		if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
+		return a.windowId.localeCompare(b.windowId);
+	});
+
+	return history;
 }
 
 export function buildProviderValueReport(
@@ -766,13 +1067,24 @@ export function buildProviderValueReport(
 	// Compute binding monthly capacity per independent pool, then sum pools.
 	const poolBindings = new Map<
 		string,
-		{ monthlyUsd: number; cadence: QuotaWindowCadence }
+		{
+			windowId: string;
+			windowMinutes: number;
+			estimatedCapacityUsd: number;
+			explicitUsdLimit: number | null;
+			monthlyUsd: number;
+			cadence: QuotaWindowCadence;
+		}
 	>();
 	for (const est of windowEstimates) {
 		if (est.isSubWindow || est.impliedMonthlyUsd === null) continue;
 		const current = poolBindings.get(est.poolKey);
 		if (!current || est.impliedMonthlyUsd < current.monthlyUsd) {
 			poolBindings.set(est.poolKey, {
+				windowId: est.windowId,
+				windowMinutes: est.windowMinutes,
+				estimatedCapacityUsd: est.estimatedCapacityUsd,
+				explicitUsdLimit: hasExplicitUsdLimit(windowMetaById.get(est.windowId)),
 				monthlyUsd: est.impliedMonthlyUsd,
 				cadence: est.cadence,
 			});
@@ -794,7 +1106,8 @@ export function buildProviderValueReport(
 		estimatedMonthlyCapacityUsd = sum > 0 ? sum : null;
 	}
 
-	const periodMonths = Math.max(1, input.actualPeriodDays) / 30;
+	const effectivePeriodDays = Math.max(1, input.actualPeriodDays);
+	const periodMonths = effectivePeriodDays / 30;
 	const hasPositivePrice =
 		price.monthlyPriceUsd !== null && price.monthlyPriceUsd > 0;
 	const planMultiplier =
@@ -811,57 +1124,66 @@ export function buildProviderValueReport(
 		periodSpendUsd !== null && periodSpendUsd > 0
 			? input.actualUsageUsd / periodSpendUsd
 			: null;
-	const periodCapacityUsd =
-		estimatedMonthlyCapacityUsd !== null
-			? estimatedMonthlyCapacityUsd * periodMonths
-			: null;
-	const utilizationRatio =
-		periodCapacityUsd !== null && periodCapacityUsd > 0
-			? input.actualUsageUsd / periodCapacityUsd
-			: null;
 
-	const history: QuotaValueHistoryPoint[] = [...input.observations]
-		.sort((a, b) => a.cycleEndMs - b.cycleEndMs)
-		.map((obs) => {
-			const meta = windowMetaById.get(obs.windowId);
-			const windowLabel = meta?.label || obs.windowLabel || obs.windowId;
-			const cadence = classifyWindowCadence(
-				obs.windowMinutes,
-				obs.windowId,
-				windowLabel,
-			);
-			const pool = classifyWindowPool(
-				input.providerId,
-				obs.windowId,
-				windowLabel,
-			);
-			const impliedMonthlyUsd = pool.isSubWindow
-				? null
-				: computeImpliedMonthlyUsd(
-						obs.impliedCapacityUsd,
-						cadence,
-						obs.windowMinutes,
-					);
-			const impliedPlanMultiplier =
-				hasPositivePrice && impliedMonthlyUsd !== null && price.monthlyPriceUsd
-					? impliedMonthlyUsd / price.monthlyPriceUsd
-					: null;
-			return {
-				timestamp: obs.cycleEndMs,
-				resetsAt: obs.resetsAt,
-				windowId: obs.windowId,
-				windowLabel,
-				cadence,
-				poolKey: obs.poolKey,
-				deltaPercent: obs.deltaPercent,
-				impliedCapacityUsd: obs.impliedCapacityUsd,
-				impliedMonthlyUsd,
-				impliedPlanMultiplier,
-				tokens: obs.impliedCapacityTokens,
-				requests: obs.impliedCapacityRequests,
-				sessions: obs.impliedCapacitySessions,
-			};
-		});
+	// Compute contemporaneous capacity over periodDays for each binding pool so
+	// regime shifts and bonus reset-credit cycles are reflected honestly without
+	// stale 90d extrapolation mismatch.
+	let periodEndMs =
+		typeof input.nowMs === "number" && Number.isFinite(input.nowMs)
+			? input.nowMs
+			: 0;
+	if (periodEndMs <= 0) {
+		for (const obs of input.observations) {
+			if (obs.cycleEndMs > periodEndMs) {
+				periodEndMs = obs.cycleEndMs;
+			}
+		}
+	}
+	const periodStartMs = periodEndMs - effectivePeriodDays * DAY_MS;
+
+	let periodCapacityUsd = 0;
+	for (const binding of poolBindings.values()) {
+		const nominalCycles =
+			binding.windowMinutes > 0
+				? (effectivePeriodDays * DAY_MINUTES) / binding.windowMinutes
+				: periodMonths;
+		const winObs = byWindow.get(binding.windowId) ?? [];
+		const periodObs =
+			periodEndMs > 0
+				? winObs.filter(
+						(obs) =>
+							obs.cycleEndMs >= periodStartMs && obs.cycleEndMs <= periodEndMs,
+					)
+				: [];
+
+		let observedPeriodCap = 0;
+		for (const obs of periodObs) {
+			if (binding.explicitUsdLimit !== null) {
+				observedPeriodCap += binding.explicitUsdLimit;
+			} else if (
+				obs.deltaPercent < REGIME_MIN_DELTA_PERCENT &&
+				(obs.impliedCapacityUsd < binding.estimatedCapacityUsd * 0.4 ||
+					obs.impliedCapacityUsd > binding.estimatedCapacityUsd * 2.5)
+			) {
+				observedPeriodCap += binding.estimatedCapacityUsd;
+			} else {
+				observedPeriodCap += obs.impliedCapacityUsd;
+			}
+		}
+		const missingCycles = Math.max(0, nominalCycles - periodObs.length);
+		periodCapacityUsd +=
+			observedPeriodCap + missingCycles * binding.estimatedCapacityUsd;
+	}
+
+	const utilizationRatio =
+		periodCapacityUsd > 0 ? input.actualUsageUsd / periodCapacityUsd : null;
+
+	const history = buildValueHistory({
+		providerId: input.providerId,
+		observations: input.observations,
+		windowMetaById,
+		monthlyPriceUsd: price.monthlyPriceUsd,
+	});
 
 	const totalObservations = input.observations.length;
 	const totalDeltaPercent = input.observations.reduce(

@@ -15,6 +15,10 @@ import type {
 	TrayResetTimeStyle,
 } from "@shared/types";
 import { categoricalColors } from "../lib/chart-colors";
+import {
+	type DateLocaleCode,
+	formatBucketTooltipLabelFor,
+} from "../lib/date-locale";
 import type { TranslationKey } from "../lib/locales/en";
 
 export { formatClockResetTime };
@@ -1144,7 +1148,30 @@ const VALUE_TREND_CADENCE_ORDER: Record<QuotaWindowCadence, number> = {
 
 export interface ValueTrendChartRow {
 	timestamp: number;
-	[seriesKey: string]: number | undefined;
+	dominantModels?: Record<string, string>;
+	[seriesKey: string]: number | Record<string, string> | undefined;
+}
+
+export function formatValueHistoryTooltipDate(
+	timestamp: number,
+	cadence: QuotaWindowCadence | null,
+	localeCode: DateLocaleCode,
+): string {
+	if (!Number.isFinite(timestamp)) return "";
+	if (cadence === "daily" || cadence === "weekly" || cadence === "monthly") {
+		// Daily, weekly, and monthly value-history points are bucketed at 00:00Z;
+		// project their UTC calendar date into local midnight for localized formatting.
+		const utc = new Date(timestamp);
+		const localDateMs = new Date(
+			utc.getUTCFullYear(),
+			utc.getUTCMonth(),
+			utc.getUTCDate(),
+		).getTime();
+		const unit =
+			cadence === "weekly" ? "week" : cadence === "monthly" ? "month" : "day";
+		return formatBucketTooltipLabelFor(localDateMs, unit, localeCode);
+	}
+	return formatBucketTooltipLabelFor(timestamp, "hour", localeCode);
 }
 
 export interface ValueTrendSeriesMeta {
@@ -1261,6 +1288,18 @@ export function buildValueTrendChartData({
 				byTimestamp.set(pt.timestamp, row);
 			}
 			row[key] = Math.round(val * 100) / 100;
+			const dominantModel = pt.dominantModel?.trim();
+			if (dominantModel) {
+				if (!row.dominantModels) {
+					row.dominantModels = {};
+				}
+				row.dominantModels[key] = dominantModel;
+			} else if (row.dominantModels && Object.hasOwn(row.dominantModels, key)) {
+				delete row.dominantModels[key];
+				if (Object.keys(row.dominantModels).length === 0) {
+					delete row.dominantModels;
+				}
+			}
 		}
 	}
 

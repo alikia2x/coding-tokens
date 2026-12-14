@@ -34,7 +34,6 @@ import {
 import {
 	type DateLocaleCode,
 	formatBucketLabelFor,
-	formatBucketTooltipLabelFor,
 	useDateLocale,
 } from "~/lib/date-locale";
 import {
@@ -49,6 +48,7 @@ import { QuotaBrandMark } from "./quota-brand-mark";
 import {
 	buildValueTrendChartData,
 	formatQuotaPlanName,
+	formatValueHistoryTooltipDate,
 	localizeQuotaWindowLabel,
 	type ValueTrendChartMetric,
 	type ValueTrendChartRow,
@@ -314,12 +314,14 @@ function ValueHistoryTooltip({
 	active,
 	payload,
 	metric,
+	cadence,
 	seriesMeta,
 	localeCode,
 }: {
 	active?: boolean;
 	payload?: Array<{ payload?: ValueTrendChartRow }>;
 	metric: ValueTrendChartMetric;
+	cadence: QuotaWindowCadence | null;
 	seriesMeta: ValueTrendSeriesMeta[];
 	localeCode: DateLocaleCode;
 }) {
@@ -333,30 +335,35 @@ function ValueHistoryTooltip({
 	if (visible.length === 0) return null;
 
 	return (
-		<div className="min-w-44 rounded-xl border border-border/70 bg-popover/95 px-3 py-2 text-popover-foreground shadow-lg backdrop-blur-md">
+		<div className="min-w-44 max-w-72 rounded-xl border border-border/70 bg-popover/95 px-3 py-2 text-popover-foreground shadow-lg backdrop-blur-md">
 			<div className="text-[11px] font-semibold text-foreground tabular">
-				{formatBucketTooltipLabelFor(row.timestamp, "hour", localeCode)}
+				{formatValueHistoryTooltipDate(row.timestamp, cadence, localeCode)}
 			</div>
-			<div className="mt-1.5 space-y-1">
+			<div className="mt-1.5 space-y-1.5">
 				{visible.map((meta) => {
 					const val = row[meta.key] as number;
+					const dominantModel = row.dominantModels?.[meta.key];
 					return (
-						<div
-							key={meta.key}
-							className="flex items-center justify-between gap-4 text-[11px]"
-						>
-							<span className="flex items-center gap-1.5 text-muted-foreground">
-								<span
-									className="size-2 shrink-0 rounded-full"
-									style={{ background: meta.color }}
-								/>
-								<span className="truncate">{meta.label}</span>
-							</span>
-							<span className="font-medium text-foreground tabular">
-								{metric === "multiplier"
-									? formatMultiplier(val)
-									: formatUsd(val)}
-							</span>
+						<div key={meta.key} className="space-y-0.5 text-[11px]">
+							<div className="flex items-center justify-between gap-4">
+								<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+									<span
+										className="size-2 shrink-0 rounded-full"
+										style={{ background: meta.color }}
+									/>
+									<span className="truncate">{meta.label}</span>
+								</span>
+								<span className="shrink-0 font-medium text-foreground tabular">
+									{metric === "multiplier"
+										? formatMultiplier(val)
+										: formatUsd(val)}
+								</span>
+							</div>
+							{dominantModel ? (
+								<div className="truncate pl-3.5 text-[10px] text-muted-foreground/85">
+									{dominantModel}
+								</div>
+							) : null}
 						</div>
 					);
 				})}
@@ -497,6 +504,7 @@ function ProviderValueTrendChart({
 									content={
 										<ValueHistoryTooltip
 											metric={effectiveMetric}
+											cadence={effectiveCadence}
 											seriesMeta={seriesMeta}
 											localeCode={localeCode}
 										/>

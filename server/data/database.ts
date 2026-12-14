@@ -369,6 +369,33 @@ const MIGRATIONS: Migration[] = [
 			}
 		},
 	},
+	{
+		version: 13,
+		name: "add_dominant_model_and_refresh_quota_capacity_observations",
+		up: (db) => {
+			const table = db
+				.query<{ name: string }, []>(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quota_capacity_observations'",
+				)
+				.get();
+			if (table) {
+				const cols = new Set(
+					db
+						.query<{ name: string }, []>(
+							"PRAGMA table_info(quota_capacity_observations)",
+						)
+						.all()
+						.map((row) => row.name),
+				);
+				if (!cols.has("dominant_model")) {
+					db.exec(
+						"ALTER TABLE quota_capacity_observations ADD COLUMN dominant_model TEXT;",
+					);
+				}
+				db.exec("DELETE FROM quota_capacity_observations;");
+			}
+		},
+	},
 ];
 
 const LATEST_MIGRATION_VERSION =
