@@ -23,7 +23,7 @@ import {
 	Sun,
 	X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { EmptyState } from "~/components/empty-state";
 import { PricingCatalogDialog } from "~/components/pricing/pricing-catalog-dialog";
@@ -61,6 +61,8 @@ import {
 	useApplyUpdate,
 	useCancelRefresh,
 	useCheckForUpdate,
+	useClearCodexBarHistory,
+	useCodexBarImportStatus,
 	useDownloadUpdate,
 	useImportCodexBarHistory,
 	usePricing,
@@ -102,6 +104,7 @@ export function SettingsPage() {
 	const refresh = useRefreshData();
 	const cancelRefresh = useCancelRefresh();
 	const importCodexBar = useImportCodexBarHistory();
+	const clearCodexBar = useClearCodexBarHistory();
 	const checkForUpdate = useCheckForUpdate();
 	const downloadUpdate = useDownloadUpdate();
 	const applyUpdate = useApplyUpdate();
@@ -114,6 +117,9 @@ export function SettingsPage() {
 			: "appearance";
 	const [activeNav, setActiveNav] = useState<SettingsSectionId>(initialSection);
 	const [searchQuery, setSearchQuery] = useState("");
+	const [confirmClearCodexBar, setConfirmClearCodexBar] = useState(false);
+	const cancelClearButtonRef = useRef<HTMLButtonElement | null>(null);
+	const pointerDownInsideClearConfirmRef = useRef(false);
 	const t = useT();
 
 	useEffect(() => {
@@ -130,6 +136,7 @@ export function SettingsPage() {
 	const showCodexBarImport = desktopPlatform
 		? desktopPlatform === "darwin"
 		: isMacOS();
+	const codexBarStatus = useCodexBarImportStatus(showCodexBarImport);
 	const traySectionTitle = t(getTraySectionTitleKey(desktopPlatform));
 	const trayEntries = useResidentTrayEntries({ settings, update, t });
 
@@ -195,16 +202,58 @@ export function SettingsPage() {
 
 	const isIndexing = Boolean(status.data?.indexing);
 	const canCancel = Boolean(status.data?.indexing && status.data?.canCancel);
-	const codexBarImportStatus = importCodexBar.isPending
-		? t("quotas.popover.refreshing")
-		: importCodexBar.isError
-			? t("quotas.importFailed")
-			: importCodexBar.data
+	const hasImportedCodexBar = (codexBarStatus.data?.totalPoints ?? 0) > 0;
+	const codexBarBusy = importCodexBar.isPending || clearCodexBar.isPending;
+	const codexBarSummary =
+		codexBarStatus.data && codexBarStatus.data.totalPoints > 0
+			? t("quotas.codexBarImportedSummary", {
+					points: formatNumber(codexBarStatus.data.totalPoints),
+					providers: formatNumber(codexBarStatus.data.providerCount),
+				})
+			: undefined;
+	const codexBarError = importCodexBar.isError
+		? importCodexBar.error.message || t("quotas.importFailed")
+		: clearCodexBar.isError
+			? clearCodexBar.error.message || t("quotas.clearCodexBarFailed")
+			: codexBarStatus.isError
+				? codexBarStatus.error.message || t("quotas.codexBarStatusFailed")
+				: null;
+
+	useEffect(() => {
+		if ((!hasImportedCodexBar || codexBarBusy) && confirmClearCodexBar) {
+			setConfirmClearCodexBar(false);
+		}
+	}, [hasImportedCodexBar, codexBarBusy, confirmClearCodexBar]);
+
+	useEffect(() => {
+		if (!confirmClearCodexBar) return;
+		cancelClearButtonRef.current?.focus();
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setConfirmClearCodexBar(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [confirmClearCodexBar]);
+	const codexBarDescription = codexBarError ?? codexBarSummary;
+	const codexBarActionStatus = importCodexBar.isPending
+		? t("quotas.importingCodexBar")
+		: clearCodexBar.isPending
+			? t("quotas.clearingCodexBar")
+			: importCodexBar.isSuccess
 				? importCodexBar.data.inserted === 0 &&
 					importCodexBar.data.duplicates > 0
 					? t("quotas.importUpToDate")
-					: t("quotas.imported", { count: importCodexBar.data.inserted })
-				: null;
+					: t("quotas.imported", {
+							count: formatNumber(importCodexBar.data.inserted),
+						})
+				: clearCodexBar.isSuccess
+					? t("quotas.codexBarCleared", {
+							count: formatNumber(clearCodexBar.data.deletedPoints),
+						})
+					: null;
 	const updateState = status.data?.update;
 	const appVersion =
 		updateState?.currentVersion ?? status.data?.appVersion ?? "0.0.0";
@@ -677,28 +726,106 @@ export function SettingsPage() {
 						{
 							id: "import-codexbar",
 							label: t("quotas.importCodexBar"),
-							keywords: "codexbar import quota history 导入 额度 历史",
+							description: codexBarDescription,
+							descriptionClassName: codexBarError
+								? "select-text text-destructive"
+								: undefined,
+							keywords:
+								"codexbar import clear quota history 导入 清除 额度 历史",
 							control: (
-								<div className="flex items-center gap-2.5">
-									{codexBarImportStatus ? (
+								<div className="flex flex-wrap items-center justify-end gap-2">
+									{codexBarActionStatus ? (
 										<span
 											role="status"
-											className={cn(
-												"text-[12px]",
-												importCodexBar.isError
-													? "text-destructive"
-													: "text-muted-foreground",
-											)}
+											className="text-[12px] text-muted-foreground"
 										>
-											{codexBarImportStatus}
+											{codexBarActionStatus}
 										</span>
+									) : null}
+									{hasImportedCodexBar ? (
+										confirmClearCodexBar ? (
+											<fieldset
+												aria-label={t("quotas.confirmClearCodexBar")}
+												className="m-0 inline-flex items-center gap-1.5 border-0 p-0"
+												onMouseDownCapture={() => {
+													pointerDownInsideClearConfirmRef.current = true;
+													window.setTimeout(() => {
+														pointerDownInsideClearConfirmRef.current = false;
+													}, 0);
+												}}
+												onKeyDown={(event) => {
+													if (event.key === "Escape") {
+														event.preventDefault();
+														event.stopPropagation();
+														setConfirmClearCodexBar(false);
+													}
+												}}
+												onBlur={(event) => {
+													if (pointerDownInsideClearConfirmRef.current) {
+														pointerDownInsideClearConfirmRef.current = false;
+														return;
+													}
+													if (
+														!event.currentTarget.contains(
+															event.relatedTarget as Node | null,
+														)
+													) {
+														setConfirmClearCodexBar(false);
+													}
+												}}
+											>
+												<Button
+													ref={cancelClearButtonRef}
+													type="button"
+													variant="ghost"
+													size="sm"
+													disabled={codexBarBusy}
+													onClick={() => setConfirmClearCodexBar(false)}
+												>
+													<span>{t("common.cancel")}</span>
+												</Button>
+												<Button
+													type="button"
+													variant="destructive"
+													size="sm"
+													disabled={codexBarBusy}
+													onClick={() => {
+														setConfirmClearCodexBar(false);
+														importCodexBar.reset();
+														clearCodexBar.mutate();
+													}}
+												>
+													{clearCodexBar.isPending ? (
+														<RotateCw className="size-3.5 animate-spin" />
+													) : null}
+													<span>{t("quotas.confirmClearCodexBar")}</span>
+												</Button>
+											</fieldset>
+										) : (
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												disabled={codexBarBusy}
+												onClick={() => setConfirmClearCodexBar(true)}
+											>
+												{clearCodexBar.isPending ? (
+													<RotateCw className="size-3.5 animate-spin" />
+												) : null}
+												<span>{t("common.clear")}</span>
+											</Button>
+										)
 									) : null}
 									<Button
 										type="button"
 										variant="subtle"
 										size="sm"
-										disabled={importCodexBar.isPending}
-										onClick={() => importCodexBar.mutate()}
+										disabled={codexBarBusy}
+										onClick={() => {
+											setConfirmClearCodexBar(false);
+											clearCodexBar.reset();
+											importCodexBar.mutate();
+										}}
 									>
 										{importCodexBar.isPending ? (
 											<RotateCw className="size-3.5 animate-spin" />

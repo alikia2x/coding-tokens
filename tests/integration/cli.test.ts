@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -8,6 +9,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { KNOWN_HARNESS_NAMES } from "../../shared/types";
 
 describe("CLI Integration Suite (Feature 1)", () => {
@@ -118,6 +120,145 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			}),
 		];
 		writeFileSync(sampleSessionFile, lines.join("\n"), "utf8");
+
+		const writeCodexRollout = (
+			filename: string,
+			rows: Record<string, unknown>[],
+		) => {
+			writeFileSync(
+				path.join(codexSessionsDir, filename),
+				rows.map((row) => JSON.stringify(row)).join("\n"),
+				"utf8",
+			);
+		};
+		writeCodexRollout("rollout-2026-03-16T11-00-00-codex-cli-parent.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-16T11:00:00.000Z",
+				payload: {
+					id: "codex-cli-parent",
+					timestamp: "2026-03-16T11:00:00.000Z",
+					cwd: "/workspace/sample-project",
+				},
+			},
+			{
+				type: "turn_context",
+				timestamp: "2026-03-16T11:00:00.500Z",
+				payload: { model: "gpt-5" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T11:00:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI parent task." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T11:00:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI parent answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-16T11:00:03.000Z",
+				payload: {
+					usage: { input_tokens: 180, output_tokens: 60 },
+				},
+			},
+		]);
+		writeCodexRollout("rollout-2026-03-16T11-01-00-codex-cli-child.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-16T11:01:00.000Z",
+				payload: {
+					id: "codex-cli-child",
+					timestamp: "2026-03-16T11:01:00.000Z",
+					cwd: "/workspace/sample-project",
+					source: {
+						subagent: {
+							thread_spawn: {
+								parent_thread_id: "codex-cli-parent",
+								agent_role: "explorer",
+							},
+						},
+					},
+				},
+			},
+			{
+				type: "turn_context",
+				timestamp: "2026-03-16T11:01:00.500Z",
+				payload: { model: "gpt-5-mini" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T11:01:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI child task." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T11:01:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI child answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-16T11:01:03.000Z",
+				payload: {
+					usage: { input_tokens: 310, output_tokens: 70 },
+				},
+			},
+		]);
+		writeCodexRollout("rollout-2026-03-16T11-02-00-codex-cli-review.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-16T11:02:00.000Z",
+				payload: {
+					id: "codex-cli-review",
+					timestamp: "2026-03-16T11:02:00.000Z",
+					cwd: "/workspace/sample-project",
+					parent_thread_id: "codex-cli-parent",
+					source: { subagent: "review" },
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T11:02:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI review check." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T11:02:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI review answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-16T11:02:03.000Z",
+				payload: {
+					usage: { input_tokens: 40, output_tokens: 10 },
+				},
+			},
+		]);
 	});
 
 	afterAll(() => {
@@ -557,6 +698,160 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			expect(res.exitCode).toBe(0);
 			expect(res.stdout).toContain("#compdef coding-tokens");
 			expect(res.stdout).toContain("compdef _coding-tokens coding-tokens");
+			expect(res.stdout).toContain("--include-subagents");
+			expect(res.stdout).toContain("--no-subagents");
+		});
+
+		test("CLI-T3-14: export --include-subagents and --no-subagents control separate subagent files and ZIP layout", async () => {
+			const defaultDir = path.join(suiteTmp, "exports-sub-default");
+			const defaultRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-parent",
+				"--out",
+				defaultDir,
+				"--format",
+				"json",
+			]);
+			expect(defaultRes.exitCode).toBe(0);
+			const defaultJson = JSON.parse(defaultRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(defaultJson.filesWritten).toBe(1);
+			expect(defaultJson.subagentCount).toBe(0);
+			expect(existsSync(path.join(defaultDir, "subagents"))).toBe(false);
+
+			const conflictRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-parent",
+				"--include-subagents",
+				"--no-subagents",
+				"--out",
+				path.join(suiteTmp, "exports-sub-conflict"),
+				"--format",
+				"json",
+			]);
+			expect(conflictRes.exitCode).toBe(2);
+			expect(conflictRes.stderr).toContain(
+				"--include-subagents cannot be combined with --no-subagents",
+			);
+
+			const noSubDir = path.join(suiteTmp, "exports-sub-disabled");
+			const noSubRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-parent",
+				"--no-subagents",
+				"--out",
+				noSubDir,
+				"--format",
+				"json",
+			]);
+			expect(noSubRes.exitCode).toBe(0);
+			const noSubJson = JSON.parse(noSubRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(noSubJson.filesWritten).toBe(1);
+			expect(noSubJson.subagentCount).toBe(0);
+			expect(existsSync(path.join(noSubDir, "subagents"))).toBe(false);
+
+			const exportDirSub = path.join(suiteTmp, "exports-dir-modern-sub");
+			const exportDirRes = await execCli([
+				"--export-dir",
+				exportDirSub,
+				"--include-subagents",
+			]);
+			expect(exportDirRes.exitCode).toBe(0);
+			expect(existsSync(path.join(exportDirSub, "subagents"))).toBe(true);
+
+			const subDir = path.join(suiteTmp, "exports-sub-enabled");
+			const subRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-parent",
+				"--include-subagents",
+				"--include-token-stats",
+				"--no-timestamps",
+				"--out",
+				subDir,
+				"--format",
+				"json",
+			]);
+			expect(subRes.exitCode).toBe(0);
+			const subJson = JSON.parse(subRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(subJson.filesWritten).toBe(2);
+			expect(subJson.subagentCount).toBe(1);
+			const subFiles = readdirSync(path.join(subDir, "subagents"));
+			expect(subFiles.length).toBe(1);
+			const subContent = readFileSync(
+				path.join(subDir, "subagents", subFiles[0] as string),
+				"utf8",
+			);
+			expect(subContent).toContain("CLI child answer.");
+			expect(subContent).toContain("310 input, 70 output");
+			expect(subContent).not.toContain("CLI review");
+
+			const zipDir = path.join(suiteTmp, "exports-sub-zip");
+			const zipRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-parent",
+				"--include-subagents",
+				"--org",
+				"harness",
+				"--zip",
+				"--out",
+				zipDir,
+				"--format",
+				"json",
+			]);
+			expect(zipRes.exitCode).toBe(0);
+			const zipJson = JSON.parse(zipRes.stdout) as {
+				outputPath: string;
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(zipJson.filesWritten).toBe(2);
+			expect(zipJson.subagentCount).toBe(1);
+			const buf = readFileSync(zipJson.outputPath);
+			const zipEntryNames: string[] = [];
+			let offset = 0;
+			while (
+				offset + 30 <= buf.length &&
+				buf.readUInt32LE(offset) === 0x04034b50
+			) {
+				const compressedSize = buf.readUInt32LE(offset + 18);
+				const nameLen = buf.readUInt16LE(offset + 26);
+				const extraLen = buf.readUInt16LE(offset + 28);
+				const nameStart = offset + 30;
+				const name = buf
+					.subarray(nameStart, nameStart + nameLen)
+					.toString("utf8");
+				const payload = buf.subarray(
+					nameStart + nameLen + extraLen,
+					nameStart + nameLen + extraLen + compressedSize,
+				);
+				// Ensure payload inflates or reads cleanly
+				if (buf.readUInt16LE(offset + 8) === 8) {
+					inflateRawSync(payload);
+				}
+				zipEntryNames.push(name);
+				offset = nameStart + nameLen + extraLen + compressedSize;
+			}
+			expect(zipEntryNames.some((n) => n.startsWith("codex/subagents/"))).toBe(
+				true,
+			);
+			expect(
+				zipEntryNames.some(
+					(n) => n.startsWith("codex/") && !n.startsWith("codex/subagents/"),
+				),
+			).toBe(true);
 		});
 
 		test("CLI-T3-10: help query documents boolean syntax and field qualifiers", async () => {

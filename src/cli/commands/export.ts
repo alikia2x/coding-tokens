@@ -9,6 +9,9 @@ import type {
 import { sessionSearchMatches } from "../../../server/data/search";
 import { loadSessionTranscript } from "../../../server/data/session-detail";
 import {
+	computeExportRelativePath,
+	groupSubagentRelativePath,
+	planBatchExportKeys,
 	renderExportSessionItem,
 	uniqueRelativePath,
 } from "../../../server/data/session-export-format";
@@ -69,6 +72,8 @@ Output Options:
   --no-timestamps        Omit message timestamps
   --include-token-stats  Include conversation and reply token usage (default: off)
   --no-token-stats       Omit token usage stats
+  --include-subagents    Export descendant subagent sessions into subagents/ (default: off)
+  --no-subagents         Omit descendant subagent sessions
   -f, --format <fmt>     Command output format: text or json (default: text)
   --fresh                Re-sync local index before exporting
   --db <path>            Override local SQLite database path
@@ -299,6 +304,8 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				"no-timestamps": { type: "boolean" },
 				"include-token-stats": { type: "boolean" },
 				"no-token-stats": { type: "boolean" },
+				"include-subagents": { type: "boolean" },
+				"no-subagents": { type: "boolean" },
 				format: { type: "string", short: "f" },
 				fresh: { type: "boolean" },
 				db: { type: "string" },
@@ -371,6 +378,14 @@ export async function runExportCommand(args: string[]): Promise<void> {
 	const includeTokenStats = values["no-token-stats"]
 		? false
 		: ((values["include-token-stats"] as boolean | undefined) ?? false);
+	if (values["include-subagents"] && values["no-subagents"]) {
+		throw new CliUsageError(
+			"--include-subagents cannot be combined with --no-subagents",
+		);
+	}
+	const includeSubagents = values["no-subagents"]
+		? false
+		: Boolean(values["include-subagents"]);
 	const noColor = Boolean(values["no-color"]);
 	const quiet = Boolean(values.quiet);
 	const style = createStyle({ noColor });
@@ -454,6 +469,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 								outputPath: outDir,
 								zip: asZip,
 								filesWritten: 0,
+								subagentCount: 0,
 								skippedCount: 0,
 								bytes: 0,
 								warnings: [],
@@ -473,30 +489,35 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				return;
 			}
 
+			const plan = planBatchExportKeys(
+				keysToExport,
+				s.catalogEntries(),
+				includeSubagents,
+			);
 			const spinner = createSpinner({
 				quiet,
 				json: format === "json",
 				noColor,
 			});
-			spinner.start(`Exporting 0/${keysToExport.length} session(s)...`);
+			spinner.start(`Exporting 0/${plan.length} session(s)...`);
 
 			const entries: Array<{ name: string; content: string }> = [];
 			const usedPaths = new Set<string>();
+			const rootDirByKey = new Map<string, string>();
 			const warnings: string[] = [];
+			let subagentCount = 0;
 
 			try {
-				for (const [idx, key] of keysToExport.entries()) {
-					spinner.update(
-						`Exporting ${idx + 1}/${keysToExport.length} session(s)...`,
-					);
-					const loaded = await loadSessionTranscript(key);
+				for (const [idx, item] of plan.entries()) {
+					spinner.update(`Exporting ${idx + 1}/${plan.length} session(s)...`);
+					const loaded = await loadSessionTranscript(item.key);
 					if (!loaded.ok) {
-						warnings.push(...loaded.warnings.map((w) => `${key}: ${w}`));
+						warnings.push(...loaded.warnings.map((w) => `${item.key}: ${w}`));
 						continue;
 					}
 					const { meta, records, session } = loaded.value;
 					const rendered = renderExportSessionItem(
-						{ key, meta, records },
+						{ key: item.key, meta, records },
 						session,
 						{
 							detail,
@@ -507,8 +528,35 @@ export async function runExportCommand(args: string[]): Promise<void> {
 						},
 					);
 					if (!rendered.content) continue;
+					let rawRelative = rendered.rawRelative;
+					if (item.parentRootKey !== null) {
+						let parentDir = rootDirByKey.get(item.parentRootKey);
+						if (parentDir === undefined) {
+							const parentEntry = s.sessionEntry(item.parentRootKey);
+							if (parentEntry) {
+								const parentRel = computeExportRelativePath(
+									parentEntry.meta,
+									parentEntry.records,
+									{ organization, pathTemplate },
+								);
+								parentDir = path.posix.dirname(parentRel);
+							} else {
+								parentDir = ".";
+							}
+							rootDirByKey.set(item.parentRootKey, parentDir);
+						}
+						rawRelative = groupSubagentRelativePath(
+							parentDir,
+							rendered.rawRelative,
+						);
+						subagentCount += 1;
+					}
+					const finalPath = uniqueRelativePath(usedPaths, rawRelative);
+					if (item.parentRootKey === null) {
+						rootDirByKey.set(item.key, path.posix.dirname(finalPath));
+					}
 					entries.push({
-						name: uniqueRelativePath(usedPaths, rendered.rawRelative),
+						name: finalPath,
 						content: rendered.content,
 					});
 				}
@@ -538,7 +586,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				}
 			}
 
-			const skippedCount = Math.max(0, keysToExport.length - entries.length);
+			const skippedCount = Math.max(0, plan.length - entries.length);
 
 			if (format === "json") {
 				console.log(
@@ -547,6 +595,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 							outputPath,
 							zip: asZip,
 							filesWritten: entries.length,
+							subagentCount,
 							skippedCount,
 							bytes: totalBytes,
 							warnings,

@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Simultaneous subagent Markdown export across single-session, batch, HTTP API, and CLI (`includeSubagents`, `--include-subagents`, and `--no-subagents`, defaulting to off), exporting recursive subagent descendants as separate `.md` files under `subagents/` alongside their parent session (or packaged into a `.zip` archive on single-session browser downloads when subagents exist) while excluding internal review sessions, guarding against parent-child cycles, and retaining per-message token statistics on subagent assistant messages.
 - Quota multiplier and subscription value analytics correlating quota percentage deltas with local API-priced usage to estimate 5h/weekly/monthly window capacities (USD, tokens, requests, sessions with median and P25–P75 distributions), plan vs. realized multipliers, editable monthly subscription pricing, and persistent historical capacity/multiplier tracking (`/api/quotas/value` and `/quotas` dashboard).
 - Agent-friendly CLI transcript inspection and search controls (`coding-tokens show --turns --tail --only --match --context --max-chars` with subagent lineage display), paginated `sessions` / `search --offset`, dedicated `coding-tokens help query` syntax guide, layered `-h` vs. `--help` output, structured JSON error responses for `--format json`, and quota CLI subcommands (`quotas value`, `quotas config`, `quotas import-codexbar`).
 - Pan and zoom the remaining quota chart with drag, horizontal scrolling and pinch gestures. Keep the viewport across provider and page changes. Follow new samples only at the right edge.
@@ -20,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - Unified desktop tray and native menu localization onto the shared `app/lib/locales/` catalogs, aligned Antigravity quota pool labels with CodexBar (`Claude/GPT` and `Gemini` with localized cadences), and consolidated duplicated provider metadata and tray setting helpers into `shared/`.
+- Hardened CodexBar quota history import with status inspection and atomic clear (`GET`/`DELETE /api/quotas/import-codexbar` and `coding-tokens quotas import-codexbar --status` / `--clear`), persisted logic-version self-healing (`codexbar_import_logic_version` and `quota_value_logic_version`), synthetic `backfill` filtering with `source` provenance, out-of-transaction file parsing that distinguishes corrupt files from missing history, superseded Codex UUID cleanup, and `"default"` native Codex history linking.
 - Simplified menu bar icon style settings into independent icon shape (Tool logo or Progress bar) and readout text controls, and expanded CodexBar quota history import across all supported providers with resilient parsing and up-to-date status feedback.
 - Retain all valid Antigravity quota windows, show unused quotas and prioritize exhausted windows in automatic mode.
 

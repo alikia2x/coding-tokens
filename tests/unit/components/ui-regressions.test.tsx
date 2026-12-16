@@ -144,6 +144,9 @@ const { SettingsProvider } = await import("~/lib/settings");
 const { ThemeProvider } = await import("~/lib/theme");
 const { SettingsPage } = await import("~/pages/settings");
 const { AppRail } = await import("~/components/app-rail");
+const { BatchExportDialog } = await import(
+	"~/components/sessions/batch-export-dialog"
+);
 
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1359,5 +1362,430 @@ describe("UI Component Regressions Suite", () => {
 		click(restartBtn);
 		await sleep(40);
 		expect(updateCalls).toEqual(["apply"]);
+	});
+
+	test("SettingsPage displays real GET import-codexbar error and protects Clear with inline two-step confirmation", async () => {
+		const statusPayload = {
+			ready: true,
+			indexing: false,
+			phase: "Ready",
+			progress: { completed: 1, total: 1, unit: "harnesses" as const },
+			indexedAt: Date.now(),
+			durationMs: 10,
+			error: null,
+			appVersion: "0.8.0",
+			desktopPlatform: "darwin",
+			totals: { sessions: 0, records: 0 },
+			harnesses: [],
+			warnings: [],
+		};
+		let codexBarImportStatusMode: "error" | "populated" | "cleared" = "error";
+		let deleteCalls = 0;
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/api/status")) {
+				return new Response(JSON.stringify(statusPayload), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url.includes("/api/settings")) {
+				return new Response(
+					JSON.stringify({
+						theme: "system",
+						locale: "en",
+						defaultRange: "30d",
+						defaultDetailLevel: "chat",
+						includeInternal: false,
+						exploreMode: "time",
+						exploreMetric: "cost",
+						exploreDimension: "model",
+						exploreBucket: "auto",
+						exploreBreakdown: "harness",
+						exploreChart: "line",
+						autoRefreshMinutes: 0,
+						overviewModelsMetric: "cost",
+						overviewShareDimension: "project",
+						batchExportOrganization: "flat",
+						batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
+						batchExportIncludeTimestamps: true,
+						batchExportIncludeTokenStats: false,
+						batchExportAsZip: false,
+						singleExportIncludeTimestamps: true,
+						singleExportIncludeTokenStats: false,
+						autoUpdateMode: "auto",
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/pricing")) {
+				return new Response(
+					JSON.stringify({
+						status: {
+							state: "fresh",
+							endpoint: "https://models.dev/api.json",
+							cachePath: "/tmp/pricing.json",
+							autoFetch: true,
+							cacheTtlHours: 24,
+							fetchedAt: Date.now(),
+							expiresAt: Date.now() + 86_400_000,
+							modelCount: 10,
+							providerCount: 2,
+							lastError: null,
+							fetching: false,
+							history: [],
+							summary: {
+								activeModels: 0,
+								customModels: 0,
+								catalogModels: 0,
+								recordedOnlyModels: 0,
+								fallbackModels: 0,
+								unpricedModels: 0,
+								unpricedRequests: 0,
+							},
+						},
+						settings: {
+							autoFetch: true,
+							endpoint: "https://models.dev/api.json",
+							cacheTtlHours: 24,
+							customRules: {},
+						},
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/api/quotas/import-codexbar")) {
+				if (init?.method === "DELETE") {
+					deleteCalls += 1;
+					codexBarImportStatusMode = "cleared";
+					return new Response(
+						JSON.stringify({ deletedPoints: 12, clearedProviders: 2 }),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (codexBarImportStatusMode === "error") {
+					return new Response(JSON.stringify({ error: "SQLite store busy" }), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				if (codexBarImportStatusMode === "populated") {
+					return new Response(
+						JSON.stringify({
+							totalPoints: 12,
+							providerCount: 2,
+							providers: ["codex", "claude"],
+							earliestAt: 1000,
+							latestAt: 2000,
+							importedAt: 3000,
+							logicVersion: 1,
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						totalPoints: 0,
+						providerCount: 0,
+						providers: [],
+						earliestAt: null,
+						latestAt: null,
+						importedAt: null,
+						logicVersion: 1,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		if (!window.matchMedia) {
+			window.matchMedia = (() => ({
+				matches: false,
+				media: "",
+				onchange: null,
+				addListener: () => {},
+				removeListener: () => {},
+				addEventListener: () => {},
+				removeEventListener: () => {},
+				dispatchEvent: () => false,
+			})) as unknown as typeof window.matchMedia;
+		}
+
+		const client = createClient();
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(
+					ThemeProvider,
+					null,
+					React.createElement(
+						TooltipProvider,
+						null,
+						React.createElement(
+							SettingsProvider,
+							null,
+							React.createElement(
+								MemoryRouter,
+								{ initialEntries: ["/settings?section=sync"] },
+								React.createElement(
+									RangeProvider,
+									null,
+									React.createElement(
+										Routes,
+										null,
+										React.createElement(Route, {
+											path: "/settings",
+											element: React.createElement(SettingsPage),
+										}),
+									),
+								),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		expect(container.textContent).toContain("SQLite store busy");
+		expect(container.textContent).not.toContain(
+			"Could not import local CodexBar history",
+		);
+
+		codexBarImportStatusMode = "populated";
+		await client.invalidateQueries({ queryKey: ["codexbarImportStatus"] });
+		await sleep(80);
+
+		const findButton = (text: string) =>
+			Array.from(container.querySelectorAll("button")).find(
+				(btn) => btn.textContent?.trim() === text,
+			);
+
+		// Step 1: clicking Clear once asks to confirm without calling DELETE
+		click(findButton("Clear"));
+		await sleep(30);
+		expect(deleteCalls).toBe(0);
+		expect(findButton("Cancel")).toBeDefined();
+		expect(findButton("Confirm clear")).toBeDefined();
+
+		// Cancel resets
+		click(findButton("Cancel"));
+		await sleep(30);
+		expect(deleteCalls).toBe(0);
+		expect(findButton("Confirm clear")).toBeUndefined();
+		expect(findButton("Clear")).toBeDefined();
+
+		// Escape resets
+		click(findButton("Clear"));
+		await sleep(30);
+		expect(findButton("Confirm clear")).toBeDefined();
+		window.dispatchEvent(
+			new win.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+			}) as unknown as Event,
+		);
+		await sleep(30);
+		expect(deleteCalls).toBe(0);
+		expect(findButton("Confirm clear")).toBeUndefined();
+
+		// Blur resets
+		click(findButton("Clear"));
+		await sleep(30);
+		const confirmGroup = container.querySelector("fieldset");
+		expect(confirmGroup).not.toBeNull();
+		const cancelBtn = findButton("Cancel");
+		expect(cancelBtn).toBeDefined();
+		cancelBtn?.dispatchEvent(
+			new win.FocusEvent("focusout", {
+				bubbles: true,
+				relatedTarget: null,
+			}) as unknown as Event,
+		);
+		await sleep(30);
+		expect(deleteCalls).toBe(0);
+		expect(findButton("Confirm clear")).toBeUndefined();
+
+		// Confirm deletes
+		click(findButton("Clear"));
+		await sleep(30);
+		click(findButton("Confirm clear"));
+		await sleep(80);
+		expect(deleteCalls).toBe(1);
+		expect(container.textContent).toContain("Cleared 12 data points");
+	});
+
+	test("BatchExportDialog clarifies exported files vs sessions when includeSubagents is enabled", async () => {
+		const renderDialog = async (options: {
+			includeSubagents: boolean;
+			sessionKeys: string[];
+			filesWritten: number;
+		}) => {
+			globalThis.fetch = (async (input: RequestInfo | URL) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (url.includes("/api/settings")) {
+					return new Response(
+						JSON.stringify({
+							theme: "system",
+							locale: "en",
+							defaultRange: "30d",
+							defaultDetailLevel: "chat",
+							includeInternal: false,
+							exploreMode: "time",
+							exploreMetric: "cost",
+							exploreDimension: "model",
+							exploreBucket: "auto",
+							exploreBreakdown: "harness",
+							exploreChart: "line",
+							autoRefreshMinutes: 0,
+							overviewModelsMetric: "cost",
+							overviewShareDimension: "project",
+							batchExportOrganization: "flat",
+							batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
+							batchExportIncludeTimestamps: true,
+							batchExportIncludeTokenStats: false,
+							batchExportIncludeSubagents: options.includeSubagents,
+							batchExportAsZip: false,
+							singleExportIncludeTimestamps: true,
+							singleExportIncludeTokenStats: false,
+							autoUpdateMode: "auto",
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (url.includes("/api/dialog/directory")) {
+					return new Response(
+						JSON.stringify({
+							supported: true,
+							path: "/tmp/coding-tokens-exports",
+							cancelled: false,
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (url.includes("/api/sessions/export")) {
+					return new Response(
+						JSON.stringify({
+							directory: "/tmp/coding-tokens-exports",
+							outputPath: "/tmp/coding-tokens-exports/export-subagents",
+							filename: "export-subagents",
+							bytes: 512,
+							filesWritten: options.filesWritten,
+							skippedCount: 0,
+							warnings: [],
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				return new Response(JSON.stringify({}), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}) as unknown as typeof fetch;
+
+			const client = createClient();
+			client.setQueryData(["settings"], {
+				theme: "system",
+				locale: "en",
+				defaultRange: "30d",
+				defaultDetailLevel: "chat",
+				includeInternal: false,
+				exploreMode: "time",
+				exploreMetric: "cost",
+				exploreDimension: "model",
+				exploreBucket: "auto",
+				exploreBreakdown: "harness",
+				exploreChart: "line",
+				autoRefreshMinutes: 0,
+				overviewModelsMetric: "cost",
+				overviewShareDimension: "project",
+				batchExportOrganization: "flat",
+				batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
+				batchExportIncludeTimestamps: true,
+				batchExportIncludeTokenStats: false,
+				batchExportIncludeSubagents: options.includeSubagents,
+				batchExportAsZip: false,
+				singleExportIncludeTimestamps: true,
+				singleExportIncludeTokenStats: false,
+				autoUpdateMode: "auto",
+			});
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(
+						SettingsProvider,
+						null,
+						React.createElement(BatchExportDialog, {
+							open: true,
+							sessionKeys: options.sessionKeys,
+							defaultDetailLevel: "chat",
+							onOpenChange: () => {},
+						}),
+					),
+				),
+			);
+			await sleep(60);
+
+			const startBtn = Array.from(
+				document.body.querySelectorAll("button"),
+			).find((btn) =>
+				btn.textContent?.includes(
+					`Export ${options.sessionKeys.length} session`,
+				),
+			);
+			expect(startBtn).toBeDefined();
+			click(startBtn);
+			await sleep(60);
+			return document.body.textContent ?? "";
+		};
+
+		const withSubagentFiles = await renderDialog({
+			includeSubagents: true,
+			sessionKeys: ["claude:s1", "claude:s2"],
+			filesWritten: 5,
+		});
+		expect(withSubagentFiles).toContain(
+			"Exported 5 files, including subagents",
+		);
+		expect(withSubagentFiles).not.toContain("Exported 5 sessions");
+
+		root.unmount();
+		await sleep(10);
+		document.body.innerHTML = "";
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = ReactDOM.createRoot(container);
+
+		const withSubagentsEnabledNoExtras = await renderDialog({
+			includeSubagents: true,
+			sessionKeys: ["claude:s1", "claude:s2"],
+			filesWritten: 2,
+		});
+		expect(withSubagentsEnabledNoExtras).toContain("Exported 2 files");
+		expect(withSubagentsEnabledNoExtras).not.toContain("Exported 2 sessions");
+
+		root.unmount();
+		await sleep(10);
+		document.body.innerHTML = "";
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = ReactDOM.createRoot(container);
+
+		const withoutSubagents = await renderDialog({
+			includeSubagents: false,
+			sessionKeys: ["claude:s1", "claude:s2"],
+			filesWritten: 2,
+		});
+		expect(withoutSubagents).toContain("Exported 2 sessions");
 	});
 });

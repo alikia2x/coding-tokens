@@ -4,12 +4,14 @@ import {
 	copyFileSync,
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { handleApi } from "../../server/api";
 import { renderBatchSessionEntries } from "../../server/data/session-export";
 import { DataStore, store } from "../../server/data/store";
@@ -139,6 +141,198 @@ describe("Server REST API Integration Suite", () => {
 			}),
 		];
 		writeFileSync(sampleSessionFile, lines.join("\n"), "utf8");
+
+		// Seed a parent session with nested subagents and a sibling review session
+		const writeCodexRollout = (
+			filename: string,
+			rows: Record<string, unknown>[],
+		) => {
+			writeFileSync(
+				path.join(codexSessionsDir, filename),
+				rows.map((row) => JSON.stringify(row)).join("\n"),
+				"utf8",
+			);
+		};
+		writeCodexRollout("rollout-2026-03-16T10-00-00-codex-parent-sub.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-16T10:00:00.000Z",
+				payload: {
+					id: "codex-parent-sub",
+					timestamp: "2026-03-16T10:00:00.000Z",
+					cwd: "/workspace/sample-project",
+				},
+			},
+			{
+				type: "turn_context",
+				timestamp: "2026-03-16T10:00:00.500Z",
+				payload: { model: "gpt-5" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T10:00:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Parent orchestrator prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T10:00:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Parent orchestrator reply." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-16T10:00:03.000Z",
+				payload: {
+					usage: { input_tokens: 200, output_tokens: 80 },
+				},
+			},
+		]);
+		writeCodexRollout("rollout-2026-03-16T10-01-00-codex-child-sub.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-16T10:01:00.000Z",
+				payload: {
+					id: "codex-child-sub",
+					timestamp: "2026-03-16T10:01:00.000Z",
+					cwd: "/workspace/sample-project",
+					source: {
+						subagent: {
+							thread_spawn: {
+								parent_thread_id: "codex-parent-sub",
+								agent_role: "explorer",
+							},
+						},
+					},
+				},
+			},
+			{
+				type: "turn_context",
+				timestamp: "2026-03-16T10:01:00.500Z",
+				payload: { model: "gpt-5-mini" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T10:01:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Child subagent prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T10:01:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Child subagent reply." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-16T10:01:03.000Z",
+				payload: {
+					usage: { input_tokens: 410, output_tokens: 95 },
+				},
+			},
+		]);
+		writeCodexRollout(
+			"rollout-2026-03-16T10-02-00-codex-grandchild-sub.jsonl",
+			[
+				{
+					type: "session_meta",
+					timestamp: "2026-03-16T10:02:00.000Z",
+					payload: {
+						id: "codex-grandchild-sub",
+						timestamp: "2026-03-16T10:02:00.000Z",
+						cwd: "/workspace/sample-project",
+						source: {
+							subagent: {
+								thread_spawn: {
+									parent_thread_id: "codex-child-sub",
+									agent_role: "worker",
+								},
+							},
+						},
+					},
+				},
+				{
+					type: "turn_context",
+					timestamp: "2026-03-16T10:02:00.500Z",
+					payload: { model: "gpt-5-mini" },
+				},
+				{
+					type: "response_item",
+					timestamp: "2026-03-16T10:02:01.000Z",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [{ type: "text", text: "Grandchild subagent prompt." }],
+					},
+				},
+				{
+					type: "response_item",
+					timestamp: "2026-03-16T10:02:02.000Z",
+					payload: {
+						type: "message",
+						role: "assistant",
+						content: [{ type: "text", text: "Grandchild subagent reply." }],
+					},
+				},
+				{
+					type: "token_usage_record",
+					timestamp: "2026-03-16T10:02:03.000Z",
+					payload: {
+						usage: { input_tokens: 120, output_tokens: 45 },
+					},
+				},
+			],
+		);
+		writeCodexRollout("rollout-2026-03-16T10-03-00-codex-review-sub.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-16T10:03:00.000Z",
+				payload: {
+					id: "codex-review-sub",
+					timestamp: "2026-03-16T10:03:00.000Z",
+					cwd: "/workspace/sample-project",
+					parent_thread_id: "codex-parent-sub",
+					source: { subagent: "review" },
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T10:03:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Guardian review prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-16T10:03:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Guardian review reply." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-16T10:03:03.000Z",
+				payload: {
+					usage: { input_tokens: 50, output_tokens: 10 },
+				},
+			},
+		]);
 
 		// Configure store and refresh data
 		store.configure({ dbPath });
@@ -306,6 +500,20 @@ describe("Server REST API Integration Suite", () => {
 			expect(fetched.batchExportIncludeTimestamps).toBe(false);
 			expect(fetched.batchExportIncludeTokenStats).toBe(false);
 			expect(fetched.batchExportAsZip).toBe(true);
+			expect(fetched.batchExportIncludeSubagents).toBe(false);
+			expect(fetched.singleExportIncludeSubagents).toBe(false);
+
+			const subPutRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: {
+					batchExportIncludeSubagents: true,
+					singleExportIncludeSubagents: true,
+				},
+			});
+			expect(subPutRes.status).toBe(200);
+			const subUpdated = await subPutRes.json();
+			expect(subUpdated.batchExportIncludeSubagents).toBe(true);
+			expect(subUpdated.singleExportIncludeSubagents).toBe(true);
 		});
 
 		test("API-T1-07b: PUT /api/settings validates and persists autoUpdateMode", async () => {
@@ -497,6 +705,200 @@ describe("Server REST API Integration Suite", () => {
 			const zipBytes = readFileSync(data.zipPath);
 			expect(zipBytes[0]).toBe(0x50); // 'P'
 			expect(zipBytes[1]).toBe(0x4b); // 'K'
+		});
+
+		test("API-T1-16: Single-session export handles 0 vs nested subagents across disk and browser ZIP downloads", async () => {
+			const readZip = (bytes: Uint8Array): Map<string, string> => {
+				const buf = Buffer.from(bytes);
+				const out = new Map<string, string>();
+				let offset = 0;
+				while (
+					offset + 30 <= buf.length &&
+					buf.readUInt32LE(offset) === 0x04034b50
+				) {
+					const method = buf.readUInt16LE(offset + 8);
+					const compressedSize = buf.readUInt32LE(offset + 18);
+					const nameLen = buf.readUInt16LE(offset + 26);
+					const extraLen = buf.readUInt16LE(offset + 28);
+					const nameStart = offset + 30;
+					const dataStart = nameStart + nameLen + extraLen;
+					const name = buf
+						.subarray(nameStart, nameStart + nameLen)
+						.toString("utf8");
+					const payload = buf.subarray(dataStart, dataStart + compressedSize);
+					out.set(
+						name,
+						method === 8
+							? inflateRawSync(payload).toString("utf8")
+							: payload.toString("utf8"),
+					);
+					offset = dataStart + compressedSize;
+				}
+				return out;
+			};
+
+			// 0 subagents: includeSubagents=true still downloads plain .md
+			const zeroDownloadRes = await dispatchApi(
+				"/api/sessions/codex/codex-sess-1/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeSubagents: true,
+						download: true,
+					},
+				},
+			);
+			expect(zeroDownloadRes.status).toBe(200);
+			expect(zeroDownloadRes.headers.get("Content-Type")).toContain(
+				"text/markdown",
+			);
+			expect(zeroDownloadRes.headers.get("Content-Disposition")).toContain(
+				'.md"',
+			);
+
+			// Default includeSubagents (false) on parent exports only parent
+			const defaultDiskDir = path.join(suiteTmp, "single-default-disk");
+			const defaultDiskRes = await dispatchApi(
+				"/api/sessions/codex/codex-parent-sub/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						directory: defaultDiskDir,
+					},
+				},
+			);
+			expect(defaultDiskRes.status).toBe(200);
+			const defaultDisk = await defaultDiskRes.json();
+			expect(defaultDisk.filesWritten).toBe(1);
+			expect(defaultDisk.subagentCount).toBe(0);
+			expect(existsSync(path.join(defaultDiskDir, "subagents"))).toBe(false);
+
+			// includeSubagents=true on disk exports parent + nested subagents inside <parent-slug>/, excluding review
+			const subDiskDir = path.join(suiteTmp, "single-subagents-disk");
+			const subDiskRes = await dispatchApi(
+				"/api/sessions/codex/codex-parent-sub/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeTimestamps: false,
+						includeTokenStats: true,
+						includeSubagents: true,
+						directory: subDiskDir,
+					},
+				},
+			);
+			expect(subDiskRes.status).toBe(200);
+			const subDisk = await subDiskRes.json();
+			expect(subDisk.filesWritten).toBe(3);
+			expect(subDisk.subagentCount).toBe(2);
+			expect(existsSync(path.join(subDiskDir, "subagents"))).toBe(false);
+			const bundleDir = path.dirname(subDisk.path);
+			expect(path.dirname(bundleDir)).toBe(subDiskDir);
+			expect(path.basename(bundleDir)).toBe(path.basename(subDisk.path, ".md"));
+			const parentContent = readFileSync(subDisk.path, "utf8");
+			expect(parentContent).toContain("Parent orchestrator reply.");
+			expect(parentContent).not.toContain("Child subagent reply.");
+			expect(parentContent).not.toContain("Grandchild subagent reply.");
+
+			const subDir = path.join(bundleDir, "subagents");
+			expect(existsSync(subDir)).toBe(true);
+			const subFiles = readdirSync(subDir);
+			expect(subFiles.length).toBe(2);
+			const combinedSubText = subFiles
+				.map((file) => readFileSync(path.join(subDir, file), "utf8"))
+				.join("\n---\n");
+			expect(combinedSubText).toContain("Child subagent reply.");
+			expect(combinedSubText).toContain("Grandchild subagent reply.");
+			expect(combinedSubText).toContain("410 input, 95 output");
+			expect(combinedSubText).toContain("120 input, 45 output");
+			expect(combinedSubText).not.toContain("Guardian review reply.");
+
+			// Exporting again to the same directory deduplicates the bundle folder cleanly
+			const subDiskRes2 = await dispatchApi(
+				"/api/sessions/codex/codex-parent-sub/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeSubagents: true,
+						directory: subDiskDir,
+					},
+				},
+			);
+			expect(subDiskRes2.status).toBe(200);
+			const subDisk2 = await subDiskRes2.json();
+			expect(path.dirname(subDisk2.path)).toBe(`${bundleDir}-2`);
+			expect(existsSync(path.join(`${bundleDir}-2`, "subagents"))).toBe(true);
+
+			// includeSubagents=true + download=true returns ZIP containing parent .md and subagents/*.md
+			const zipDownloadRes = await dispatchApi(
+				"/api/sessions/codex/codex-parent-sub/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeTimestamps: false,
+						includeTokenStats: true,
+						includeSubagents: true,
+						download: true,
+					},
+				},
+			);
+			expect(zipDownloadRes.status).toBe(200);
+			expect(zipDownloadRes.headers.get("Content-Type")).toContain(
+				"application/zip",
+			);
+			expect(zipDownloadRes.headers.get("Content-Disposition")).toContain(
+				'.zip"',
+			);
+			const zipEntries = readZip(
+				new Uint8Array(await zipDownloadRes.arrayBuffer()),
+			);
+			expect(zipEntries.size).toBe(3);
+			const entryNames = [...zipEntries.keys()];
+			expect(entryNames.filter((n) => n.startsWith("subagents/")).length).toBe(
+				2,
+			);
+			expect(entryNames.filter((n) => !n.includes("/")).length).toBe(1);
+			expect([...zipEntries.values()].join("\n")).not.toContain(
+				"Guardian review",
+			);
+		});
+
+		test("API-T1-17: Batch export expands, deduplicates, and groups subagents under parent directory", async () => {
+			const batchSubDir = path.join(suiteTmp, "batch-subagents-grouped");
+			const res = await dispatchApi("/api/sessions/export", {
+				method: "POST",
+				body: {
+					keys: ["codex:codex-child-sub", "codex:codex-parent-sub"],
+					level: "chat",
+					includeTimestamps: false,
+					includeTokenStats: true,
+					includeSubagents: true,
+					organization: "harness",
+					directory: batchSubDir,
+				},
+			});
+			expect(res.status).toBe(200);
+			const data = await res.json();
+			expect(data.filesWritten).toBe(3);
+			expect(data.skippedCount).toBe(0);
+
+			const harnessFiles = readdirSync(path.join(data.outputPath, "codex"));
+			expect(harnessFiles.filter((f) => f.endsWith(".md")).length).toBe(1);
+			const groupedSubDir = path.join(data.outputPath, "codex", "subagents");
+			expect(existsSync(groupedSubDir)).toBe(true);
+			const subFiles = readdirSync(groupedSubDir);
+			expect(subFiles.length).toBe(2);
+			const subContents = subFiles
+				.map((f) => readFileSync(path.join(groupedSubDir, f), "utf8"))
+				.join("\n");
+			expect(subContents).toContain("Child subagent reply.");
+			expect(subContents).toContain("Grandchild subagent reply.");
+			expect(subContents).not.toContain("Guardian review");
 		});
 	});
 

@@ -392,6 +392,13 @@ export const de: Record<TranslationKey, string> = {
 		"{{formatted}} passende Sitzungen werden als Markdown-Dateien exportiert.",
 	"sessions.exportIncludeTimestamps": "Zeitstempel einschließen",
 	"sessions.exportIncludeTokenStats": "Token-Statistiken einschließen",
+	"sessions.exportIncludeSubagents": "Subagenten einschließen",
+	"sessions.exportFilesWithSubagents":
+		"{{formatted}} Dateien exportiert, einschließlich {{subagents}}",
+	"sessions.exportFilesWithSubagents_one":
+		"{{formatted}} Datei exportiert, einschließlich {{subagents}}",
+	"sessions.exportFilesWithSubagents_other":
+		"{{formatted}} Dateien exportiert, einschließlich {{subagents}}",
 	"sessions.exportAsZip": "Als ZIP exportieren",
 	"sessions.exportOrganization": "Ordnerstruktur",
 	"sessions.exportOrgFlat": "Flach (keine Unterordner)",
@@ -409,6 +416,15 @@ export const de: Record<TranslationKey, string> = {
 	"sessions.exportSuccessCount": "{{formatted}} Sitzungen exportiert",
 	"sessions.exportSuccessCount_one": "{{formatted}} Sitzung exportiert",
 	"sessions.exportSuccessCount_other": "{{formatted}} Sitzungen exportiert",
+	"sessions.exportSuccessFiles": "{{formatted}} Dateien exportiert",
+	"sessions.exportSuccessFiles_one": "{{formatted}} Datei exportiert",
+	"sessions.exportSuccessFiles_other": "{{formatted}} Dateien exportiert",
+	"sessions.exportSuccessFilesWithSubagents":
+		"{{formatted}} Dateien exportiert, einschließlich Subagenten",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"{{formatted}} Datei exportiert, einschließlich Subagenten",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"{{formatted}} Dateien exportiert, einschließlich Subagenten",
 	"sessions.group": "Gruppieren",
 	"sessions.groupByProject": "Nach Projekt gruppieren",
 	"sessions.internal": "Interne",
@@ -685,6 +701,11 @@ export const de: Record<TranslationKey, string> = {
 	"quotas.refreshAction": "Aktualisieren",
 	"quotas.refreshProvider": "Kontingent aktualisieren",
 	"quotas.importCodexBar": "Kontingentverlauf aus CodexBar importieren",
+	"quotas.importingCodexBar": "Wird importiert…",
+	"quotas.clearingCodexBar": "Wird gelöscht…",
+	"quotas.codexBarImportedSummary":
+		"{{points}} Einträge aus {{providers}} Tools importiert",
+	"quotas.codexBarCleared": "{{count}} Einträge gelöscht",
 	"quotas.imported": "{{count}} neue Einträge",
 	"quotas.importUpToDate": "Bereits auf dem neuesten Stand",
 	"quotas.value.title": "Kontingent-Multiplikator und Tarifwert",
@@ -738,6 +759,11 @@ export const de: Record<TranslationKey, string> = {
 		"Mindestens zwei beobachtete Reset-Zyklen werden für den Verlauf benötigt.",
 	"quotas.importFailed":
 		"Lokaler CodexBar-Verlauf konnte nicht importiert werden",
+	"quotas.clearCodexBarFailed":
+		"Importierter CodexBar-Verlauf konnte nicht gelöscht werden",
+	"quotas.codexBarStatusFailed":
+		"CodexBar-Importstatus konnte nicht geladen werden",
+	"quotas.confirmClearCodexBar": "Löschen bestätigen",
 	"quotas.configureProviders": "Konfigurieren",
 	"quotas.configureProvider": "Tool konfigurieren",
 	"quotas.configureAction": "Konfigurieren",

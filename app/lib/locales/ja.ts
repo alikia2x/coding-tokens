@@ -387,6 +387,13 @@ export const ja: Record<TranslationKey, string> = {
 		"現在の条件に一致する {{formatted}} 件のセッションを Markdown ファイルとして書き出します。",
 	"sessions.exportIncludeTimestamps": "タイムスタンプを含める",
 	"sessions.exportIncludeTokenStats": "トークン統計を含める",
+	"sessions.exportIncludeSubagents": "サブエージェントを含める",
+	"sessions.exportFilesWithSubagents":
+		"{{subagents}}を含めて {{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportFilesWithSubagents_one":
+		"{{subagents}}を含めて {{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportFilesWithSubagents_other":
+		"{{subagents}}を含めて {{formatted}} 件のファイルをエクスポートしました",
 	"sessions.exportAsZip": "ZIP としてエクスポート",
 	"sessions.exportOrganization": "フォルダ構成",
 	"sessions.exportOrgFlat": "フラット（サブフォルダなし）",
@@ -407,6 +414,18 @@ export const ja: Record<TranslationKey, string> = {
 		"{{formatted}} 件のセッションをエクスポートしました",
 	"sessions.exportSuccessCount_other":
 		"{{formatted}} 件のセッションをエクスポートしました",
+	"sessions.exportSuccessFiles":
+		"{{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportSuccessFiles_one":
+		"{{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportSuccessFiles_other":
+		"{{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportSuccessFilesWithSubagents":
+		"サブエージェントを含めて {{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"サブエージェントを含めて {{formatted}} 件のファイルをエクスポートしました",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"サブエージェントを含めて {{formatted}} 件のファイルをエクスポートしました",
 	"sessions.group": "グループ化",
 	"sessions.groupByProject": "プロジェクト別にグループ化",
 	"sessions.internal": "内部セッション",
@@ -682,6 +701,11 @@ export const ja: Record<TranslationKey, string> = {
 	"quotas.refreshAction": "更新",
 	"quotas.refreshProvider": "クォータを更新",
 	"quotas.importCodexBar": "CodexBar から利用枠の履歴を読み込む",
+	"quotas.importingCodexBar": "読み込み中…",
+	"quotas.clearingCodexBar": "消去中…",
+	"quotas.codexBarImportedSummary":
+		"{{providers}} ツールから {{points}} 件読み込み済み",
+	"quotas.codexBarCleared": "{{count}} 件の記録を消去しました",
 	"quotas.imported": "{{count}} 件追加しました",
 	"quotas.importUpToDate": "すでに最新です",
 	"quotas.value.title": "クォータ倍率とプラン価値",
@@ -734,6 +758,11 @@ export const ja: Record<TranslationKey, string> = {
 	"quotas.value.historyPending":
 		"推移グラフを表示するには2つ以上のリセットサイクル観測が必要です。",
 	"quotas.importFailed": "この端末の CodexBar 履歴を読み込めませんでした",
+	"quotas.clearCodexBarFailed":
+		"読み込んだ CodexBar 履歴を消去できませんでした",
+	"quotas.codexBarStatusFailed":
+		"CodexBar の読み込み状態を取得できませんでした",
+	"quotas.confirmClearCodexBar": "消去を確認",
 	"quotas.configureProviders": "設定",
 	"quotas.configureProvider": "ツール設定",
 	"quotas.configureAction": "設定",

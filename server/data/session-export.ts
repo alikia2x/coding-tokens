@@ -6,14 +6,22 @@ import type {
 	BatchExportOrganization,
 	BatchSessionExportResult,
 	SessionDetailLevel,
+	SessionExportResult,
 } from "@shared/types";
 import { createZipArchive, renderSessionMarkdown } from "../../src/exporter";
 import { defaultPlatformPathService } from "../../src/platform/paths";
-import { loadSessionTranscript } from "./session-detail";
 import {
+	loadSessionTranscript,
+	loadSessionTranscriptsBatch,
+} from "./session-detail";
+import {
+	collectDescendantSubagentKeys,
+	computeExportRelativePath,
 	type ExportWorkerEvent,
 	type ExportWorkerItem,
 	type ExportWorkerRequest,
+	groupSubagentRelativePath,
+	planBatchExportKeys,
 	resolveExportTitle,
 	safeFilename,
 	uniqueRelativePath,
@@ -21,10 +29,12 @@ import {
 import { store } from "./store";
 import { resolveWorkerCommand } from "./worker-command";
 
-export interface SessionExportResult {
-	path: string;
+export type { SessionExportResult };
+
+export interface RenderedSingleSessionExport {
 	filename: string;
-	bytes: number;
+	markdown: string;
+	subagents: Array<{ filename: string; markdown: string }>;
 }
 
 const WORKER_STALL_TIMEOUT_MS = 45_000;
@@ -68,27 +78,79 @@ export async function renderSingleSessionExport(
 	options?: {
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
+		includeSubagents?: boolean;
 	},
-): Promise<{ filename: string; markdown: string }> {
+): Promise<RenderedSingleSessionExport> {
 	const loaded = await loadSessionTranscript(key);
 	if (!loaded.ok)
 		throw new Error(loaded.warnings.at(-1) ?? "Session could not be loaded");
-	const { meta, session } = loaded.value;
+	const { meta, records, session } = loaded.value;
+	session.usageRecords = records;
+	session.isSubagent = session.isSubagent || meta.isSubagent;
+	session.isReview = session.isReview || meta.isReview;
+	session.parentSessionId ??= meta.parentSessionId ?? null;
 	session.title = resolveExportTitle(
 		meta.title,
 		session.title,
 		session.harness,
 	);
+	const includeTimestamps = options?.includeTimestamps ?? true;
+	const includeTokenStats = options?.includeTokenStats ?? false;
 	const markdown = renderSessionMarkdown(session, {
 		detail,
-		includeTimestamps: options?.includeTimestamps ?? true,
-		includeTokenStats: options?.includeTokenStats ?? false,
+		includeTimestamps,
+		includeTokenStats,
 	});
 	if (!markdown) throw new Error("No messages at this detail level");
 	const base = `${safeFilename(session.title ?? session.sessionId)}-${safeFilename(
 		session.sessionId,
 	).slice(-8)}`;
-	return { filename: `${base}.md`, markdown };
+	const filename = `${base}.md`;
+	const subagents: Array<{ filename: string; markdown: string }> = [];
+
+	if (options?.includeSubagents) {
+		const descendantKeys = collectDescendantSubagentKeys(
+			key,
+			store.catalogEntries(),
+		);
+		if (descendantKeys.length > 0) {
+			const loadedSubs = await loadSessionTranscriptsBatch(descendantKeys);
+			const usedNames = new Set<string>();
+			for (const subKey of descendantKeys) {
+				const subLoaded = loadedSubs.get(subKey);
+				if (!subLoaded?.ok) continue;
+				const {
+					meta: subMeta,
+					records: subRecords,
+					session: subSession,
+				} = subLoaded.value;
+				subSession.usageRecords = subRecords;
+				subSession.isSubagent = subSession.isSubagent || subMeta.isSubagent;
+				subSession.isReview = subSession.isReview || subMeta.isReview;
+				subSession.parentSessionId ??= subMeta.parentSessionId ?? null;
+				subSession.title = resolveExportTitle(
+					subMeta.title,
+					subSession.title,
+					subSession.harness,
+				);
+				const subMarkdown = renderSessionMarkdown(subSession, {
+					detail,
+					includeTimestamps,
+					includeTokenStats,
+				});
+				if (!subMarkdown) continue;
+				const subBase = `${safeFilename(subSession.title ?? subSession.sessionId)}-${safeFilename(
+					subSession.sessionId,
+				).slice(-8)}`;
+				subagents.push({
+					filename: uniqueRelativePath(usedNames, `${subBase}.md`),
+					markdown: subMarkdown,
+				});
+			}
+		}
+	}
+
+	return { filename, markdown, subagents };
 }
 
 export async function exportSessionMarkdown(
@@ -98,9 +160,10 @@ export async function exportSessionMarkdown(
 	options?: {
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
+		includeSubagents?: boolean;
 	},
 ): Promise<SessionExportResult> {
-	const { filename, markdown } = await renderSingleSessionExport(
+	const { filename, markdown, subagents } = await renderSingleSessionExport(
 		key,
 		detail,
 		options,
@@ -110,12 +173,43 @@ export async function exportSessionMarkdown(
 		? defaultPlatformPathService.normalize(directory)
 		: path.join(defaultPlatformPathService.getHomeDir(), "Downloads");
 	mkdirSync(targetDirectory, { recursive: true });
+
+	if (subagents.length > 0) {
+		const bundleDir = uniqueFolderPath(targetDirectory, base);
+		mkdirSync(bundleDir, { recursive: true });
+		const destination = uniquePath(bundleDir, base);
+		writeFileSync(destination, markdown, "utf8");
+		let totalBytes = Buffer.byteLength(markdown, "utf8");
+		let subagentCount = 0;
+
+		const subagentsDir = path.join(bundleDir, "subagents");
+		mkdirSync(subagentsDir, { recursive: true });
+		for (const sub of subagents) {
+			const subBase = sub.filename.replace(/\.md$/u, "");
+			const subDest = uniquePath(subagentsDir, subBase);
+			writeFileSync(subDest, sub.markdown, "utf8");
+			totalBytes += Buffer.byteLength(sub.markdown, "utf8");
+			subagentCount += 1;
+		}
+
+		return {
+			path: destination,
+			filename: path.basename(destination),
+			bytes: totalBytes,
+			filesWritten: 1 + subagentCount,
+			subagentCount,
+		};
+	}
+
 	const destination = uniquePath(targetDirectory, base);
 	writeFileSync(destination, markdown, "utf8");
+
 	return {
 		path: destination,
 		filename: path.basename(destination),
 		bytes: Buffer.byteLength(markdown, "utf8"),
+		filesWritten: 1,
+		subagentCount: 0,
 	};
 }
 
@@ -363,6 +457,7 @@ export async function renderBatchSessionEntries(options: {
 	detail: SessionDetailLevel;
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	includeSubagents?: boolean;
 	organization?: BatchExportOrganization;
 	pathTemplate?: string;
 	signal?: AbortSignal;
@@ -372,10 +467,10 @@ export async function renderBatchSessionEntries(options: {
 	total: number;
 	warnings: string[];
 }> {
-	const uniqueKeys = [
+	const initialKeys = [
 		...new Set(options.keys.map((key) => key.trim()).filter(Boolean)),
 	];
-	if (uniqueKeys.length === 0) {
+	if (initialKeys.length === 0) {
 		throw new Error("At least one session key is required");
 	}
 	if (options.signal?.aborted) {
@@ -386,23 +481,31 @@ export async function renderBatchSessionEntries(options: {
 	const organization = options.organization ?? "flat";
 	const includeTimestamps = options.includeTimestamps ?? true;
 	const includeTokenStats = options.includeTokenStats ?? false;
-	const total = uniqueKeys.length;
+	const plan = planBatchExportKeys(
+		initialKeys,
+		store.catalogEntries(),
+		options.includeSubagents === true,
+	);
+	const total = plan.length;
 
 	const workerItems: ExportWorkerItem[] = [];
 	const rendered = new Map<string, { rawRelative: string; content: string }>();
 	const warningsByKey = new Map<string, string>();
 	let completed = 0;
 
-	for (const key of uniqueKeys) {
-		const entry = store.sessionEntry(key);
+	for (const planItem of plan) {
+		const entry = store.sessionEntry(planItem.key);
 		if (!entry) {
-			warningsByKey.set(key, `${key}: Session could not be loaded`);
+			warningsByKey.set(
+				planItem.key,
+				`${planItem.key}: Session could not be loaded`,
+			);
 			completed += 1;
 			options.onProgress?.({ completed, total });
 			continue;
 		}
 		const meta = store.ensureSessionSource(entry);
-		workerItems.push({ key, meta, records: entry.records });
+		workerItems.push({ key: planItem.key, meta, records: entry.records });
 	}
 
 	if (workerItems.length > 0) {
@@ -457,18 +560,46 @@ export async function renderBatchSessionEntries(options: {
 
 	const entries: Array<{ name: string; content: string }> = [];
 	const usedPaths = new Set<string>();
+	const rootDirByKey = new Map<string, string>();
 	const warnings: string[] = [];
 
-	for (const key of uniqueKeys) {
-		const warn = warningsByKey.get(key);
+	for (const planItem of plan) {
+		const warn = warningsByKey.get(planItem.key);
 		if (warn) warnings.push(warn);
-		const item = rendered.get(key);
-		if (item) {
-			entries.push({
-				name: uniqueRelativePath(usedPaths, item.rawRelative),
-				content: item.content,
-			});
+		const item = rendered.get(planItem.key);
+		if (!item) continue;
+
+		let rawRelative = item.rawRelative;
+		if (planItem.parentRootKey !== null) {
+			let parentDir = rootDirByKey.get(planItem.parentRootKey);
+			if (parentDir === undefined) {
+				const parentEntry = store.sessionEntry(planItem.parentRootKey);
+				if (parentEntry) {
+					const parentRelative = computeExportRelativePath(
+						parentEntry.meta,
+						parentEntry.records,
+						{
+							organization,
+							pathTemplate: options.pathTemplate,
+						},
+					);
+					parentDir = path.posix.dirname(parentRelative);
+				} else {
+					parentDir = ".";
+				}
+				rootDirByKey.set(planItem.parentRootKey, parentDir);
+			}
+			rawRelative = groupSubagentRelativePath(parentDir, item.rawRelative);
 		}
+
+		const finalPath = uniqueRelativePath(usedPaths, rawRelative);
+		if (planItem.parentRootKey === null) {
+			rootDirByKey.set(planItem.key, path.posix.dirname(finalPath));
+		}
+		entries.push({
+			name: finalPath,
+			content: item.content,
+		});
 	}
 
 	return { entries, total, warnings };
@@ -479,6 +610,7 @@ export async function buildSessionsBatchZip(options: {
 	detail: SessionDetailLevel;
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	includeSubagents?: boolean;
 	organization?: BatchExportOrganization;
 	pathTemplate?: string;
 	signal?: AbortSignal;
@@ -507,6 +639,7 @@ export async function exportSessionsBatchMarkdown(options: {
 	detail: SessionDetailLevel;
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	includeSubagents?: boolean;
 	directory?: string;
 	asZip?: boolean;
 	organization?: BatchExportOrganization;

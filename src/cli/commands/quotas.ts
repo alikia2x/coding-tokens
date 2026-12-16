@@ -8,7 +8,10 @@ import {
 	type QuotaProviderValueReport,
 	type QuotaWindow,
 } from "@shared/types";
-import { CodexBarNotFoundError } from "../../../server/data/codexbar";
+import {
+	CodexBarImportError,
+	CodexBarNotFoundError,
+} from "../../../server/data/codexbar";
 import { resolveDatabasePath } from "../../../server/data/database";
 import { store } from "../../../server/data/store";
 import { defaultPlatformPathService } from "../../platform/paths";
@@ -142,9 +145,11 @@ Examples:
 function printQuotasImportHelp(): void {
 	console.log(`Usage: ${CLI_NAME} quotas import-codexbar [options]
 
-Import local macOS CodexBar quota history into coding-tokens offline.
+Import, inspect, or clear local macOS CodexBar quota history offline.
 
 Options:
+  --status               Show imported CodexBar history status without modifying data
+  --clear                Remove imported CodexBar history and derived capacity observations
   -f, --format <fmt>     Output format: table or json (default: table)
   --db <path>            Override local SQLite database path
   --no-color             Disable colored terminal output
@@ -153,7 +158,8 @@ Options:
 
 Examples:
   ${CLI_NAME} quotas import-codexbar
-  ${CLI_NAME} quotas import-codexbar --format json`);
+  ${CLI_NAME} quotas import-codexbar --status --format json
+  ${CLI_NAME} quotas import-codexbar --clear`);
 }
 
 function formatWindowCell(win: QuotaWindow | undefined): string {
@@ -540,6 +546,8 @@ async function runQuotasImportCodexBarCommand(args: string[]): Promise<void> {
 			args,
 			allowPositionals: false,
 			options: {
+				status: { type: "boolean" },
+				clear: { type: "boolean" },
 				format: { type: "string", short: "f" },
 				db: { type: "string" },
 				"no-color": { type: "boolean" },
@@ -561,6 +569,12 @@ async function runQuotasImportCodexBarCommand(args: string[]): Promise<void> {
 		return;
 	}
 
+	if (values.status && values.clear) {
+		throw new CliUsageError("--status cannot be combined with --clear", {
+			hint: `Run "${CLI_NAME} quotas import-codexbar --help" for valid options`,
+		});
+	}
+
 	const format = (values.format as string | undefined) ?? "table";
 	if (format !== "table" && format !== "json") {
 		throw new CliUsageError("--format accepts table or json");
@@ -577,6 +591,86 @@ async function runQuotasImportCodexBarCommand(args: string[]): Promise<void> {
 			skipAutoPricingRefresh: true,
 			skipAutoQuotaRefresh: true,
 		});
+
+		if (values.status) {
+			const status = store.codexBarImportStatus();
+			if (format === "json") {
+				console.log(JSON.stringify(status, null, 2));
+				return;
+			}
+			const providersCell =
+				status.providers.length > 0
+					? `${formatNumber(status.providerCount)} (${status.providers.join(", ")})`
+					: "0";
+			console.log(
+				renderTable({
+					columns: [
+						{ key: "metric", header: "CodexBar History", minWidth: 18 },
+						{ key: "value", header: "Value", align: "right", minWidth: 12 },
+					],
+					rows: [
+						{
+							metric: "Imported points",
+							value: formatNumber(status.totalPoints),
+						},
+						{ metric: "Providers", value: providersCell },
+						{
+							metric: "Earliest point",
+							value:
+								status.earliestAt !== null
+									? new Date(status.earliestAt).toISOString()
+									: "-",
+						},
+						{
+							metric: "Latest point",
+							value:
+								status.latestAt !== null
+									? new Date(status.latestAt).toISOString()
+									: "-",
+						},
+						{
+							metric: "Last imported",
+							value:
+								status.importedAt !== null
+									? formatRelativeTime(status.importedAt)
+									: "-",
+						},
+						{ metric: "Logic version", value: String(status.logicVersion) },
+					],
+					style,
+				}),
+			);
+			return;
+		}
+
+		if (values.clear) {
+			const cleared = store.clearCodexBarHistory();
+			if (format === "json") {
+				console.log(JSON.stringify(cleared, null, 2));
+				return;
+			}
+			console.log(
+				renderTable({
+					columns: [
+						{ key: "metric", header: "CodexBar Clear", minWidth: 18 },
+						{ key: "value", header: "Count", align: "right", minWidth: 8 },
+					],
+					rows: [
+						{
+							metric: "Deleted points",
+							value: formatNumber(cleared.deletedPoints),
+						},
+						{
+							metric: "Cleared providers",
+							value: formatNumber(cleared.clearedProviders),
+						},
+					],
+					style,
+				}),
+			);
+			return;
+		}
+
 		const counts = store.importCodexBarHistory();
 		if (format === "json") {
 			console.log(JSON.stringify(counts, null, 2));
@@ -601,6 +695,12 @@ async function runQuotasImportCodexBarCommand(args: string[]): Promise<void> {
 			throw new CliUsageError(error.message, {
 				code: "codexbar_not_found",
 				hint: "Verify CodexBar quota history exists under ~/Library/Application Support",
+			});
+		}
+		if (error instanceof CodexBarImportError) {
+			throw new CliUsageError(error.message, {
+				code: "codexbar_corrupt",
+				hint: "Check CodexBar history file permissions and JSON formatting under ~/Library/Application Support",
 			});
 		}
 		throw error;

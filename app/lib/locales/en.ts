@@ -385,6 +385,13 @@ export const en = {
 		"{{formatted}} matching sessions will be exported as Markdown files.",
 	"sessions.exportIncludeTimestamps": "Include timestamps",
 	"sessions.exportIncludeTokenStats": "Include token statistics",
+	"sessions.exportIncludeSubagents": "Include subagents",
+	"sessions.exportFilesWithSubagents":
+		"Exported {{formatted}} files, including {{subagents}}",
+	"sessions.exportFilesWithSubagents_one":
+		"Exported {{formatted}} file, including {{subagents}}",
+	"sessions.exportFilesWithSubagents_other":
+		"Exported {{formatted}} files, including {{subagents}}",
 	"sessions.exportAsZip": "Export as ZIP",
 	"sessions.exportOrganization": "Organization",
 	"sessions.exportOrgFlat": "Flat (no subfolders)",
@@ -402,6 +409,15 @@ export const en = {
 	"sessions.exportSuccessCount": "Exported {{formatted}} sessions",
 	"sessions.exportSuccessCount_one": "Exported {{formatted}} session",
 	"sessions.exportSuccessCount_other": "Exported {{formatted}} sessions",
+	"sessions.exportSuccessFiles": "Exported {{formatted}} files",
+	"sessions.exportSuccessFiles_one": "Exported {{formatted}} file",
+	"sessions.exportSuccessFiles_other": "Exported {{formatted}} files",
+	"sessions.exportSuccessFilesWithSubagents":
+		"Exported {{formatted}} files, including subagents",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"Exported {{formatted}} file, including subagents",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"Exported {{formatted}} files, including subagents",
 	"sessions.group": "Group",
 	"sessions.groupByProject": "Group by project",
 	"sessions.internal": "Internal",
@@ -675,6 +691,11 @@ export const en = {
 	"quotas.refreshAction": "Refresh",
 	"quotas.refreshProvider": "Refresh quota",
 	"quotas.importCodexBar": "Import quota history from CodexBar",
+	"quotas.importingCodexBar": "Importing...",
+	"quotas.clearingCodexBar": "Clearing...",
+	"quotas.codexBarImportedSummary":
+		"{{points}} data points imported across {{providers}} tools",
+	"quotas.codexBarCleared": "Cleared {{count}} data points",
 	"quotas.imported": "New data points: {{count}}",
 	"quotas.importUpToDate": "Already up to date",
 	"quotas.value.title": "Quota Multiplier & Plan Value",
@@ -727,6 +748,9 @@ export const en = {
 	"quotas.value.historyPending":
 		"At least two observed reset cycles are needed to plot capacity and multiplier trends over time.",
 	"quotas.importFailed": "Could not import local CodexBar history",
+	"quotas.clearCodexBarFailed": "Could not clear imported CodexBar history",
+	"quotas.codexBarStatusFailed": "Could not load CodexBar import status",
+	"quotas.confirmClearCodexBar": "Confirm clear",
 	"quotas.configureProviders": "Configure",
 	"quotas.configureProvider": "Configure tool",
 	"quotas.configureAction": "Configure",

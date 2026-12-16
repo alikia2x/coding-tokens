@@ -389,6 +389,13 @@ export const fr: Record<TranslationKey, string> = {
 		"{{formatted}} sessions correspondantes seront exportées au format Markdown.",
 	"sessions.exportIncludeTimestamps": "Inclure les horodatages",
 	"sessions.exportIncludeTokenStats": "Inclure les statistiques de jetons",
+	"sessions.exportIncludeSubagents": "Inclure les sous-agents",
+	"sessions.exportFilesWithSubagents":
+		"{{formatted}} fichiers exportés, dont {{subagents}}",
+	"sessions.exportFilesWithSubagents_one":
+		"{{formatted}} fichier exporté, dont {{subagents}}",
+	"sessions.exportFilesWithSubagents_other":
+		"{{formatted}} fichiers exportés, dont {{subagents}}",
 	"sessions.exportAsZip": "Exporter en ZIP",
 	"sessions.exportOrganization": "Organisation",
 	"sessions.exportOrgFlat": "À plat (sans sous-dossiers)",
@@ -406,6 +413,15 @@ export const fr: Record<TranslationKey, string> = {
 	"sessions.exportSuccessCount": "{{formatted}} sessions exportées",
 	"sessions.exportSuccessCount_one": "{{formatted}} session exportée",
 	"sessions.exportSuccessCount_other": "{{formatted}} sessions exportées",
+	"sessions.exportSuccessFiles": "{{formatted}} fichiers exportés",
+	"sessions.exportSuccessFiles_one": "{{formatted}} fichier exporté",
+	"sessions.exportSuccessFiles_other": "{{formatted}} fichiers exportés",
+	"sessions.exportSuccessFilesWithSubagents":
+		"{{formatted}} fichiers exportés, sous-agents inclus",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"{{formatted}} fichier exporté, sous-agents inclus",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"{{formatted}} fichiers exportés, sous-agents inclus",
 	"sessions.group": "Grouper",
 	"sessions.groupByProject": "Grouper par projet",
 	"sessions.internal": "Internes",
@@ -682,6 +698,11 @@ export const fr: Record<TranslationKey, string> = {
 	"quotas.refreshAction": "Actualiser",
 	"quotas.refreshProvider": "Actualiser le quota",
 	"quotas.importCodexBar": "Importer les quotas passés de CodexBar",
+	"quotas.importingCodexBar": "Importation…",
+	"quotas.clearingCodexBar": "Effacement…",
+	"quotas.codexBarImportedSummary":
+		"{{points}} relevés importés sur {{providers}} outils",
+	"quotas.codexBarCleared": "{{count}} relevés effacés",
 	"quotas.imported": "{{count}} nouveaux relevés",
 	"quotas.importUpToDate": "Déjà à jour",
 	"quotas.value.title": "Multiplicateur de quota et valeur du forfait",
@@ -734,6 +755,11 @@ export const fr: Record<TranslationKey, string> = {
 	"quotas.value.historyPending":
 		"Au moins deux cycles de réinitialisation sont nécessaires pour tracer la tendance.",
 	"quotas.importFailed": "Impossible d’importer l’historique local de CodexBar",
+	"quotas.clearCodexBarFailed":
+		"Impossible d’effacer l’historique CodexBar importé",
+	"quotas.codexBarStatusFailed":
+		"Impossible de charger l’état d’importation CodexBar",
+	"quotas.confirmClearCodexBar": "Confirmer l’effacement",
 	"quotas.configureProviders": "Configurer",
 	"quotas.configureProvider": "Configurer l'outil",
 	"quotas.configureAction": "Configurer",

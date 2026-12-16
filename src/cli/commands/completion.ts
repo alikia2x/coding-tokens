@@ -88,6 +88,8 @@ _${CLI_NAME}() {
         '--context[Neighboring items around match]:number:' \\
         '--max-chars[Character budget limit]:number:' \\
         '--monthly-price[Monthly subscription price USD]:price:' \\
+        '--include-subagents[Include descendant subagent sessions in export]' \\
+        '--no-subagents[Omit descendant subagent sessions from export]' \\
         '--no-color[Disable colors]' \\
         '--quiet[Suppress warnings and spinners]' \\
         '--help[Show command help]'
@@ -137,7 +139,7 @@ function bashCompletion(): string {
       ;;
   esac
 
-  COMPREPLY=( $(compgen -W "--harness --provider --refresh --all --project --model --range --date --since --until --format --sort --limit --offset --turns --tail --only --match --context --max-chars --monthly-price --no-color --quiet --help" -- "\${cur}") )
+  COMPREPLY=( $(compgen -W "--harness --provider --refresh --all --project --model --range --date --since --until --format --sort --limit --offset --turns --tail --only --match --context --max-chars --monthly-price --include-subagents --no-subagents --no-color --quiet --help" -- "\${cur}") )
 }
 
 complete -F _coding_tokens_completions ${CLI_NAME}
@@ -165,6 +167,8 @@ function fishCompletion(): string {
 		`complete -c ${CLI_NAME} -l context -d "Neighbor items around match"`,
 		`complete -c ${CLI_NAME} -l max-chars -d "Maximum output characters"`,
 		`complete -c ${CLI_NAME} -l monthly-price -d "Monthly subscription price USD"`,
+		`complete -c ${CLI_NAME} -l include-subagents -d "Include descendant subagent sessions in export"`,
+		`complete -c ${CLI_NAME} -l no-subagents -d "Omit descendant subagent sessions from export"`,
 		`complete -c ${CLI_NAME} -l no-color -d "Disable colored output"`,
 		`complete -c ${CLI_NAME} -s q -l quiet -d "Suppress warnings and spinners"`,
 		`complete -c ${CLI_NAME} -s h -l help -d "Show help"`,

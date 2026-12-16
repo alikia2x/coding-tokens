@@ -386,6 +386,13 @@ export const ko: Record<TranslationKey, string> = {
 		"현재 필터링된 세션 {{formatted}}개를 Markdown 파일로 내보냅니다.",
 	"sessions.exportIncludeTimestamps": "타임스탬프 포함",
 	"sessions.exportIncludeTokenStats": "토큰 통계 포함",
+	"sessions.exportIncludeSubagents": "서브에이전트 포함",
+	"sessions.exportFilesWithSubagents":
+		"{{subagents}} 포함 {{formatted}}개 파일을 내보냈습니다",
+	"sessions.exportFilesWithSubagents_one":
+		"{{subagents}} 포함 {{formatted}}개 파일을 내보냈습니다",
+	"sessions.exportFilesWithSubagents_other":
+		"{{subagents}} 포함 {{formatted}}개 파일을 내보냈습니다",
 	"sessions.exportAsZip": "ZIP으로 내보내기",
 	"sessions.exportOrganization": "폴더 구성",
 	"sessions.exportOrgFlat": "단일 폴더(하위 폴더 없음)",
@@ -403,6 +410,15 @@ export const ko: Record<TranslationKey, string> = {
 	"sessions.exportSuccessCount": "세션 {{formatted}}개를 내보냈습니다",
 	"sessions.exportSuccessCount_one": "세션 {{formatted}}개를 내보냈습니다",
 	"sessions.exportSuccessCount_other": "세션 {{formatted}}개를 내보냈습니다",
+	"sessions.exportSuccessFiles": "파일 {{formatted}}개를 내보냈습니다",
+	"sessions.exportSuccessFiles_one": "파일 {{formatted}}개를 내보냈습니다",
+	"sessions.exportSuccessFiles_other": "파일 {{formatted}}개를 내보냈습니다",
+	"sessions.exportSuccessFilesWithSubagents":
+		"서브에이전트 포함 파일 {{formatted}}개를 내보냈습니다",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"서브에이전트 포함 파일 {{formatted}}개를 내보냈습니다",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"서브에이전트 포함 파일 {{formatted}}개를 내보냈습니다",
 	"sessions.group": "그룹",
 	"sessions.groupByProject": "프로젝트별 그룹화",
 	"sessions.internal": "내부 세션",
@@ -676,6 +692,11 @@ export const ko: Record<TranslationKey, string> = {
 	"quotas.refreshAction": "새로고침",
 	"quotas.refreshProvider": "할당량 새로고침",
 	"quotas.importCodexBar": "CodexBar에서 할당량 기록 가져오기",
+	"quotas.importingCodexBar": "가져오는 중…",
+	"quotas.clearingCodexBar": "지우는 중…",
+	"quotas.codexBarImportedSummary":
+		"{{providers}}개 도구에서 {{points}}개 기록 가져옴",
+	"quotas.codexBarCleared": "{{count}}개 기록을 지웠습니다",
 	"quotas.imported": "{{count}}개 추가됨",
 	"quotas.importUpToDate": "이미 최신 상태입니다",
 	"quotas.value.title": "할당량 배율 및 요금제 가치",
@@ -728,6 +749,9 @@ export const ko: Record<TranslationKey, string> = {
 	"quotas.value.historyPending":
 		"추세를 표시하려면 최소 두 개의 리셋 주기 관측이 필요합니다.",
 	"quotas.importFailed": "로컬 CodexBar 기록을 가져올 수 없습니다",
+	"quotas.clearCodexBarFailed": "가져온 CodexBar 기록을 지울 수 없습니다",
+	"quotas.codexBarStatusFailed": "CodexBar 가져오기 상태를 불러올 수 없습니다",
+	"quotas.confirmClearCodexBar": "지우기 확인",
 	"quotas.configureProviders": "설정",
 	"quotas.configureProvider": "도구 설정",
 	"quotas.configureAction": "설정",

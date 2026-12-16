@@ -384,6 +384,13 @@ export const zhTW: Record<TranslationKey, string> = {
 		"將把目前篩選的 {{formatted}} 條工作階段匯出為 Markdown 檔案。",
 	"sessions.exportIncludeTimestamps": "包含時間戳記",
 	"sessions.exportIncludeTokenStats": "包含 Token 統計",
+	"sessions.exportIncludeSubagents": "包含子代理",
+	"sessions.exportFilesWithSubagents":
+		"已匯出 {{formatted}} 個檔案，包含 {{subagents}}",
+	"sessions.exportFilesWithSubagents_one":
+		"已匯出 {{formatted}} 個檔案，包含 {{subagents}}",
+	"sessions.exportFilesWithSubagents_other":
+		"已匯出 {{formatted}} 個檔案，包含 {{subagents}}",
 	"sessions.exportAsZip": "匯出為 ZIP",
 	"sessions.exportOrganization": "目錄組織",
 	"sessions.exportOrgFlat": "平鋪（不建子目錄）",
@@ -401,6 +408,15 @@ export const zhTW: Record<TranslationKey, string> = {
 	"sessions.exportSuccessCount": "已匯出 {{formatted}} 條工作階段",
 	"sessions.exportSuccessCount_one": "已匯出 {{formatted}} 條工作階段",
 	"sessions.exportSuccessCount_other": "已匯出 {{formatted}} 條工作階段",
+	"sessions.exportSuccessFiles": "已匯出 {{formatted}} 個檔案",
+	"sessions.exportSuccessFiles_one": "已匯出 {{formatted}} 個檔案",
+	"sessions.exportSuccessFiles_other": "已匯出 {{formatted}} 個檔案",
+	"sessions.exportSuccessFilesWithSubagents":
+		"已匯出 {{formatted}} 個檔案，包含子代理",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"已匯出 {{formatted}} 個檔案，包含子代理",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"已匯出 {{formatted}} 個檔案，包含子代理",
 	"sessions.group": "分組",
 	"sessions.groupByProject": "依專案分組",
 	"sessions.internal": "內部工作階段",
@@ -669,6 +685,11 @@ export const zhTW: Record<TranslationKey, string> = {
 	"quotas.refreshAction": "重新整理",
 	"quotas.refreshProvider": "重新整理額度",
 	"quotas.importCodexBar": "從 CodexBar 匯入額度歷史",
+	"quotas.importingCodexBar": "正在匯入…",
+	"quotas.clearingCodexBar": "正在清除…",
+	"quotas.codexBarImportedSummary":
+		"已匯入 {{points}} 筆記錄，涵蓋 {{providers}} 個工具",
+	"quotas.codexBarCleared": "已清除 {{count}} 筆記錄",
 	"quotas.imported": "新增 {{count}} 筆記錄",
 	"quotas.importUpToDate": "已是最新，無需重複匯入",
 	"quotas.value.title": "額度倍率與方案價值",
@@ -722,6 +743,9 @@ export const zhTW: Record<TranslationKey, string> = {
 	"quotas.value.historyPending":
 		"至少需要兩個有效重置週期的觀測樣本，才能繪製容量與倍率變化趨勢。",
 	"quotas.importFailed": "無法匯入本機 CodexBar 歷史記錄",
+	"quotas.clearCodexBarFailed": "無法清除已匯入的 CodexBar 歷史記錄",
+	"quotas.codexBarStatusFailed": "無法載入 CodexBar 匯入狀態",
+	"quotas.confirmClearCodexBar": "確認清除",
 	"quotas.configureProviders": "設定",
 	"quotas.configureProvider": "設定工具",
 	"quotas.configureAction": "設定",

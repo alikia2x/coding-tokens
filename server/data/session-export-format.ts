@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
 	BatchExportOrganization,
 	SessionDetailLevel,
@@ -142,6 +143,175 @@ export function resolveExportTitle(
 	return cleanSessionTitle(raw, harness);
 }
 
+/** Index exportable `isSubagent` (non-`isReview`) children by parent session key. */
+export function buildSubagentChildrenMap(
+	catalog: ReadonlyMap<string, SessionMeta>,
+): Map<string, SessionMeta[]> {
+	const childrenByParent = new Map<string, SessionMeta[]>();
+	for (const candidate of catalog.values()) {
+		if (
+			!candidate.isSubagent ||
+			candidate.isReview ||
+			!candidate.parentSessionId
+		) {
+			continue;
+		}
+		const parentKey = `${candidate.harness}:${candidate.parentSessionId}`;
+		const list = childrenByParent.get(parentKey) ?? [];
+		list.push(candidate);
+		childrenByParent.set(parentKey, list);
+	}
+	for (const list of childrenByParent.values()) {
+		list.sort(
+			(a, b) =>
+				(a.startedAt ?? 0) - (b.startedAt ?? 0) || a.key.localeCompare(b.key),
+		);
+	}
+	return childrenByParent;
+}
+
+/** Recursively collect `isSubagent` (non-`isReview`) descendant keys with cycle guarding. */
+export function collectDescendantSubagentKeys(
+	rootKey: string,
+	catalog: ReadonlyMap<string, SessionMeta>,
+	childrenByParent: ReadonlyMap<
+		string,
+		SessionMeta[]
+	> = buildSubagentChildrenMap(catalog),
+): string[] {
+	const descendants: string[] = [];
+	const visited = new Set<string>([rootKey]);
+	const queue: string[] = [rootKey];
+	while (queue.length > 0) {
+		const currentKey = queue.shift();
+		if (!currentKey) continue;
+		const children = childrenByParent.get(currentKey);
+		if (!children?.length) continue;
+		for (const child of children) {
+			if (visited.has(child.key)) continue;
+			visited.add(child.key);
+			descendants.push(child.key);
+			queue.push(child.key);
+		}
+	}
+	return descendants;
+}
+
+export interface BatchExportPlanItem {
+	key: string;
+	parentRootKey: string | null;
+}
+
+/**
+ * Expand, deduplicate, and assign parent ownership for batch session export keys.
+ * Subagent descendants are grouped under their owning root session in the batch.
+ */
+export function planBatchExportKeys(
+	keys: readonly string[],
+	catalog: ReadonlyMap<string, SessionMeta>,
+	includeSubagents: boolean,
+): BatchExportPlanItem[] {
+	const uniqueKeys = [
+		...new Set(keys.map((key) => key.trim()).filter(Boolean)),
+	];
+	if (!includeSubagents || uniqueKeys.length === 0) {
+		return uniqueKeys.map((key) => ({ key, parentRootKey: null }));
+	}
+
+	const childrenByParent = buildSubagentChildrenMap(catalog);
+	const descendantsByKey = new Map<string, string[]>();
+	const descendantSetByKey = new Map<string, Set<string>>();
+	const keyIndex = new Map<string, number>();
+
+	for (const [idx, key] of uniqueKeys.entries()) {
+		keyIndex.set(key, idx);
+		const desc = collectDescendantSubagentKeys(key, catalog, childrenByParent);
+		descendantsByKey.set(key, desc);
+		descendantSetByKey.set(key, new Set(desc));
+	}
+
+	const rootKeys = uniqueKeys.filter((candidate) => {
+		const candidateDesc = descendantSetByKey.get(candidate);
+		const candidateIdx = keyIndex.get(candidate) ?? 0;
+		return !uniqueKeys.some((other) => {
+			if (other === candidate) return false;
+			const otherDesc = descendantSetByKey.get(other);
+			if (!otherDesc?.has(candidate)) return false;
+			if (candidateDesc?.has(other)) {
+				return (keyIndex.get(other) ?? 0) < candidateIdx;
+			}
+			return true;
+		});
+	});
+
+	const plan: BatchExportPlanItem[] = [];
+	const claimed = new Set<string>();
+
+	for (const rootKey of rootKeys) {
+		if (claimed.has(rootKey)) continue;
+		claimed.add(rootKey);
+		plan.push({ key: rootKey, parentRootKey: null });
+		for (const descKey of descendantsByKey.get(rootKey) ?? []) {
+			if (claimed.has(descKey)) continue;
+			claimed.add(descKey);
+			plan.push({ key: descKey, parentRootKey: rootKey });
+		}
+	}
+
+	return plan;
+}
+
+/** Compute the template-formatted relative `.md` path from session metadata and usage records. */
+export function computeExportRelativePath(
+	meta: SessionMeta,
+	records: readonly UsageRecord[],
+	options: {
+		organization: BatchExportOrganization;
+		pathTemplate?: string;
+		title?: string;
+		startedAt?: number | null;
+	},
+): string {
+	const title =
+		options.title ?? resolveExportTitle(meta.title, undefined, meta.harness);
+	const ts =
+		records.at(-1)?.timestamp ??
+		meta.startedAt ??
+		options.startedAt ??
+		Date.now();
+	const dt = new Date(ts);
+	const pad = (value: number) => String(value).padStart(2, "0");
+	const year = String(dt.getFullYear());
+	const month = pad(dt.getMonth() + 1);
+	const day = pad(dt.getDate());
+	return formatTemplateRelativePath(
+		options.organization,
+		options.pathTemplate,
+		{
+			harness: sanitizeSegment(meta.harness, "harness"),
+			project: sanitizeSegment(exportProjectName(meta.cwd), "unknown-project"),
+			year,
+			month,
+			day,
+			date: `${year}-${month}-${day}`,
+			title: safeFilename(title || meta.sessionId),
+			id: safeFilename(meta.sessionId).slice(-8) || "session",
+		},
+	);
+}
+
+/** Place a descendant subagent `.md` file under `subagents/` next to its parent `.md`. */
+export function groupSubagentRelativePath(
+	parentDir: string,
+	childRawRelative: string,
+): string {
+	const fileName = path.posix.basename(childRawRelative);
+	if (!parentDir || parentDir === ".") {
+		return path.posix.join("subagents", fileName);
+	}
+	return path.posix.join(parentDir, "subagents", fileName);
+}
+
 /** Format a parsed transcript session into a relative export path and markdown body. */
 export function renderExportSessionItem(
 	item: ExportWorkerItem,
@@ -155,6 +325,9 @@ export function renderExportSessionItem(
 	},
 ): { rawRelative: string; content: string | null; currentTitle: string } {
 	session.usageRecords = item.records;
+	session.isSubagent = session.isSubagent || item.meta.isSubagent;
+	session.isReview = session.isReview || item.meta.isReview;
+	session.parentSessionId ??= item.meta.parentSessionId ?? null;
 	session.title = resolveExportTitle(
 		item.meta.title,
 		session.title,
@@ -169,32 +342,11 @@ export function renderExportSessionItem(
 	if (!markdown) {
 		return { rawRelative: "", content: null, currentTitle };
 	}
-	const ts =
-		item.records.at(-1)?.timestamp ??
-		item.meta.startedAt ??
-		session.startedAt ??
-		Date.now();
-	const dt = new Date(ts);
-	const pad = (value: number) => String(value).padStart(2, "0");
-	const year = String(dt.getFullYear());
-	const month = pad(dt.getMonth() + 1);
-	const day = pad(dt.getDate());
-	const rawRelative = formatTemplateRelativePath(
-		options.organization,
-		options.pathTemplate,
-		{
-			harness: sanitizeSegment(item.meta.harness, "harness"),
-			project: sanitizeSegment(
-				exportProjectName(item.meta.cwd),
-				"unknown-project",
-			),
-			year,
-			month,
-			day,
-			date: `${year}-${month}-${day}`,
-			title: safeFilename(session.title ?? session.sessionId),
-			id: safeFilename(session.sessionId).slice(-8) || "session",
-		},
-	);
+	const rawRelative = computeExportRelativePath(item.meta, item.records, {
+		organization: options.organization,
+		pathTemplate: options.pathTemplate,
+		title: session.title,
+		startedAt: session.startedAt,
+	});
 	return { rawRelative, content: markdown, currentTitle };
 }

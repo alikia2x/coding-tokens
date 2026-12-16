@@ -581,4 +581,119 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 			].join("\n"),
 		);
 	});
+
+	test("renderSessionMarkdown retains per-message token stats for subagent sessions while excluding foreign subagent records", () => {
+		const subagentSession: TranscriptSession = {
+			harness: "codex",
+			sessionId: "subagent-sess-1",
+			cwd: "/Users/dev/coding-tokens",
+			startedAt: 1700000010000,
+			title: "Explorer Subagent",
+			isSubagent: true,
+			parentSessionId: "parent-sess-1",
+			items: [
+				{
+					id: "sub-u1",
+					order: 0,
+					turnId: "turn-1",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "Inspect exporter token attribution.",
+					timestamp: 1700000010000,
+				},
+				{
+					id: "sub-a1",
+					order: 1,
+					turnId: "turn-1",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "Found the subagent record filter.",
+					timestamp: 1700000012000,
+				},
+			],
+			usageRecords: [
+				{
+					harness: "codex",
+					sessionId: "subagent-sess-1",
+					messageId: "sub-a1",
+					turnId: "turn-1",
+					isSubagent: true,
+					parentSessionId: "parent-sess-1",
+					cwd: "/Users/dev/coding-tokens",
+					model: "GPT-4o",
+					timestamp: 1700000012000,
+					inputTokens: 800,
+					outputTokens: 200,
+					cacheReadTokens: 100,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.004,
+					costEstimated: false,
+				},
+				{
+					harness: "codex",
+					sessionId: "grandchild-sess-2",
+					messageId: "gc-a1",
+					turnId: "turn-1",
+					isSubagent: true,
+					parentSessionId: "subagent-sess-1",
+					cwd: "/Users/dev/coding-tokens",
+					model: "GPT-4o",
+					timestamp: 1700000012500,
+					inputTokens: 9999,
+					outputTokens: 9999,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.5,
+					costEstimated: false,
+				},
+			],
+		};
+
+		const subMd = renderSessionMarkdown(subagentSession, {
+			detail: "chat",
+			includeTimestamps: false,
+			includeTokenStats: true,
+		});
+		expect(subMd).toContain("Token Usage:");
+		expect(subMd).toContain(
+			"[ASSISTANT] (GPT-4o: 800 input, 200 output, 100 cache read, 1 request):",
+		);
+		expect(subMd).not.toContain("9,999 input");
+
+		const parentWithInlineSidechain: TranscriptSession = {
+			...sampleSession,
+			isSubagent: false,
+			usageRecords: [
+				...(sampleSession.usageRecords ?? []),
+				{
+					harness: "codex",
+					sessionId: sampleSession.sessionId,
+					messageId: "item-2",
+					turnId: "turn-1",
+					isSubagent: true,
+					cwd: "/Users/dev/coding-tokens",
+					model: "GPT-4o",
+					timestamp: 1700000002000,
+					inputTokens: 777,
+					outputTokens: 88,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.002,
+					costEstimated: false,
+				},
+			],
+		};
+		const parentMd = renderSessionMarkdown(parentWithInlineSidechain, {
+			detail: "chat",
+			includeTimestamps: false,
+			includeTokenStats: true,
+		});
+		expect(parentMd).not.toContain("777 input");
+		expect(parentMd).toContain("1,500 input, 600 output");
+	});
 });

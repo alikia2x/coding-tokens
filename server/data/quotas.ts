@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import {
 	type AppSettings,
+	type CodexBarClearResult,
+	type CodexBarImportStatus,
 	QUOTA_PROVIDER_IDS,
 	type QuotaHistoryPayload,
 	type QuotaProviderConfig,
@@ -23,7 +25,11 @@ import {
 	defaultQuotaRegistry,
 } from "../../src/quotas/registry";
 import type { ExecFn, FetchFn } from "../../src/quotas/types";
-import { importCodexBar } from "./codexbar";
+import {
+	clearCodexBarHistory,
+	getCodexBarImportStatus,
+	importCodexBar,
+} from "./codexbar";
 import { readSetting, type StoreDatabase, writeSetting } from "./database";
 import {
 	insertQuotaSnapshots,
@@ -42,6 +48,7 @@ export interface QuotaServiceOptions {
 	getDb: () => StoreDatabase;
 	getSettings: () => AppSettings;
 	emitEvent: (event: StoreStreamEvent) => void;
+	hasEventListeners?: () => boolean;
 	registry?: DefaultQuotaRegistry;
 	fetchFn?: FetchFn;
 	execFn?: ExecFn;
@@ -107,6 +114,7 @@ export class QuotaService {
 	private readonly getDb: () => StoreDatabase;
 	private readonly getSettings: () => AppSettings;
 	private readonly emitEvent: (event: StoreStreamEvent) => void;
+	private readonly hasEventListeners?: () => boolean;
 	private readonly registry: DefaultQuotaRegistry;
 	private fetchFn: FetchFn;
 	private execFn: ExecFn;
@@ -136,6 +144,7 @@ export class QuotaService {
 		this.getDb = options.getDb;
 		this.getSettings = options.getSettings;
 		this.emitEvent = options.emitEvent;
+		this.hasEventListeners = options.hasEventListeners;
 		this.registry = options.registry ?? defaultQuotaRegistry;
 		this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
 		this.execFn = options.execFn ?? defaultExecFn;
@@ -731,10 +740,27 @@ export class QuotaService {
 	}
 
 	importCodexBarHistory() {
-		return importCodexBar(
+		const result = importCodexBar(
 			this.getDb(),
 			join(this.platformPaths.getHomeDir(), "Library", "Application Support"),
+			this.nowFn(),
 		);
+		if (!this.hasEventListeners || this.hasEventListeners()) {
+			this.emitEvent({ event: "quota:updated", data: this.status() });
+		}
+		return result;
+	}
+
+	codexBarImportStatus(): CodexBarImportStatus {
+		return getCodexBarImportStatus(this.getDb());
+	}
+
+	clearCodexBarHistory(): CodexBarClearResult {
+		const result = clearCodexBarHistory(this.getDb());
+		if (!this.hasEventListeners || this.hasEventListeners()) {
+			this.emitEvent({ event: "quota:updated", data: this.status() });
+		}
+		return result;
 	}
 	history(options: {
 		providerId?: QuotaProviderId;

@@ -304,7 +304,13 @@ function usageByAssistantMessage(
 	};
 
 	for (const record of session.usageRecords ?? []) {
-		if (record.isSubagent || record.messageId.endsWith(":cumulative-total"))
+		const isForeignSubagentRecord =
+			Boolean(record.isSubagent) &&
+			(!session.isSubagent || record.sessionId !== session.sessionId);
+		if (
+			isForeignSubagentRecord ||
+			record.messageId.endsWith(":cumulative-total")
+		)
 			continue;
 		const turnId = turnForRecordFast(record);
 		const sameTurn = turnId ? visibleByTurn.get(turnId) : undefined;

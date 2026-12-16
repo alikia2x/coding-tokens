@@ -15,6 +15,8 @@ import type {
 	QuotaWindowCapacityEstimate,
 } from "@shared/types";
 
+export const QUOTA_VALUE_LOGIC_VERSION = 2;
+
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 const DAY_MINUTES = 1_440;

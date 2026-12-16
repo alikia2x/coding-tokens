@@ -238,6 +238,8 @@ async function dispatch(args: string[]): Promise<void> {
 			"--session",
 			"--query",
 			"--model",
+			"--include-subagents",
+			"--no-subagents",
 		];
 		if (modernFlags.some((flag) => hasFlag(args, flag))) {
 			await runExportCommand(args);

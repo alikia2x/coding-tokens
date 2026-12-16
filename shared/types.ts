@@ -820,6 +820,8 @@ export interface SessionExportResult {
 	path: string;
 	filename: string;
 	bytes: number;
+	filesWritten?: number;
+	subagentCount?: number;
 }
 
 export interface PricingCatalogSearchPayload {
@@ -1204,6 +1206,21 @@ export interface QuotaHistoryPayload {
 	series: QuotaHistorySeries[];
 }
 
+export interface CodexBarImportStatus {
+	totalPoints: number;
+	providerCount: number;
+	providers: QuotaProviderId[];
+	earliestAt: number | null;
+	latestAt: number | null;
+	importedAt: number | null;
+	logicVersion: number;
+}
+
+export interface CodexBarClearResult {
+	deletedPoints: number;
+	clearedProviders: number;
+}
+
 export type TrayDisplayMode =
 	| "current_selection"
 	| "auto"
@@ -1280,10 +1297,12 @@ export interface AppSettings {
 	batchExportPathTemplate: string;
 	batchExportIncludeTimestamps: boolean;
 	batchExportIncludeTokenStats: boolean;
+	batchExportIncludeSubagents?: boolean;
 	batchExportAsZip: boolean;
 	singleExportDetailLevel?: SessionDetailLevel;
 	singleExportIncludeTimestamps: boolean;
 	singleExportIncludeTokenStats: boolean;
+	singleExportIncludeSubagents?: boolean;
 	liveTrackingEnabled?: boolean;
 	autoUpdateMode?: AutoUpdateMode;
 	syncConcurrency?: number | "auto";
@@ -1337,9 +1356,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
 	batchExportIncludeTimestamps: true,
 	batchExportIncludeTokenStats: false,
+	batchExportIncludeSubagents: false,
 	batchExportAsZip: false,
 	singleExportIncludeTimestamps: true,
 	singleExportIncludeTokenStats: false,
+	singleExportIncludeSubagents: false,
 	liveTrackingEnabled: true,
 	autoUpdateMode: "auto",
 	syncConcurrency: "auto",

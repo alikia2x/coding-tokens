@@ -21,6 +21,7 @@ import type {
 } from "@shared/types";
 import {
 	keepPreviousData,
+	type QueryClient,
 	useMutation,
 	useQuery,
 	useQueryClient,
@@ -57,6 +58,7 @@ export const queryKeys = {
 		["sessionsSearch", from, until, query] as const,
 	explore: (key: string) => ["explore", key] as const,
 	quotas: ["quotas"] as const,
+	codexbarImportStatus: ["codexbarImportStatus"] as const,
 	quotaHistory: (params: {
 		providerId?: QuotaProviderId;
 		accountKey?: string;
@@ -365,6 +367,10 @@ export function useSyncStream(
 				const payload = JSON.parse(event.data) as QuotaStatusPayload;
 				queryClient.setQueryData(queryKeys.quotas, payload);
 				void queryClient.invalidateQueries({ queryKey: ["quotaHistory"] });
+				void queryClient.invalidateQueries({ queryKey: ["quotaValue"] });
+				void queryClient.invalidateQueries({
+					queryKey: queryKeys.codexbarImportStatus,
+				});
 			} catch {}
 		};
 
@@ -831,16 +837,37 @@ export function useQuotas() {
 	});
 }
 
+function invalidateQuotaImportCaches(client: QueryClient) {
+	return Promise.all([
+		client.invalidateQueries({ queryKey: queryKeys.quotas }),
+		client.invalidateQueries({ queryKey: ["quotaHistory"] }),
+		client.invalidateQueries({ queryKey: ["quotaValue"] }),
+		client.invalidateQueries({ queryKey: queryKeys.codexbarImportStatus }),
+	]);
+}
+
+export function useCodexBarImportStatus(enabled = true) {
+	return useQuery({
+		queryKey: queryKeys.codexbarImportStatus,
+		queryFn: ({ signal }) => api.getCodexBarImportStatus({ signal }),
+		enabled,
+		staleTime: 30_000,
+	});
+}
+
 export function useImportCodexBarHistory() {
 	const client = useQueryClient();
 	return useMutation({
 		mutationFn: api.importCodexBarHistory,
-		onSuccess: async () => {
-			await Promise.all([
-				client.invalidateQueries({ queryKey: ["quotaHistory"] }),
-				client.invalidateQueries({ queryKey: ["quotaValue"] }),
-			]);
-		},
+		onSuccess: () => invalidateQuotaImportCaches(client),
+	});
+}
+
+export function useClearCodexBarHistory() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: () => api.clearCodexBarHistory(),
+		onSuccess: () => invalidateQuotaImportCaches(client),
 	});
 }
 export function useRefreshQuotas() {

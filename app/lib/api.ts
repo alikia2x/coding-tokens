@@ -3,6 +3,8 @@ import type {
 	AppUpdateState,
 	BatchExportOrganization,
 	BatchSessionExportResult,
+	CodexBarClearResult,
+	CodexBarImportStatus,
 	CustomModelPriceRule,
 	DesktopPopoverAction,
 	ExploreBucket,
@@ -27,6 +29,7 @@ import type {
 	SearchPayload,
 	SessionDetailLevel,
 	SessionDetailPayload,
+	SessionExportResult,
 	SessionSummary,
 	SessionsPayload,
 	SessionsSearchPayload,
@@ -119,6 +122,24 @@ async function sendJson<T>(
 			method,
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
+			signal: timeout.signal,
+		});
+		return await readJsonResponse<T>(response, fallbackMessage);
+	} finally {
+		timeout.cleanup();
+	}
+}
+
+async function deleteJson<T>(
+	path: string,
+	fallbackMessage?: string,
+	options?: RequestOptions,
+): Promise<T> {
+	const timeout = withTimeoutSignal(options?.signal, options?.timeoutMs);
+	try {
+		const response = await fetch(path, {
+			method: "DELETE",
+			headers: { Accept: "application/json" },
 			signal: timeout.signal,
 		});
 		return await readJsonResponse<T>(response, fallbackMessage);
@@ -395,8 +416,9 @@ export const api = {
 		options?: {
 			includeTimestamps?: boolean;
 			includeTokenStats?: boolean;
+			includeSubagents?: boolean;
 		},
-	): Promise<{ path: string; filename: string; bytes: number }> =>
+	): Promise<SessionExportResult> =>
 		sendJson(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
 				sessionId,
@@ -411,6 +433,9 @@ export const api = {
 				...(options?.includeTokenStats !== undefined
 					? { includeTokenStats: options.includeTokenStats }
 					: {}),
+				...(options?.includeSubagents !== undefined
+					? { includeSubagents: options.includeSubagents }
+					: {}),
 			},
 		),
 	downloadSessionMarkdown: async (
@@ -420,6 +445,7 @@ export const api = {
 		options?: {
 			includeTimestamps?: boolean;
 			includeTokenStats?: boolean;
+			includeSubagents?: boolean;
 		},
 	): Promise<string> => {
 		const response = await fetch(
@@ -437,6 +463,9 @@ export const api = {
 						: {}),
 					...(options?.includeTokenStats !== undefined
 						? { includeTokenStats: options.includeTokenStats }
+						: {}),
+					...(options?.includeSubagents !== undefined
+						? { includeSubagents: options.includeSubagents }
 						: {}),
 				}),
 			},
@@ -459,6 +488,7 @@ export const api = {
 		level: SessionDetailLevel;
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
+		includeSubagents?: boolean;
 		directory?: string;
 	}): Promise<BatchSessionExportResult> =>
 		sendJson("/api/sessions/export", "POST", options),
@@ -467,6 +497,7 @@ export const api = {
 		level: SessionDetailLevel;
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
+		includeSubagents?: boolean;
 		directory?: string;
 		asZip?: boolean;
 		organization?: BatchExportOrganization;
@@ -488,6 +519,7 @@ export const api = {
 				level: options.level,
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
+				includeSubagents: options.includeSubagents,
 				directory: options.directory,
 				asZip: options.asZip,
 				organization: options.organization,
@@ -512,6 +544,7 @@ export const api = {
 				level: options.level,
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
+				includeSubagents: options.includeSubagents,
 				directory: options.directory,
 			});
 		}
@@ -594,6 +627,11 @@ export const api = {
 		),
 	quotas: (requestOptions?: RequestOptions) =>
 		getJson<QuotaStatusPayload>("/api/quotas", requestOptions),
+	getCodexBarImportStatus: (requestOptions?: RequestOptions) =>
+		getJson<CodexBarImportStatus>(
+			"/api/quotas/import-codexbar",
+			requestOptions,
+		),
 	importCodexBarHistory: () =>
 		sendJson<{ inserted: number; duplicates: number; skipped: number }>(
 			"/api/quotas/import-codexbar",
@@ -601,6 +639,12 @@ export const api = {
 			{
 				confirm: true,
 			},
+		),
+	clearCodexBarHistory: (requestOptions?: RequestOptions) =>
+		deleteJson<CodexBarClearResult>(
+			"/api/quotas/import-codexbar",
+			"Could not clear imported CodexBar history",
+			requestOptions,
 		),
 	refreshQuotas: (
 		providerIds?: QuotaProviderId[],

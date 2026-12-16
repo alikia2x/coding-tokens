@@ -3,7 +3,7 @@ import {
 	type QuotaProviderId,
 	type QuotaProviderSettingEntry,
 } from "@shared/types";
-import { CodexBarNotFoundError } from "../data/codexbar";
+import { CodexBarImportError, CodexBarNotFoundError } from "../data/codexbar";
 import { store } from "../data/store";
 
 const QUOTA_PROVIDER_SET = new Set<string>(QUOTA_PROVIDER_IDS);
@@ -69,6 +69,10 @@ export async function handleQuotasRoute(
 		return helpers.json(store.quotasStatus());
 	}
 
+	if (segments.length === 3 && sub === "import-codexbar" && method === "GET") {
+		return helpers.json(store.codexBarImportStatus());
+	}
+
 	if (segments.length === 3 && sub === "import-codexbar" && method === "POST") {
 		const body = await helpers.readJsonBody(request);
 		if (body.confirm !== true)
@@ -79,8 +83,19 @@ export async function handleQuotasRoute(
 			if (error instanceof CodexBarNotFoundError) {
 				throw helpers.validationError(error.message, 404);
 			}
+			if (error instanceof CodexBarImportError) {
+				throw helpers.validationError(error.message, 422);
+			}
 			throw error;
 		}
+	}
+
+	if (
+		segments.length === 3 &&
+		sub === "import-codexbar" &&
+		method === "DELETE"
+	) {
+		return helpers.json(store.clearCodexBarHistory());
 	}
 	if (segments.length === 3 && sub === "refresh" && method === "POST") {
 		const body = await readOptionalJsonBody(request, helpers);

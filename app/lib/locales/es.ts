@@ -389,6 +389,13 @@ export const es: Record<TranslationKey, string> = {
 		"Se exportarán {{formatted}} sesiones coincidentes como archivos Markdown.",
 	"sessions.exportIncludeTimestamps": "Incluir marcas de tiempo",
 	"sessions.exportIncludeTokenStats": "Incluir estadísticas de tokens",
+	"sessions.exportIncludeSubagents": "Incluir subagentes",
+	"sessions.exportFilesWithSubagents":
+		"Se exportaron {{formatted}} archivos, incluidos {{subagents}}",
+	"sessions.exportFilesWithSubagents_one":
+		"Se exportó {{formatted}} archivo, incluidos {{subagents}}",
+	"sessions.exportFilesWithSubagents_other":
+		"Se exportaron {{formatted}} archivos, incluidos {{subagents}}",
 	"sessions.exportAsZip": "Exportar como ZIP",
 	"sessions.exportOrganization": "Organización",
 	"sessions.exportOrgFlat": "Plano (sin subcarpetas)",
@@ -406,6 +413,15 @@ export const es: Record<TranslationKey, string> = {
 	"sessions.exportSuccessCount": "Se exportaron {{formatted}} sesiones",
 	"sessions.exportSuccessCount_one": "Se exportó {{formatted}} sesión",
 	"sessions.exportSuccessCount_other": "Se exportaron {{formatted}} sesiones",
+	"sessions.exportSuccessFiles": "Se exportaron {{formatted}} archivos",
+	"sessions.exportSuccessFiles_one": "Se exportó {{formatted}} archivo",
+	"sessions.exportSuccessFiles_other": "Se exportaron {{formatted}} archivos",
+	"sessions.exportSuccessFilesWithSubagents":
+		"Se exportaron {{formatted}} archivos, incluidos subagentes",
+	"sessions.exportSuccessFilesWithSubagents_one":
+		"Se exportó {{formatted}} archivo, incluidos subagentes",
+	"sessions.exportSuccessFilesWithSubagents_other":
+		"Se exportaron {{formatted}} archivos, incluidos subagentes",
 	"sessions.group": "Agrupar",
 	"sessions.groupByProject": "Agrupar por proyecto",
 	"sessions.internal": "Internas",
@@ -682,6 +698,11 @@ export const es: Record<TranslationKey, string> = {
 	"quotas.refreshAction": "Actualizar",
 	"quotas.refreshProvider": "Actualizar cuota",
 	"quotas.importCodexBar": "Importar historial de cuotas de CodexBar",
+	"quotas.importingCodexBar": "Importando…",
+	"quotas.clearingCodexBar": "Borrando…",
+	"quotas.codexBarImportedSummary":
+		"{{points}} registros importados de {{providers}} herramientas",
+	"quotas.codexBarCleared": "{{count}} registros borrados",
 	"quotas.imported": "{{count}} registros nuevos",
 	"quotas.importUpToDate": "Ya está al día",
 	"quotas.value.title": "Multiplicador de cuota y valor del plan",
@@ -734,6 +755,11 @@ export const es: Record<TranslationKey, string> = {
 	"quotas.value.historyPending":
 		"Se necesitan al menos dos ciclos de reinicio observados para graficar tendencias.",
 	"quotas.importFailed": "No se pudo importar el historial local de CodexBar",
+	"quotas.clearCodexBarFailed":
+		"No se pudo borrar el historial importado de CodexBar",
+	"quotas.codexBarStatusFailed":
+		"No se pudo cargar el estado de importación de CodexBar",
+	"quotas.confirmClearCodexBar": "Confirmar borrado",
 	"quotas.configureProviders": "Configurar",
 	"quotas.configureProvider": "Configurar herramienta",
 	"quotas.configureAction": "Configurar",

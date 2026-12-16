@@ -88,17 +88,26 @@ import {
 import { sessionsPath } from "~/lib/time-range";
 import { useSessionFind } from "~/lib/use-session-find";
 
+interface ExportDialogResult {
+	path: string;
+	filesWritten?: number;
+	subagentCount?: number;
+}
+
 function ExportResultDialog({
-	exportedPath,
+	exportedResult,
 	exportError,
 	onClose,
 }: {
-	exportedPath: string | null;
+	exportedResult: ExportDialogResult | null;
 	exportError: string | null;
 	onClose: () => void;
 }) {
 	const t = useT();
+	const exportedPath = exportedResult?.path ?? null;
 	const open = Boolean(exportedPath || exportError);
+	const filesWritten = exportedResult?.filesWritten;
+	const subagentCount = exportedResult?.subagentCount;
 	return (
 		<Dialog
 			open={open}
@@ -120,6 +129,21 @@ function ExportResultDialog({
 					</p>
 				) : (
 					<div>
+						{filesWritten !== undefined &&
+						filesWritten > 1 &&
+						subagentCount !== undefined &&
+						subagentCount > 0 ? (
+							<p className="mb-3 text-[12px] font-medium">
+								{t("sessions.exportFilesWithSubagents", {
+									count: filesWritten,
+									formatted: formatNumber(filesWritten),
+									subagents: t("count.subagents", {
+										count: subagentCount,
+										formatted: formatNumber(subagentCount),
+									}),
+								})}
+							</p>
+						) : null}
 						<p className="text-[11px] text-muted-foreground">
 							{t("common.savedTo")}
 						</p>
@@ -453,7 +477,8 @@ export function SessionDetailPage() {
 	);
 
 	const [exporting, setExporting] = useState(false);
-	const [exportedPath, setExportedPath] = useState<string | null>(null);
+	const [exportedResult, setExportedResult] =
+		useState<ExportDialogResult | null>(null);
 	const [exportError, setExportError] = useState<string | null>(null);
 
 	const conversationRef = useRef<HTMLDivElement>(null);
@@ -990,9 +1015,14 @@ export function SessionDetailPage() {
 					{
 						includeTimestamps: options.includeTimestamps,
 						includeTokenStats: options.includeTokenStats,
+						includeSubagents: options.includeSubagents,
 					},
 				);
-				setExportedPath(result.path);
+				setExportedResult({
+					path: result.path,
+					filesWritten: result.filesWritten,
+					subagentCount: result.subagentCount,
+				});
 				void api.revealPath(result.path).catch(() => {});
 			} else {
 				const filename = await api.downloadSessionMarkdown(
@@ -1002,9 +1032,10 @@ export function SessionDetailPage() {
 					{
 						includeTimestamps: options.includeTimestamps,
 						includeTokenStats: options.includeTokenStats,
+						includeSubagents: options.includeSubagents,
 					},
 				);
-				setExportedPath(filename);
+				setExportedResult({ path: filename });
 			}
 		} catch (error) {
 			setExportError(error instanceof Error ? error.message : String(error));
@@ -1123,6 +1154,7 @@ export function SessionDetailPage() {
 				defaultDetailLevel={settings.defaultDetailLevel}
 				exporting={exporting}
 				iconOnly
+				subagentCount={childSessions.length}
 				onExport={exportMarkdown}
 			/>
 			<Tooltip>
@@ -1309,10 +1341,10 @@ export function SessionDetailPage() {
 				/>
 
 				<ExportResultDialog
-					exportedPath={exportedPath}
+					exportedResult={exportedResult}
 					exportError={exportError}
 					onClose={() => {
-						setExportedPath(null);
+						setExportedResult(null);
 						setExportError(null);
 					}}
 				/>

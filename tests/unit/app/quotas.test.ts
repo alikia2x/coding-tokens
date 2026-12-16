@@ -1011,6 +1011,18 @@ describe("quota-format helpers", () => {
 				const key = getQuotaAuthSourceLabelKey(source);
 				expect(forbidden.test(catalog[key])).toBe(false);
 			}
+			for (const key of [
+				"quotas.codexBarStatusFailed",
+				"quotas.confirmClearCodexBar",
+				"sessions.exportSuccessFiles",
+				"sessions.exportSuccessFiles_one",
+				"sessions.exportSuccessFiles_other",
+				"sessions.exportSuccessFilesWithSubagents",
+				"sessions.exportSuccessFilesWithSubagents_one",
+				"sessions.exportSuccessFilesWithSubagents_other",
+			] as const) {
+				expect(forbidden.test(catalog[key])).toBe(false);
+			}
 		}
 	});
 });

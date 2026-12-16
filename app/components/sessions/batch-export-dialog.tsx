@@ -74,6 +74,9 @@ export function BatchExportDialog({
 	const [includeTokenStats, setIncludeTokenStats] = useState(
 		settings.batchExportIncludeTokenStats,
 	);
+	const [includeSubagents, setIncludeSubagents] = useState(
+		settings.batchExportIncludeSubagents ?? false,
+	);
 	const [asZip, setAsZip] = useState(settings.batchExportAsZip);
 	const [organization, setOrganization] = useState<BatchExportOrganization>(
 		settings.batchExportOrganization,
@@ -87,7 +90,10 @@ export function BatchExportDialog({
 		total: number;
 		currentTitle?: string;
 	} | null>(null);
-	const [result, setResult] = useState<BatchSessionExportResult | null>(null);
+	const [result, setResult] = useState<{
+		summary: BatchSessionExportResult;
+		includeSubagents: boolean;
+	} | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const wasOpenRef = useRef(false);
@@ -104,6 +110,7 @@ export function BatchExportDialog({
 			setLevel(settings.batchExportDetailLevel ?? defaultDetailLevel);
 			setIncludeTimestamps(settings.batchExportIncludeTimestamps);
 			setIncludeTokenStats(settings.batchExportIncludeTokenStats);
+			setIncludeSubagents(settings.batchExportIncludeSubagents ?? false);
 			setAsZip(settings.batchExportAsZip);
 			setOrganization(settings.batchExportOrganization);
 			setPathTemplate(settings.batchExportPathTemplate);
@@ -118,6 +125,7 @@ export function BatchExportDialog({
 		settings.batchExportDetailLevel,
 		settings.batchExportIncludeTimestamps,
 		settings.batchExportIncludeTokenStats,
+		settings.batchExportIncludeSubagents,
 		settings.batchExportAsZip,
 		settings.batchExportOrganization,
 		settings.batchExportPathTemplate,
@@ -171,6 +179,7 @@ export function BatchExportDialog({
 				level,
 				includeTimestamps,
 				includeTokenStats,
+				includeSubagents,
 				directory: chosenDirectory,
 				asZip,
 				organization,
@@ -179,7 +188,7 @@ export function BatchExportDialog({
 				signal: controller.signal,
 				onProgress: (next) => setProgress(next),
 			});
-			setResult(exported);
+			setResult({ summary: exported, includeSubagents });
 			const revealTarget = exported.outputPath || exported.directory;
 			if (!useBrowserDownload && revealTarget) {
 				void api.revealPath(revealTarget).catch(() => {});
@@ -229,16 +238,26 @@ export function BatchExportDialog({
 				{result ? (
 					<div className="space-y-3">
 						<div className="text-[12px] font-medium">
-							{t("sessions.exportSuccessCount", {
-								count: result.filesWritten,
-								formatted: formatNumber(result.filesWritten),
-							})}
+							{result.includeSubagents || result.summary.filesWritten > count
+								? result.summary.filesWritten > count
+									? t("sessions.exportSuccessFilesWithSubagents", {
+											count: result.summary.filesWritten,
+											formatted: formatNumber(result.summary.filesWritten),
+										})
+									: t("sessions.exportSuccessFiles", {
+											count: result.summary.filesWritten,
+											formatted: formatNumber(result.summary.filesWritten),
+										})
+								: t("sessions.exportSuccessCount", {
+										count: result.summary.filesWritten,
+										formatted: formatNumber(result.summary.filesWritten),
+									})}
 						</div>
-						{result.skippedCount > 0 ? (
+						{result.summary.skippedCount > 0 ? (
 							<div className="text-[11px] text-muted-foreground">
 								{t("sessions.exportSkippedCount", {
-									count: result.skippedCount,
-									formatted: formatNumber(result.skippedCount),
+									count: result.summary.skippedCount,
+									formatted: formatNumber(result.summary.skippedCount),
 								})}
 							</div>
 						) : null}
@@ -247,15 +266,15 @@ export function BatchExportDialog({
 								{t("common.savedTo")}
 							</p>
 							<p className="mt-1 select-text break-all font-mono text-[11px]">
-								{result.outputPath || result.filename}
+								{result.summary.outputPath || result.summary.filename}
 							</p>
 						</div>
-						{result.warnings.length > 0 ? (
+						{result.summary.warnings.length > 0 ? (
 							<ScrollArea
 								className="max-h-24 rounded-md bg-warning-surface"
 								contentClassName="space-y-1 px-2.5 py-2 pr-3.5 text-[11px] text-warning"
 							>
-								{result.warnings.map((warning, index) => (
+								{result.summary.warnings.map((warning, index) => (
 									<div
 										// biome-ignore lint/suspicious/noArrayIndexKey: warnings list is static per export result and may contain duplicates
 										key={`${index}:${warning}`}
@@ -267,13 +286,15 @@ export function BatchExportDialog({
 							</ScrollArea>
 						) : null}
 						<div className="flex items-center justify-end gap-2 pt-2">
-							{result.outputPath || result.directory ? (
+							{result.summary.outputPath || result.summary.directory ? (
 								<Button
 									variant="outline"
 									size="sm"
 									onClick={() =>
 										void api
-											.revealPath(result.outputPath || result.directory)
+											.revealPath(
+												result.summary.outputPath || result.summary.directory,
+											)
 											.catch(() => {})
 									}
 								>
@@ -409,6 +430,24 @@ export function BatchExportDialog({
 									updateSettings({ batchExportIncludeTokenStats: checked });
 								}}
 								aria-label={t("sessions.exportIncludeTokenStats")}
+							/>
+						</div>
+
+						<div className="flex items-center justify-between gap-4">
+							<Label
+								htmlFor="batch-export-subagents"
+								className="text-[12px] font-normal text-muted-foreground"
+							>
+								{t("sessions.exportIncludeSubagents")}
+							</Label>
+							<Switch
+								id="batch-export-subagents"
+								checked={includeSubagents}
+								onCheckedChange={(checked) => {
+									setIncludeSubagents(checked);
+									updateSettings({ batchExportIncludeSubagents: checked });
+								}}
+								aria-label={t("sessions.exportIncludeSubagents")}
 							/>
 						</div>
 

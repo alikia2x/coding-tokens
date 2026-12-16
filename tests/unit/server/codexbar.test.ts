@@ -6,10 +6,20 @@ import os from "node:os";
 import path from "node:path";
 import type { QuotaProviderSnapshot, QuotaWindow } from "@shared/types";
 import {
+	CODEXBAR_IMPORT_LOGIC_VERSION,
+	CODEXBAR_IMPORT_LOGIC_VERSION_KEY,
+	CodexBarImportError,
+	CodexBarNotFoundError,
+	clearCodexBarHistory,
 	decontaminateCodexBarHistory,
+	getCodexBarImportStatus,
 	importCodexBar,
 } from "../../../server/data/codexbar";
-import { openStoreDatabase } from "../../../server/data/database";
+import {
+	openStoreDatabase,
+	readSetting,
+	writeSetting,
+} from "../../../server/data/database";
 import {
 	insertQuotaSnapshots,
 	readQuotaHistory,
@@ -1378,6 +1388,786 @@ describe("CodexBar history import, merging, and DB decontamination", () => {
 			expect(
 				secondPayload.providers[0]?.windows[0]?.estimatedCapacityUsd,
 			).toBeCloseTo(20, 4);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("getCodexBarImportStatus and clearCodexBarHistory provide full reversibility while preserving native quota_snapshots", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("clear-db"), "store.sqlite"),
+		);
+		const root = makeDir("clear-root");
+		const historyDir = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(historyDir, { recursive: true });
+
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+		const t1 = t0 + 3_600_000;
+		const importedAt = Date.parse("2026-12-15T12:00:00Z");
+
+		writeFileSync(
+			path.join(historyDir, "claude.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "session",
+						entries: [
+							{ capturedAt: new Date(t0).toISOString(), usedPercent: 18 },
+							{ capturedAt: new Date(t1).toISOString(), usedPercent: 32 },
+						],
+					},
+				],
+			}),
+		);
+		writeFileSync(
+			path.join(historyDir, "codex.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "weekly",
+						entries: [
+							{ capturedAt: new Date(t0).toISOString(), usedPercent: 14 },
+						],
+					},
+				],
+			}),
+		);
+
+		try {
+			expect(getCodexBarImportStatus(db)).toEqual({
+				totalPoints: 0,
+				providerCount: 0,
+				providers: [],
+				earliestAt: null,
+				latestAt: null,
+				importedAt: null,
+				logicVersion: CODEXBAR_IMPORT_LOGIC_VERSION,
+			});
+
+			insertQuotaSnapshots(db, [
+				makeSnapshot({
+					providerId: "claude",
+					displayName: "Claude",
+					harnessId: "claude",
+					accountKey: "default",
+					fetchedAt: t1 + 60_000,
+					windows: [makeWindow({ id: "five_hour", usedPercent: 40 })],
+				}),
+			]);
+
+			expect(importCodexBar(db, root, importedAt)).toEqual({
+				inserted: 3,
+				duplicates: 0,
+				skipped: 0,
+			});
+
+			expect(getCodexBarImportStatus(db)).toEqual({
+				totalPoints: 3,
+				providerCount: 2,
+				providers: ["claude", "codex"],
+				earliestAt: t0,
+				latestAt: t1,
+				importedAt,
+				logicVersion: CODEXBAR_IMPORT_LOGIC_VERSION,
+			});
+
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+					provider_id TEXT NOT NULL, account_key TEXT NOT NULL, window_id TEXT NOT NULL,
+					resets_at_bucket INTEGER NOT NULL, resets_at INTEGER NOT NULL,
+					window_label TEXT NOT NULL, window_minutes INTEGER NOT NULL, pool_key TEXT NOT NULL,
+					cycle_start_ms INTEGER NOT NULL, cycle_end_ms INTEGER NOT NULL,
+					start_percent REAL NOT NULL, end_percent REAL NOT NULL, delta_percent REAL NOT NULL,
+					usage_usd REAL NOT NULL, tokens INTEGER NOT NULL, requests INTEGER NOT NULL,
+					sessions INTEGER NOT NULL, priced_record_ratio REAL NOT NULL, dominant_model TEXT,
+					implied_capacity_usd REAL NOT NULL, implied_capacity_tokens REAL NOT NULL,
+					implied_capacity_requests REAL NOT NULL, implied_capacity_sessions REAL NOT NULL,
+					updated_at INTEGER NOT NULL,
+					PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+				);
+				INSERT INTO quota_capacity_observations VALUES (
+					'claude', 'default', 'five_hour', 1, 1000, '5-hour session',
+					300, 'default', 0, 1000, 0, 10, 10, 1, 100, 1, 1, 1, 'claude-sonnet-4-5', 10, 1000, 10, 10, 1000
+				);
+			`);
+
+			expect(clearCodexBarHistory(db)).toEqual({
+				deletedPoints: 3,
+				clearedProviders: 2,
+			});
+
+			expect(getCodexBarImportStatus(db)).toEqual({
+				totalPoints: 0,
+				providerCount: 0,
+				providers: [],
+				earliestAt: null,
+				latestAt: null,
+				importedAt: null,
+				logicVersion: CODEXBAR_IMPORT_LOGIC_VERSION,
+			});
+
+			// Native snapshots survive clear; derived observations and codexbar_history are gone.
+			expect(
+				db
+					.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM quota_snapshots")
+					.get()?.c,
+			).toBe(1);
+			expect(
+				db
+					.query<{ c: number }, []>(
+						"SELECT COUNT(*) AS c FROM quota_capacity_observations",
+					)
+					.get()?.c,
+			).toBe(0);
+			expect(clearCodexBarHistory(db)).toEqual({
+				deletedPoints: 0,
+				clearedProviders: 0,
+			});
+		} finally {
+			db.close();
+		}
+	});
+
+	test("filters synthetic backfill points from usage-history.jsonl and records live provenance", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("backfill-db"), "store.sqlite"),
+		);
+		const root = makeDir("backfill-root");
+		const jsonlDir = path.join(root, "CodexBar");
+		mkdirSync(jsonlDir, { recursive: true });
+
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+		const t1 = t0 + 30 * 60_000;
+
+		writeFileSync(
+			path.join(jsonlDir, "usage-history.jsonl"),
+			[
+				JSON.stringify({
+					provider: "codex",
+					windowKind: "secondary",
+					windowMinutes: 10080,
+					source: "backfill",
+					sampledAt: new Date(t0).toISOString(),
+					usedPercent: 15,
+				}),
+				JSON.stringify({
+					provider: "codex",
+					windowKind: "secondary",
+					windowMinutes: 10080,
+					source: "live",
+					sampledAt: new Date(t1).toISOString(),
+					usedPercent: 25,
+				}),
+			].join("\n"),
+		);
+
+		try {
+			expect(importCodexBar(db, root, t1)).toEqual({
+				inserted: 1,
+				duplicates: 0,
+				skipped: 0,
+			});
+
+			const rows = db
+				.query<{ used: number; source: string }, []>(
+					"SELECT used, source FROM codexbar_history",
+				)
+				.all();
+			expect(rows).toEqual([{ used: 25, source: "usage_history:live" }]);
+
+			// A file with only synthetic backfill points reports not found.
+			const backfillOnlyRoot = makeDir("backfill-only-root");
+			mkdirSync(path.join(backfillOnlyRoot, "CodexBar"), { recursive: true });
+			writeFileSync(
+				path.join(backfillOnlyRoot, "CodexBar", "usage-history.jsonl"),
+				JSON.stringify({
+					provider: "codex",
+					windowKind: "secondary",
+					windowMinutes: 10080,
+					source: "backfill",
+					sampledAt: new Date(t0).toISOString(),
+					usedPercent: 15,
+				}),
+			);
+			expect(() => importCodexBar(db, backfillOnlyRoot)).toThrow(
+				CodexBarNotFoundError,
+			);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("stale CODEXBAR_IMPORT_LOGIC_VERSION auto-reconciles on read and decontamination purges observations when inserted is 0", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("logic-heal-db"), "store.sqlite"),
+		);
+		const root = makeDir("logic-heal-root");
+		const historyDir = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(historyDir, { recursive: true });
+
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+		writeFileSync(
+			path.join(historyDir, "claude.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "session",
+						entries: [
+							{ capturedAt: new Date(t0).toISOString(), usedPercent: 20 },
+						],
+					},
+				],
+			}),
+		);
+
+		try {
+			// Seed a legacy polluted state with version=1 in settings.
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS codexbar_history (
+					provider_id TEXT NOT NULL, account_key TEXT NOT NULL, window_id TEXT NOT NULL,
+					label TEXT NOT NULL, fetched_at INTEGER NOT NULL, used REAL NOT NULL, resets_at INTEGER,
+					source TEXT NOT NULL DEFAULT 'history_json', imported_at INTEGER,
+					PRIMARY KEY(provider_id,account_key,window_id,fetched_at)
+				) WITHOUT ROWID;
+				CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+					provider_id TEXT NOT NULL, account_key TEXT NOT NULL, window_id TEXT NOT NULL,
+					resets_at_bucket INTEGER NOT NULL, resets_at INTEGER NOT NULL,
+					window_label TEXT NOT NULL, window_minutes INTEGER NOT NULL, pool_key TEXT NOT NULL,
+					cycle_start_ms INTEGER NOT NULL, cycle_end_ms INTEGER NOT NULL,
+					start_percent REAL NOT NULL, end_percent REAL NOT NULL, delta_percent REAL NOT NULL,
+					usage_usd REAL NOT NULL, tokens INTEGER NOT NULL, requests INTEGER NOT NULL,
+					sessions INTEGER NOT NULL, priced_record_ratio REAL NOT NULL, dominant_model TEXT,
+					implied_capacity_usd REAL NOT NULL, implied_capacity_tokens REAL NOT NULL,
+					implied_capacity_requests REAL NOT NULL, implied_capacity_sessions REAL NOT NULL,
+					updated_at INTEGER NOT NULL,
+					PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+				);
+			`);
+			db.query("INSERT INTO codexbar_history VALUES (?,?,?,?,?,?,?,?,?)").run(
+				"claude",
+				"codexbar-unscoped",
+				"five_hour",
+				"5-hour session",
+				t0,
+				20,
+				null,
+				"history_json",
+				t0,
+			);
+			db.query("INSERT INTO codexbar_history VALUES (?,?,?,?,?,?,?,?,?)").run(
+				"claude",
+				"codexbar-unscoped",
+				"five_hour",
+				"5-hour session",
+				t0 + 60_000,
+				30,
+				null,
+				"usage_history:backfill",
+				t0,
+			);
+			db.exec(`
+				INSERT INTO quota_capacity_observations VALUES (
+					'claude', 'default', 'five_hour', 1, 1000, '5-hour session',
+					300, 'default', 0, 1000, 0, 10, 10, 1, 100, 1, 1, 1, 'claude-sonnet-4-5', 10, 1000, 10, 10, 1000
+				);
+			`);
+			writeSetting(db, CODEXBAR_IMPORT_LOGIC_VERSION_KEY, "1");
+
+			// Reading triggers automatic reconciliation: removes backfill row, purges observations, bumps version.
+			const series = readQuotaHistory(db, {
+				providerId: "claude",
+				includeImports: true,
+				from: 0,
+				until: t0 + 120_000,
+			});
+			expect(series[0]?.points.map((p) => p.usedPercent)).toEqual([20]);
+			expect(readSetting(db, CODEXBAR_IMPORT_LOGIC_VERSION_KEY)).toBe(
+				String(CODEXBAR_IMPORT_LOGIC_VERSION),
+			);
+			expect(
+				db
+					.query<{ c: number }, []>(
+						"SELECT COUNT(*) AS c FROM quota_capacity_observations WHERE provider_id = 'claude'",
+					)
+					.get()?.c,
+			).toBe(0);
+
+			// Re-insert observation + polluted legacy window ID at current version, then re-import with 0 new rows.
+			db.query("INSERT INTO codexbar_history VALUES (?,?,?,?,?,?,?,?,?)").run(
+				"claude",
+				"codexbar-unscoped",
+				"session",
+				"session",
+				t0 + 120_000,
+				40,
+				null,
+				"history_json",
+				t0,
+			);
+			db.exec(`
+				INSERT INTO quota_capacity_observations VALUES (
+					'claude', 'default', 'five_hour', 1, 1000, '5-hour session',
+					300, 'default', 0, 1000, 0, 10, 10, 1, 100, 1, 1, 1, 'claude-sonnet-4-5', 10, 1000, 10, 10, 1000
+				);
+			`);
+			// Remove the extra t0+120_000 point by keeping root at t0 only -> inserted: 0, duplicates: 1
+			const res = importCodexBar(db, root, t0 + 200_000);
+			expect(res).toEqual({ inserted: 0, duplicates: 1, skipped: 0 });
+			expect(
+				db
+					.query<{ c: number }, []>(
+						"SELECT COUNT(*) AS c FROM quota_capacity_observations WHERE provider_id = 'claude'",
+					)
+					.get()?.c,
+			).toBe(0);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("distinguishes corrupt or unreadable files from missing CodexBar history", () => {
+		const db = openStoreDatabase(path.join(makeDir("err-db"), "store.sqlite"));
+		try {
+			// Missing directory -> CodexBarNotFoundError
+			const missingRoot = path.join(tmpRoot, "does-not-exist");
+			expect(() => importCodexBar(db, missingRoot)).toThrow(
+				CodexBarNotFoundError,
+			);
+
+			// Corrupt provider JSON -> CodexBarImportError
+			const corruptJsonRoot = makeDir("corrupt-json-root");
+			const historyDir = path.join(
+				corruptJsonRoot,
+				"com.steipete.codexbar",
+				"history",
+			);
+			mkdirSync(historyDir, { recursive: true });
+			writeFileSync(path.join(historyDir, "codex.json"), "{ invalid json");
+			expect(() => importCodexBar(db, corruptJsonRoot)).toThrow(
+				CodexBarImportError,
+			);
+
+			// Corrupt JSONL lines -> CodexBarImportError
+			const corruptJsonlRoot = makeDir("corrupt-jsonl-root");
+			mkdirSync(path.join(corruptJsonlRoot, "CodexBar"), { recursive: true });
+			writeFileSync(
+				path.join(corruptJsonlRoot, "CodexBar", "usage-history.jsonl"),
+				"not json at all\n",
+			);
+			expect(() => importCodexBar(db, corruptJsonlRoot)).toThrow(
+				CodexBarImportError,
+			);
+
+			// Unreadable history path (regular file where directory expected) -> CodexBarImportError
+			const badDirRoot = makeDir("bad-dir-root");
+			mkdirSync(path.join(badDirRoot, "com.steipete.codexbar"), {
+				recursive: true,
+			});
+			writeFileSync(
+				path.join(badDirRoot, "com.steipete.codexbar", "history"),
+				"not a directory",
+			);
+			expect(() => importCodexBar(db, badDirRoot)).toThrow(CodexBarImportError);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("cleans superseded Codex UUID accounts on preferredAccountKey switch and links UUID history when native Codex uses default", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("codex-uuid-db"), "store.sqlite"),
+		);
+		const root = makeDir("codex-uuid-root");
+		const historyDir = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(historyDir, { recursive: true });
+
+		const uuidA = "11111111-1111-4111-8111-111111111111";
+		const uuidB = "22222222-2222-4222-8222-222222222222";
+		const rawKeyA = `codex:v1:provider-account:${uuidA}`;
+		const rawKeyB = `codex:v1:provider-account:${uuidB}`;
+
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+		const t1 = t0 + 3_600_000;
+		const resetB = t0 + 5 * 3_600_000;
+
+		const writeCodex = (preferred: string) => {
+			writeFileSync(
+				path.join(historyDir, "codex.json"),
+				JSON.stringify({
+					version: 1,
+					preferredAccountKey: preferred,
+					accounts: {
+						[rawKeyA]: [
+							{
+								name: "session",
+								entries: [
+									{
+										capturedAt: new Date(t0).toISOString(),
+										usedPercent: 10,
+										resetsAt: new Date(resetB).toISOString(),
+									},
+								],
+							},
+						],
+						[rawKeyB]: [
+							{
+								name: "session",
+								entries: [
+									{
+										capturedAt: new Date(t0).toISOString(),
+										usedPercent: 0,
+										resetsAt: new Date(resetB).toISOString(),
+									},
+									{
+										capturedAt: new Date(t1).toISOString(),
+										usedPercent: 30,
+										resetsAt: new Date(resetB).toISOString(),
+									},
+								],
+							},
+						],
+					},
+				}),
+			);
+		};
+
+		try {
+			writeCodex(rawKeyA);
+			expect(importCodexBar(db, root)).toEqual({
+				inserted: 1,
+				duplicates: 0,
+				skipped: 0,
+			});
+
+			writeCodex(rawKeyB);
+			expect(importCodexBar(db, root)).toEqual({
+				inserted: 2,
+				duplicates: 0,
+				skipped: 0,
+			});
+
+			const accountKeys = db
+				.query<{ account_key: string }, []>(
+					"SELECT DISTINCT account_key FROM codexbar_history WHERE provider_id = 'codex'",
+				)
+				.all()
+				.map((r) => r.account_key);
+			expect(accountKeys).toEqual([uuidB]);
+
+			// Native Codex uses accountKey: "default" -> readQuotaHistory & value analytics must still merge uuidB!
+			const nativeSnap = makeSnapshot({
+				providerId: "codex",
+				displayName: "Codex",
+				harnessId: "codex",
+				accountKey: "default",
+				fetchedAt: t1 + 60_000,
+				windows: [
+					makeWindow({
+						id: "primary",
+						label: "5-hour session",
+						usedPercent: 30,
+						windowMinutes: 300,
+						resetsAt: resetB,
+					}),
+				],
+			});
+			insertQuotaSnapshots(db, [nativeSnap]);
+			db.query(
+				`INSERT INTO usage_records (
+					harness, session_id, message_id, model, timestamp,
+					input_tokens, output_tokens, cost_usd, cost_estimated
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				"codex",
+				"codex-s1",
+				"codex-m1",
+				"gpt-5",
+				t0 + 1800_000,
+				100_000,
+				20_000,
+				6,
+				0,
+			);
+
+			const linked = readQuotaHistory(db, {
+				providerId: "codex",
+				accountKey: "default",
+				includeImports: true,
+				from: 0,
+				until: t1 + 120_000,
+			});
+			expect(
+				linked
+					.find((s) => s.windowId === "primary")
+					?.points.map((p) => p.usedPercent),
+			).toEqual([0, 30, 30]);
+
+			const value = computeQuotaValuePayload(
+				db,
+				[nativeSnap],
+				[
+					{
+						providerId: "codex",
+						enabled: true,
+						hasManualKey: false,
+						maskedKey: null,
+						monthlyPriceUsd: 20,
+					},
+				],
+				{
+					providerId: "codex",
+					nowMs: t1 + 120_000,
+					periodDays: 30,
+					historyDays: 90,
+				},
+			);
+			expect(value.providers[0]?.totalObservations).toBe(1);
+			expect(value.providers[0]?.windows[0]?.estimatedCapacityUsd).toBeCloseTo(
+				20,
+				4,
+			);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("clearCodexBarHistory scopes quota_capacity_observations deletion to providers with codexbar_history", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("clear-scoped-db"), "store.sqlite"),
+		);
+		const root = makeDir("clear-scoped-root");
+		const historyDir = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(historyDir, { recursive: true });
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+
+		writeFileSync(
+			path.join(historyDir, "claude.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "session",
+						entries: [
+							{ capturedAt: new Date(t0).toISOString(), usedPercent: 25 },
+						],
+					},
+				],
+			}),
+		);
+
+		try {
+			importCodexBar(db, root, t0);
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+					provider_id TEXT NOT NULL, account_key TEXT NOT NULL, window_id TEXT NOT NULL,
+					resets_at_bucket INTEGER NOT NULL, resets_at INTEGER NOT NULL,
+					window_label TEXT NOT NULL, window_minutes INTEGER NOT NULL, pool_key TEXT NOT NULL,
+					cycle_start_ms INTEGER NOT NULL, cycle_end_ms INTEGER NOT NULL,
+					start_percent REAL NOT NULL, end_percent REAL NOT NULL, delta_percent REAL NOT NULL,
+					usage_usd REAL NOT NULL, tokens INTEGER NOT NULL, requests INTEGER NOT NULL,
+					sessions INTEGER NOT NULL, priced_record_ratio REAL NOT NULL, dominant_model TEXT,
+					implied_capacity_usd REAL NOT NULL, implied_capacity_tokens REAL NOT NULL,
+					implied_capacity_requests REAL NOT NULL, implied_capacity_sessions REAL NOT NULL,
+					updated_at INTEGER NOT NULL,
+					PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+				);
+				INSERT INTO quota_capacity_observations VALUES
+					('claude', 'default', 'five_hour', 1, 1000, '5-hour session',
+					 300, 'default', 0, 1000, 0, 10, 10, 1, 100, 1, 1, 1, 'claude-sonnet-4-5', 10, 1000, 10, 10, 1000),
+					('kimi', 'default', 'five_hour', 1, 1000, '5-hour session',
+					 300, 'default', 0, 1000, 0, 20, 20, 2, 200, 2, 1, 1, 'kimi-k2', 10, 1000, 10, 10, 1000);
+			`);
+
+			expect(clearCodexBarHistory(db)).toEqual({
+				deletedPoints: 1,
+				clearedProviders: 1,
+			});
+
+			const remainingProviders = db
+				.query<{ provider_id: string }, []>(
+					"SELECT provider_id FROM quota_capacity_observations",
+				)
+				.all()
+				.map((r) => r.provider_id);
+			expect(remainingProviders).toEqual(["kimi"]);
+
+			// Second clear when codexbar_history is empty also preserves native-only observations.
+			expect(clearCodexBarHistory(db)).toEqual({
+				deletedPoints: 0,
+				clearedProviders: 0,
+			});
+			expect(
+				db
+					.query<{ c: number }, []>(
+						"SELECT COUNT(*) AS c FROM quota_capacity_observations WHERE provider_id = 'kimi'",
+					)
+					.get()?.c,
+			).toBe(1);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("selectPreferredHistoryBucket falls back to active populated buckets when preferredAccountKey is empty", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("empty-preferred-db"), "store.sqlite"),
+		);
+		const root = makeDir("empty-preferred-root");
+		const historyDir = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(historyDir, { recursive: true });
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+
+		writeFileSync(
+			path.join(historyDir, "claude.json"),
+			JSON.stringify({
+				preferredAccountKey: "empty-account",
+				accounts: {
+					"empty-account": [{ name: "session", entries: [] }],
+					"active-account": [
+						{
+							name: "session",
+							entries: [
+								{ capturedAt: new Date(t0).toISOString(), usedPercent: 42 },
+							],
+						},
+					],
+				},
+			}),
+		);
+		writeFileSync(
+			path.join(historyDir, "codex.json"),
+			JSON.stringify({
+				preferredAccountKey: "__unscoped__",
+				unscoped: [],
+				accounts: {
+					"codex:v1:provider-account:33333333-3333-4333-8333-333333333333": [
+						{
+							name: "weekly",
+							entries: [
+								{ capturedAt: new Date(t0).toISOString(), usedPercent: 18 },
+							],
+						},
+					],
+				},
+			}),
+		);
+
+		try {
+			expect(importCodexBar(db, root, t0)).toEqual({
+				inserted: 2,
+				duplicates: 0,
+				skipped: 0,
+			});
+
+			const claudeSeries = readQuotaHistory(db, {
+				providerId: "claude",
+				includeImports: true,
+				from: 0,
+				until: t0 + 1000,
+			});
+			expect(claudeSeries[0]?.points.map((p) => p.usedPercent)).toEqual([42]);
+
+			const codexAccounts = db
+				.query<{ account_key: string }, []>(
+					"SELECT DISTINCT account_key FROM codexbar_history WHERE provider_id = 'codex'",
+				)
+				.all()
+				.map((r) => r.account_key);
+			expect(codexAccounts).toEqual(["33333333-3333-4333-8333-333333333333"]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("filters superseded Antigravity fallback observations before candidate checks and caches logic version per DB", () => {
+		const db = openStoreDatabase(
+			path.join(makeDir("ag-superseded-db"), "store.sqlite"),
+		);
+		const root = makeDir("ag-superseded-root");
+		const historyDir = path.join(root, "com.steipete.codexbar", "history");
+		mkdirSync(historyDir, { recursive: true });
+		const t0 = Date.parse("2026-12-10T10:00:00Z");
+
+		writeFileSync(
+			path.join(historyDir, "antigravity.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "antigravityGemini",
+						entries: [
+							{ capturedAt: new Date(t0).toISOString(), usedPercent: 35 },
+						],
+					},
+				],
+			}),
+		);
+
+		try {
+			insertQuotaSnapshots(db, [
+				makeSnapshot({
+					providerId: "antigravity",
+					accountKey: "default",
+					fetchedAt: t0,
+					windows: [
+						makeWindow({
+							id: "antigravity-quota-summary-gemini-5h",
+							label: "Gemini 5-hour",
+							usedPercent: 12,
+							windowMinutes: 300,
+						}),
+					],
+				}),
+			]);
+
+			// Only superseded Antigravity observations exist while native summary exists -> CodexBarNotFoundError cleanly before transaction.
+			expect(() => importCodexBar(db, root, t0)).toThrow(CodexBarNotFoundError);
+
+			// Adding a valid provider alongside superseded Antigravity observations succeeds and commits.
+			writeFileSync(
+				path.join(historyDir, "claude.json"),
+				JSON.stringify({
+					unscoped: [
+						{
+							name: "session",
+							entries: [
+								{ capturedAt: new Date(t0).toISOString(), usedPercent: 19 },
+							],
+						},
+					],
+				}),
+			);
+			expect(importCodexBar(db, root, t0)).toEqual({
+				inserted: 1,
+				duplicates: 0,
+				skipped: 0,
+			});
+
+			// Repeated reads work via WeakSet cache, while clearCodexBarHistory resets the cache.
+			expect(getCodexBarImportStatus(db).totalPoints).toBe(1);
+			expect(getCodexBarImportStatus(db).totalPoints).toBe(1);
+
+			expect(clearCodexBarHistory(db)).toEqual({
+				deletedPoints: 1,
+				clearedProviders: 1,
+			});
+
+			// After clear, re-inserting a legacy backfill row with downgraded version reconciles reliably on read.
+			db.query("INSERT INTO codexbar_history VALUES (?,?,?,?,?,?,?,?,?)").run(
+				"claude",
+				"codexbar-unscoped",
+				"five_hour",
+				"5-hour session",
+				t0,
+				22,
+				null,
+				"usage_history:backfill",
+				t0,
+			);
+			writeSetting(db, CODEXBAR_IMPORT_LOGIC_VERSION_KEY, "1");
+			const healedStatus = getCodexBarImportStatus(db);
+			expect(healedStatus.totalPoints).toBe(0);
+			expect(readSetting(db, CODEXBAR_IMPORT_LOGIC_VERSION_KEY)).toBe(
+				String(CODEXBAR_IMPORT_LOGIC_VERSION),
+			);
 		} finally {
 			db.close();
 		}

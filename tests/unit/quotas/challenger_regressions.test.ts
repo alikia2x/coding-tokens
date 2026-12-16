@@ -749,4 +749,70 @@ describe("Quota Persistence, Cooldown, Retention & Concurrency", () => {
 		);
 		expect(zedErr.accountKey).toBe("user_777");
 	});
+
+	test("QuotaService skips status() computation during CodexBar import/clear when no SSE listeners exist", () => {
+		const { home, dbPath, platformPaths } = makeTempEnv();
+		const historyDir = join(
+			home,
+			"Library",
+			"Application Support",
+			"com.steipete.codexbar",
+			"history",
+		);
+		mkdirSync(historyDir, { recursive: true });
+		writeFileSync(
+			join(historyDir, "codex.json"),
+			JSON.stringify({
+				unscoped: [
+					{
+						name: "weekly",
+						entries: [{ capturedAt: "2026-07-18T09:00:00Z", usedPercent: 22 }],
+					},
+				],
+			}),
+		);
+
+		const db = openStoreDatabase(dbPath);
+		let hasListeners = false;
+		let statusCalls = 0;
+		const events: StoreStreamEvent[] = [];
+
+		const service = new QuotaService({
+			getDb: () => db,
+			getSettings: () => ({ ...DEFAULT_SETTINGS }),
+			emitEvent: (ev) => events.push(ev),
+			hasEventListeners: () => hasListeners,
+			platformPaths,
+			skipLiveProbes: true,
+			skipAutoQuotaRefresh: true,
+			nowFn: () => 1_750_000_000_000,
+		});
+		const origStatus = service.status.bind(service);
+		service.status = () => {
+			statusCalls += 1;
+			return origStatus();
+		};
+
+		try {
+			expect(service.importCodexBarHistory()).toMatchObject({ inserted: 1 });
+			expect(service.clearCodexBarHistory()).toMatchObject({
+				deletedPoints: 1,
+				clearedProviders: 1,
+			});
+			expect(statusCalls).toBe(0);
+			expect(events).toHaveLength(0);
+
+			hasListeners = true;
+			expect(service.importCodexBarHistory()).toMatchObject({ inserted: 1 });
+			expect(service.clearCodexBarHistory()).toMatchObject({
+				deletedPoints: 1,
+				clearedProviders: 1,
+			});
+			expect(statusCalls).toBe(2);
+			expect(events).toHaveLength(2);
+		} finally {
+			service.dispose();
+			db.close();
+		}
+	});
 });

@@ -8,7 +8,11 @@ import {
 	insertQuotaSnapshots,
 	pruneQuotaSnapshots,
 } from "../../../server/data/quota-db";
-import { computeQuotaValuePayload } from "../../../server/data/quota-value";
+import {
+	computeQuotaValuePayload,
+	QUOTA_VALUE_LOGIC_VERSION,
+	QUOTA_VALUE_LOGIC_VERSION_KEY,
+} from "../../../server/data/quota-value";
 import {
 	openSqliteDatabase,
 	type SqliteDatabase,
@@ -445,6 +449,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				) VALUES ('codex', 's1', 'm1', 'gpt-5', 1740000000000, 100, 50, 0.25);
 				PRAGMA user_version = 11;
 			`);
+			seed.exec("PRAGMA journal_mode = DELETE;");
 			seed.close();
 
 			const migrated = openStoreDatabase(dbPath);
@@ -522,6 +527,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				);
 				PRAGMA user_version = 12;
 			`);
+			seed.exec("PRAGMA journal_mode = DELETE;");
 			seed.close();
 
 			const migrated = openStoreDatabase(dbPath);
@@ -550,6 +556,208 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 			} finally {
 				migrated.close();
 			}
+		} finally {
+			rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	test("stale QUOTA_VALUE_LOGIC_VERSION automatically purges cached observations and updates settings", () => {
+		const db = createTestDb();
+		const nowMs = Date.UTC(2026, 5, 10, 12, 0, 0);
+		db.exec(`
+			CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+			CREATE TABLE quota_capacity_observations (
+				provider_id TEXT NOT NULL,
+				account_key TEXT NOT NULL,
+				window_id TEXT NOT NULL,
+				resets_at_bucket INTEGER NOT NULL,
+				resets_at INTEGER NOT NULL,
+				window_label TEXT NOT NULL,
+				window_minutes INTEGER NOT NULL,
+				pool_key TEXT NOT NULL,
+				cycle_start_ms INTEGER NOT NULL,
+				cycle_end_ms INTEGER NOT NULL,
+				start_percent REAL NOT NULL,
+				end_percent REAL NOT NULL,
+				delta_percent REAL NOT NULL,
+				usage_usd REAL NOT NULL,
+				tokens INTEGER NOT NULL,
+				requests INTEGER NOT NULL,
+				sessions INTEGER NOT NULL,
+				priced_record_ratio REAL NOT NULL,
+				dominant_model TEXT,
+				implied_capacity_usd REAL NOT NULL,
+				implied_capacity_tokens REAL NOT NULL,
+				implied_capacity_requests REAL NOT NULL,
+				implied_capacity_sessions REAL NOT NULL,
+				updated_at INTEGER NOT NULL,
+				PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+			);
+			INSERT INTO quota_capacity_observations VALUES (
+				'codex', 'default', 'secondary', 100, 100000, 'Weekly', 10080, 'default',
+				1000, 90000, 0, 20, 20, 10, 1000, 10, 1, 1, 'gpt-5', 50, 5000, 50, 5, 90000
+			);
+		`);
+		db.query("INSERT INTO settings (key, value) VALUES (?, ?)").run(
+			QUOTA_VALUE_LOGIC_VERSION_KEY,
+			"1",
+		);
+
+		computeQuotaValuePayload(db, [], [], { nowMs });
+
+		expect(
+			db
+				.query<{ c: number }, []>(
+					"SELECT COUNT(*) AS c FROM quota_capacity_observations",
+				)
+				.get()?.c,
+		).toBe(0);
+		expect(
+			db
+				.query<{ value: string }, [string]>(
+					"SELECT value FROM settings WHERE key = ?",
+				)
+				.get(QUOTA_VALUE_LOGIC_VERSION_KEY)?.value,
+		).toBe(String(QUOTA_VALUE_LOGIC_VERSION));
+	});
+
+	test("readonly DB skips stale quota_capacity_observations when version is missing or older, and rethrows non-readonly errors", () => {
+		const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ct-qv-readonly-"));
+		try {
+			const dbPath = path.join(tmpDir, "readonly-stale.sqlite");
+			const nowMs = Date.UTC(2026, 5, 10, 12, 0, 0);
+			const cycleStart = nowMs - 6 * HOUR_MS;
+			const resetsAt = cycleStart + 5 * HOUR_MS;
+
+			const seed = openStoreDatabase(dbPath);
+			seed.exec(`
+				CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+					provider_id TEXT NOT NULL, account_key TEXT NOT NULL, window_id TEXT NOT NULL,
+					resets_at_bucket INTEGER NOT NULL, resets_at INTEGER NOT NULL,
+					window_label TEXT NOT NULL, window_minutes INTEGER NOT NULL, pool_key TEXT NOT NULL,
+					cycle_start_ms INTEGER NOT NULL, cycle_end_ms INTEGER NOT NULL,
+					start_percent REAL NOT NULL, end_percent REAL NOT NULL, delta_percent REAL NOT NULL,
+					usage_usd REAL NOT NULL, tokens INTEGER NOT NULL, requests INTEGER NOT NULL,
+					sessions INTEGER NOT NULL, priced_record_ratio REAL NOT NULL, dominant_model TEXT,
+					implied_capacity_usd REAL NOT NULL, implied_capacity_tokens REAL NOT NULL,
+					implied_capacity_requests REAL NOT NULL, implied_capacity_sessions REAL NOT NULL,
+					updated_at INTEGER NOT NULL,
+					PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+				);
+			`);
+			seed
+				.query(
+					`INSERT INTO usage_records (harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					"codex",
+					"sess-ro",
+					"msg-ro",
+					"gpt-5",
+					cycleStart + HOUR_MS,
+					500_000,
+					100_000,
+					10,
+				);
+
+			const snap1: QuotaProviderSnapshot = {
+				providerId: "codex",
+				accountKey: "acct-ro",
+				displayName: "Codex",
+				harnessId: "codex",
+				credentialStatus: "valid",
+				fetchStatus: "ok",
+				authSource: "credential_file",
+				planName: "plus",
+				accountLabel: "user@example.com",
+				windows: [
+					{
+						id: "secondary",
+						label: "Weekly",
+						usedPercent: 0,
+						remainingPercent: 100,
+						windowMinutes: 10_080,
+						resetsAt,
+						resetDescription: null,
+						usedAmount: null,
+						limitAmount: null,
+						unit: null,
+						isPrimary: false,
+						paceExpectedPercent: null,
+					},
+				],
+				extraUsage: null,
+				resetCreditsCount: null,
+				errorCode: null,
+				errorMessage: null,
+				fetchedAt: cycleStart + 5 * 60_000,
+				lastValidAt: cycleStart + 5 * 60_000,
+				stale: false,
+			};
+			const baseWindow = snap1.windows[0];
+			if (!baseWindow) throw new Error("Expected baseWindow");
+			const snap2: QuotaProviderSnapshot = {
+				...snap1,
+				windows: [{ ...baseWindow, usedPercent: 20, remainingPercent: 80 }],
+				fetchedAt: cycleStart + 2 * HOUR_MS,
+				lastValidAt: cycleStart + 2 * HOUR_MS,
+			};
+			insertQuotaSnapshots(seed, [snap1, snap2]);
+
+			// Insert an obviously bogus stale persisted observation with an older version (1)
+			const bogusBucket = Math.round((resetsAt - 10 * HOUR_MS) / 300_000);
+			seed.exec(`
+				INSERT INTO quota_capacity_observations VALUES (
+					'codex', 'acct-ro', 'secondary', ${bogusBucket}, ${resetsAt - 10 * HOUR_MS},
+					'Weekly', 10080, 'default', ${cycleStart - 10 * HOUR_MS}, ${cycleStart - 8 * HOUR_MS},
+					0, 10, 10, 9999, 1000, 1, 1, 1, 'gpt-5', 99999, 10000, 10, 10, ${cycleStart - 8 * HOUR_MS}
+				);
+				INSERT OR REPLACE INTO settings (key, value) VALUES ('${QUOTA_VALUE_LOGIC_VERSION_KEY}', '1');
+			`);
+			seed.exec("PRAGMA journal_mode = DELETE;");
+			seed.close();
+
+			const roDb = openSqliteDatabase(dbPath, { readonly: true });
+			try {
+				const payload = computeQuotaValuePayload(roDb, [snap2], [], { nowMs });
+				const codex = payload.providers[0];
+				// Must ignore stale 99999 observation and recompute from snapshots ($10 / 20% = $50).
+				expect(codex?.totalObservations).toBe(1);
+				expect(codex?.windows[0]?.estimatedCapacityUsd).toBeCloseTo(50, 3);
+			} finally {
+				roDb.close();
+			}
+
+			// Missing version key on readonly DB also ignores stale persisted observations.
+			const writable = openStoreDatabase(dbPath);
+			writable
+				.query("DELETE FROM settings WHERE key = ?")
+				.run(QUOTA_VALUE_LOGIC_VERSION_KEY);
+			writable.exec("PRAGMA journal_mode = DELETE;");
+			writable.close();
+
+			const roMissingVersion = openSqliteDatabase(dbPath, { readonly: true });
+			try {
+				const payload = computeQuotaValuePayload(
+					roMissingVersion,
+					[snap2],
+					[],
+					{ nowMs },
+				);
+				const codex = payload.providers[0];
+				expect(codex?.totalObservations).toBe(1);
+				expect(codex?.windows[0]?.estimatedCapacityUsd).toBeCloseTo(50, 3);
+			} finally {
+				roMissingVersion.close();
+			}
+
+			// Non-readonly unexpected errors (such as a closed DB) are rethrown, not swallowed.
+			const closedDb = createTestDb();
+			closedDb.close();
+			expect(() =>
+				computeQuotaValuePayload(closedDb, [], [], { nowMs }),
+			).toThrow();
 		} finally {
 			rmSync(tmpDir, { recursive: true, force: true });
 		}

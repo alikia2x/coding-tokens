@@ -16,6 +16,7 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
+import { formatNumber } from "~/lib/format";
 import { useT } from "~/lib/i18n";
 import { useSettings } from "~/lib/settings";
 
@@ -23,17 +24,20 @@ export interface SingleExportOptions {
 	level: SessionDetailLevel;
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
+	includeSubagents: boolean;
 }
 
 export function SessionExportPopover({
 	defaultDetailLevel,
 	exporting,
 	iconOnly = false,
+	subagentCount = 0,
 	onExport,
 }: {
 	defaultDetailLevel: SessionDetailLevel;
 	exporting: boolean;
 	iconOnly?: boolean;
+	subagentCount?: number;
 	onExport: (options: SingleExportOptions) => void | Promise<void>;
 }) {
 	const t = useT();
@@ -48,18 +52,23 @@ export function SessionExportPopover({
 	const [includeTokenStats, setIncludeTokenStats] = useState(
 		settings.singleExportIncludeTokenStats,
 	);
+	const [includeSubagents, setIncludeSubagents] = useState(
+		settings.singleExportIncludeSubagents ?? false,
+	);
 
 	useEffect(() => {
 		if (!open) return;
 		setLevel(settings.singleExportDetailLevel ?? defaultDetailLevel);
 		setIncludeTimestamps(settings.singleExportIncludeTimestamps);
 		setIncludeTokenStats(settings.singleExportIncludeTokenStats);
+		setIncludeSubagents(settings.singleExportIncludeSubagents ?? false);
 	}, [
 		open,
 		defaultDetailLevel,
 		settings.singleExportDetailLevel,
 		settings.singleExportIncludeTimestamps,
 		settings.singleExportIncludeTokenStats,
+		settings.singleExportIncludeSubagents,
 	]);
 
 	return (
@@ -149,6 +158,32 @@ export function SessionExportPopover({
 					/>
 				</div>
 
+				<div className="flex items-center justify-between gap-3">
+					<Label
+						htmlFor="single-export-subagents"
+						className="flex min-w-0 flex-col items-start gap-1 text-[12px] font-normal text-muted-foreground"
+					>
+						<span>{t("sessions.exportIncludeSubagents")}</span>
+						{subagentCount > 0 ? (
+							<span className="text-[11px] text-muted-foreground/75 tabular">
+								{t("count.subagents", {
+									count: subagentCount,
+									formatted: formatNumber(subagentCount),
+								})}
+							</span>
+						) : null}
+					</Label>
+					<Switch
+						id="single-export-subagents"
+						checked={includeSubagents}
+						onCheckedChange={(checked) => {
+							setIncludeSubagents(checked);
+							updateSettings({ singleExportIncludeSubagents: checked });
+						}}
+						aria-label={t("sessions.exportIncludeSubagents")}
+					/>
+				</div>
+
 				<div className="pt-1">
 					<Button
 						size="sm"
@@ -160,6 +195,7 @@ export function SessionExportPopover({
 								level,
 								includeTimestamps,
 								includeTokenStats,
+								includeSubagents,
 							});
 						}}
 					>

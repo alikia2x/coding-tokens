@@ -3,12 +3,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
+	CodexBarClearResult,
+	CodexBarImportStatus,
 	QuotaHistoryPayload,
 	QuotaProviderConfig,
 	QuotaStatusPayload,
 	StoreStreamEvent,
 } from "@shared/types";
 import { handleApi } from "../../server/api";
+import { CODEXBAR_IMPORT_LOGIC_VERSION } from "../../server/data/codexbar";
 import { store } from "../../server/data/store";
 import { runQuotasCommand } from "../../src/cli/commands/quotas";
 import { DefaultPlatformPathService } from "../../src/platform/paths";
@@ -96,6 +99,197 @@ describe("Quotas Server API & CLI Integration", () => {
 			await handleApi(req, new URL(req.url))
 		).json();
 		expect(result.series[0]?.points[0]?.usedPercent).toBe(12);
+	});
+
+	test("exposes CodexBar status/clear HTTP endpoints with SSE events, 422 corrupt handling, and CLI --status / --clear", async () => {
+		const { home, dbPath, platformPaths } = makeTempWorkspace();
+		store.configure({
+			dbPath,
+			quotaPlatformPaths: platformPaths,
+			useIndexWorker: false,
+			skipAutoPricingRefresh: true,
+			skipAutoQuotaRefresh: true,
+			skipLiveProbes: true,
+		});
+
+		const events: StoreStreamEvent[] = [];
+		const unsubscribe = store.subscribeEvents((ev) => events.push(ev));
+
+		try {
+			// 1. Initial GET status is empty
+			const emptyStatusRes = await handleApi(
+				apiRequest("/api/quotas/import-codexbar"),
+				new URL("http://127.0.0.1:4190/api/quotas/import-codexbar"),
+			);
+			expect(emptyStatusRes.status).toBe(200);
+			expect((await emptyStatusRes.json()) as CodexBarImportStatus).toEqual({
+				totalPoints: 0,
+				providerCount: 0,
+				providers: [],
+				earliestAt: null,
+				latestAt: null,
+				importedAt: null,
+				logicVersion: CODEXBAR_IMPORT_LOGIC_VERSION,
+			});
+
+			// 2. Missing CodexBar history -> 404
+			const missingRes = await handleApi(
+				apiRequest("/api/quotas/import-codexbar", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ confirm: true }),
+				}),
+				new URL("http://127.0.0.1:4190/api/quotas/import-codexbar"),
+			);
+			expect(missingRes.status).toBe(404);
+
+			// 3. Corrupt CodexBar file -> 422 (distinct from 404)
+			const dir = join(
+				home,
+				"Library",
+				"Application Support",
+				"com.steipete.codexbar",
+				"history",
+			);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "codex.json"), "{ bad json");
+			const corruptRes = await handleApi(
+				apiRequest("/api/quotas/import-codexbar", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ confirm: true }),
+				}),
+				new URL("http://127.0.0.1:4190/api/quotas/import-codexbar"),
+			);
+			expect(corruptRes.status).toBe(422);
+
+			// 4. Valid import -> 200 + quota:updated SSE + populated GET status
+			const t0 = Date.parse("2026-07-18T09:00:00Z");
+			writeFileSync(
+				join(dir, "codex.json"),
+				JSON.stringify({
+					unscoped: [
+						{
+							name: "weekly",
+							entries: [
+								{ capturedAt: new Date(t0).toISOString(), usedPercent: 18 },
+							],
+						},
+					],
+				}),
+			);
+			const okRes = await handleApi(
+				apiRequest("/api/quotas/import-codexbar", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ confirm: true }),
+				}),
+				new URL("http://127.0.0.1:4190/api/quotas/import-codexbar"),
+			);
+			expect(okRes.status).toBe(200);
+			expect(await okRes.json()).toEqual({
+				inserted: 1,
+				duplicates: 0,
+				skipped: 0,
+			});
+			expect(events.filter((e) => e.event === "quota:updated")).toHaveLength(1);
+
+			const filledStatusRes = await handleApi(
+				apiRequest("/api/quotas/import-codexbar"),
+				new URL("http://127.0.0.1:4190/api/quotas/import-codexbar"),
+			);
+			const filledStatus =
+				(await filledStatusRes.json()) as CodexBarImportStatus;
+			expect(filledStatus.totalPoints).toBe(1);
+			expect(filledStatus.providers).toEqual(["codex"]);
+			expect(filledStatus.earliestAt).toBe(t0);
+			expect(filledStatus.latestAt).toBe(t0);
+			expect(typeof filledStatus.importedAt).toBe("number");
+
+			// 5. CLI --status & --clear (and clean table formatting without middle dots or semicolons)
+			unsubscribe();
+			store.close();
+
+			const runCli = async (cliArgs: string[]) => {
+				const captured: string[] = [];
+				const origLog = console.log;
+				console.log = (...args: unknown[]) => {
+					captured.push(args.map((a) => String(a)).join(" "));
+				};
+				try {
+					await runQuotasCommand(cliArgs);
+				} finally {
+					console.log = origLog;
+				}
+				return captured.join("\n");
+			};
+
+			const cliStatusJson = await runCli([
+				"import-codexbar",
+				"--status",
+				"--db",
+				dbPath,
+				"--format",
+				"json",
+				"--quiet",
+			]);
+			expect(
+				(JSON.parse(cliStatusJson) as CodexBarImportStatus).totalPoints,
+			).toBe(1);
+
+			const cliStatusTable = await runCli([
+				"import-codexbar",
+				"--status",
+				"--db",
+				dbPath,
+				"--no-color",
+			]);
+			expect(cliStatusTable).not.toContain("·");
+			expect(cliStatusTable).not.toContain(";");
+			expect(cliStatusTable).not.toContain("；");
+
+			const cliClearJson = await runCli([
+				"import-codexbar",
+				"--clear",
+				"--db",
+				dbPath,
+				"--format",
+				"json",
+				"--quiet",
+			]);
+			expect(JSON.parse(cliClearJson) as CodexBarClearResult).toEqual({
+				deletedPoints: 1,
+				clearedProviders: 1,
+			});
+
+			// 6. Re-open store, import again, and verify DELETE /api/quotas/import-codexbar emits SSE and clears
+			store.configure({
+				dbPath,
+				quotaPlatformPaths: platformPaths,
+				useIndexWorker: false,
+				skipAutoPricingRefresh: true,
+				skipAutoQuotaRefresh: true,
+				skipLiveProbes: true,
+			});
+			const events2: StoreStreamEvent[] = [];
+			const unsub2 = store.subscribeEvents((ev) => events2.push(ev));
+			store.importCodexBarHistory();
+			const delRes = await handleApi(
+				apiRequest("/api/quotas/import-codexbar", { method: "DELETE" }),
+				new URL("http://127.0.0.1:4190/api/quotas/import-codexbar"),
+			);
+			expect(delRes.status).toBe(200);
+			expect((await delRes.json()) as CodexBarClearResult).toEqual({
+				deletedPoints: 1,
+				clearedProviders: 1,
+			});
+			expect(events2.filter((e) => e.event === "quota:updated")).toHaveLength(
+				2,
+			);
+			unsub2();
+		} finally {
+			unsubscribe();
+		}
 	});
 	test("masks manual keys across config/status endpoints, retains stale windows on 429, clears on 401, and cleans up on store.close()", async () => {
 		const { home, dbPath, platformPaths } = makeTempWorkspace();

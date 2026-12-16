@@ -37,6 +37,7 @@ import {
 	QUOTA_PROVIDER_IDS,
 	SESSION_DETAIL_LEVELS,
 } from "@shared/types";
+import { createZipArchive } from "../src/exporter";
 import { defaultPlatformPathService } from "../src/platform/paths";
 import { defaultHarnessRegistry } from "../src/providers/registry";
 import { explorePayload } from "./data/explore";
@@ -358,6 +359,9 @@ function validateSettingsPatch(
 			case "batchExportIncludeTokenStats":
 				patch.batchExportIncludeTokenStats = assertBoolean(value, key);
 				break;
+			case "batchExportIncludeSubagents":
+				patch.batchExportIncludeSubagents = assertBoolean(value, key);
+				break;
 			case "batchExportAsZip":
 				patch.batchExportAsZip = assertBoolean(value, key);
 				break;
@@ -375,6 +379,9 @@ function validateSettingsPatch(
 				break;
 			case "singleExportIncludeTokenStats":
 				patch.singleExportIncludeTokenStats = assertBoolean(value, key);
+				break;
+			case "singleExportIncludeSubagents":
+				patch.singleExportIncludeSubagents = assertBoolean(value, key);
 				break;
 			case "liveTrackingEnabled":
 				patch.liveTrackingEnabled = assertBoolean(value, key);
@@ -1386,6 +1393,7 @@ export async function handleApi(
 				typeof body.includeTokenStats === "boolean"
 					? body.includeTokenStats
 					: false;
+			const includeSubagents = body.includeSubagents === true;
 			const directory = validateExportDirectory(body.directory);
 			const asZip = body.asZip === true;
 			const organization = (
@@ -1421,6 +1429,7 @@ export async function handleApi(
 									detail: level,
 									includeTimestamps,
 									includeTokenStats,
+									includeSubagents,
 									organization,
 									pathTemplate,
 									signal: exportAbort.signal,
@@ -1447,6 +1456,7 @@ export async function handleApi(
 									detail: level,
 									includeTimestamps,
 									includeTokenStats,
+									includeSubagents,
 									directory,
 									asZip,
 									organization,
@@ -1488,6 +1498,7 @@ export async function handleApi(
 				detail: level,
 				includeTimestamps,
 				includeTokenStats,
+				includeSubagents,
 				directory,
 				asZip,
 				organization,
@@ -1526,13 +1537,30 @@ export async function handleApi(
 				typeof body.includeTokenStats === "boolean"
 					? body.includeTokenStats
 					: false;
+			const includeSubagents = body.includeSubagents === true;
 			const directory = validateExportDirectory(body.directory);
 			if (body.download === true) {
 				const rendered = await renderSingleSessionExport(
 					`${harness}:${sessionId}`,
 					level,
-					{ includeTimestamps, includeTokenStats },
+					{ includeTimestamps, includeTokenStats, includeSubagents },
 				);
+				if (rendered.subagents.length > 0) {
+					const zipBytes = createZipArchive([
+						{ name: rendered.filename, content: rendered.markdown },
+						...rendered.subagents.map((sub) => ({
+							name: `subagents/${sub.filename}`,
+							content: sub.markdown,
+						})),
+					]);
+					const zipFilename = rendered.filename.replace(/\.md$/iu, ".zip");
+					return new Response(Buffer.from(zipBytes), {
+						headers: {
+							"Content-Type": "application/zip",
+							"Content-Disposition": `attachment; filename="${zipFilename}"`,
+						},
+					});
+				}
 				return new Response(rendered.markdown, {
 					headers: {
 						"Content-Type": "text/markdown; charset=utf-8",
@@ -1544,7 +1572,7 @@ export async function handleApi(
 				`${harness}:${sessionId}`,
 				level,
 				directory,
-				{ includeTimestamps, includeTokenStats },
+				{ includeTimestamps, includeTokenStats, includeSubagents },
 			);
 			return json(result);
 		}

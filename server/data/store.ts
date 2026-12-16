@@ -242,8 +242,20 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 			? (raw.traySelectedProvider as QuotaProviderId)
 			: null;
 
+	const batchExportIncludeSubagents =
+		typeof raw.batchExportIncludeSubagents === "boolean"
+			? raw.batchExportIncludeSubagents
+			: (DEFAULT_SETTINGS.batchExportIncludeSubagents ?? false);
+
+	const singleExportIncludeSubagents =
+		typeof raw.singleExportIncludeSubagents === "boolean"
+			? raw.singleExportIncludeSubagents
+			: (DEFAULT_SETTINGS.singleExportIncludeSubagents ?? false);
+
 	return {
 		...merged,
+		batchExportIncludeSubagents,
+		singleExportIncludeSubagents,
 		trayHiddenProviders: Array.isArray(raw.trayHiddenProviders)
 			? [
 					...new Set(
@@ -345,6 +357,7 @@ export class DataStore {
 		getDb: () => this.getDb(),
 		getSettings: () => this.readSettings(),
 		emitEvent: (event) => this.emitStreamEvent(event),
+		hasEventListeners: () => this.eventListeners.size > 0,
 	});
 
 	private closeDb(): void {
@@ -1813,6 +1826,14 @@ export class DataStore {
 
 	importCodexBarHistory() {
 		return this.quotaService.importCodexBarHistory();
+	}
+
+	codexBarImportStatus() {
+		return this.quotaService.codexBarImportStatus();
+	}
+
+	clearCodexBarHistory() {
+		return this.quotaService.clearCodexBarHistory();
 	}
 	quotaHistory(
 		options: {

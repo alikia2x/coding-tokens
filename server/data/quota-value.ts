@@ -11,10 +11,15 @@ import {
 	buildProviderValueReport,
 	extractProviderObservations,
 	mergeCapacityObservations,
+	QUOTA_VALUE_LOGIC_VERSION,
 	type UsageCorrelationRecord,
 } from "../../src/quotas/value";
+import { ensureCodexBarImportLogicVersion } from "./codexbar";
 import type { StoreDatabase } from "./database";
 import { readQuotaHistory } from "./quota-db";
+
+export { QUOTA_VALUE_LOGIC_VERSION };
+export const QUOTA_VALUE_LOGIC_VERSION_KEY = "quota_value_logic_version";
 
 const DAY_MS = 86_400_000;
 const RESET_BUCKET_MS = 5 * 60_000;
@@ -23,55 +28,144 @@ const DEFAULT_HISTORY_DAYS = 90;
 
 const ensuredCapacityTable = new WeakSet<StoreDatabase>();
 
+function tableExists(db: StoreDatabase, name: string): boolean {
+	return Boolean(
+		db
+			.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+			.get(name),
+	);
+}
+
+function isReadOnlySqliteError(error: unknown, db?: StoreDatabase): boolean {
+	const msg = error instanceof Error ? error.message : String(error);
+	if (/readonly|read-only/i.test(msg)) {
+		return true;
+	}
+	if (/unable to open database file/i.test(msg) && db) {
+		try {
+			const mode = db
+				.query<{ journal_mode: string }, []>("PRAGMA journal_mode")
+				.get()?.journal_mode;
+			return mode?.toLowerCase() === "wal";
+		} catch {
+			return false;
+		}
+	}
+	return false;
+}
+
+function readQuotaValueVersion(db: StoreDatabase): number | null {
+	if (!tableExists(db, "settings")) {
+		return null;
+	}
+	const row = db
+		.query<{ value: string }, [string]>(
+			"SELECT value FROM settings WHERE key = ?",
+		)
+		.get(QUOTA_VALUE_LOGIC_VERSION_KEY);
+	if (!row) return null;
+	const parsed = Number(row.value.trim());
+	return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+export function ensureQuotaValueLogicVersion(db: StoreDatabase): boolean {
+	const stored = readQuotaValueVersion(db);
+	if (stored === QUOTA_VALUE_LOGIC_VERSION) {
+		return true;
+	}
+	try {
+		db.transaction(() => {
+			if (tableExists(db, "quota_capacity_observations")) {
+				db.exec("DELETE FROM quota_capacity_observations;");
+			}
+			db.exec(
+				"CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+			);
+			db.query(
+				"INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+			).run(QUOTA_VALUE_LOGIC_VERSION_KEY, String(QUOTA_VALUE_LOGIC_VERSION));
+		})();
+		return true;
+	} catch (error) {
+		if (isReadOnlySqliteError(error, db)) {
+			return false;
+		}
+		console.error("Failed to reconcile quota_value_logic_version:", error);
+		throw error;
+	}
+}
+
 function ensureQuotaCapacityTable(db: StoreDatabase): void {
 	if (ensuredCapacityTable.has(db)) {
 		return;
 	}
-	db.exec(`
-		CREATE TABLE IF NOT EXISTS quota_capacity_observations (
-			provider_id TEXT NOT NULL,
-			account_key TEXT NOT NULL,
-			window_id TEXT NOT NULL,
-			resets_at_bucket INTEGER NOT NULL,
-			resets_at INTEGER NOT NULL,
-			window_label TEXT NOT NULL,
-			window_minutes INTEGER NOT NULL,
-			pool_key TEXT NOT NULL,
-			cycle_start_ms INTEGER NOT NULL,
-			cycle_end_ms INTEGER NOT NULL,
-			start_percent REAL NOT NULL,
-			end_percent REAL NOT NULL,
-			delta_percent REAL NOT NULL,
-			usage_usd REAL NOT NULL,
-			tokens INTEGER NOT NULL,
-			requests INTEGER NOT NULL,
-			sessions INTEGER NOT NULL,
-			priced_record_ratio REAL NOT NULL,
-			dominant_model TEXT,
-			implied_capacity_usd REAL NOT NULL,
-			implied_capacity_tokens REAL NOT NULL,
-			implied_capacity_requests REAL NOT NULL,
-			implied_capacity_sessions REAL NOT NULL,
-			updated_at INTEGER NOT NULL,
-			PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+	try {
+		if (tableExists(db, "quota_capacity_observations")) {
+			const existingCols = new Set(
+				db
+					.query<{ name: string }, []>(
+						"PRAGMA table_info(quota_capacity_observations)",
+					)
+					.all()
+					.map((row) => row.name),
+			);
+			if (existingCols.has("dominant_model")) {
+				ensuredCapacityTable.add(db);
+				return;
+			}
+		}
+		db.exec(`
+			CREATE TABLE IF NOT EXISTS quota_capacity_observations (
+				provider_id TEXT NOT NULL,
+				account_key TEXT NOT NULL,
+				window_id TEXT NOT NULL,
+				resets_at_bucket INTEGER NOT NULL,
+				resets_at INTEGER NOT NULL,
+				window_label TEXT NOT NULL,
+				window_minutes INTEGER NOT NULL,
+				pool_key TEXT NOT NULL,
+				cycle_start_ms INTEGER NOT NULL,
+				cycle_end_ms INTEGER NOT NULL,
+				start_percent REAL NOT NULL,
+				end_percent REAL NOT NULL,
+				delta_percent REAL NOT NULL,
+				usage_usd REAL NOT NULL,
+				tokens INTEGER NOT NULL,
+				requests INTEGER NOT NULL,
+				sessions INTEGER NOT NULL,
+				priced_record_ratio REAL NOT NULL,
+				dominant_model TEXT,
+				implied_capacity_usd REAL NOT NULL,
+				implied_capacity_tokens REAL NOT NULL,
+				implied_capacity_requests REAL NOT NULL,
+				implied_capacity_sessions REAL NOT NULL,
+				updated_at INTEGER NOT NULL,
+				PRIMARY KEY (provider_id, account_key, window_id, resets_at_bucket)
+			);
+			CREATE INDEX IF NOT EXISTS idx_quota_capacity_provider_time
+				ON quota_capacity_observations (provider_id, account_key, cycle_end_ms);
+		`);
+		const cols = new Set(
+			db
+				.query<{ name: string }, []>(
+					"PRAGMA table_info(quota_capacity_observations)",
+				)
+				.all()
+				.map((row) => row.name),
 		);
-		CREATE INDEX IF NOT EXISTS idx_quota_capacity_provider_time
-			ON quota_capacity_observations (provider_id, account_key, cycle_end_ms);
-	`);
-	const cols = new Set(
-		db
-			.query<{ name: string }, []>(
-				"PRAGMA table_info(quota_capacity_observations)",
-			)
-			.all()
-			.map((row) => row.name),
-	);
-	if (!cols.has("dominant_model")) {
-		db.exec(
-			"ALTER TABLE quota_capacity_observations ADD COLUMN dominant_model TEXT;",
-		);
+		if (!cols.has("dominant_model")) {
+			db.exec(
+				"ALTER TABLE quota_capacity_observations ADD COLUMN dominant_model TEXT;",
+			);
+		}
+		ensuredCapacityTable.add(db);
+	} catch (error) {
+		if (isReadOnlySqliteError(error, db)) {
+			return;
+		}
+		console.error("Failed to ensure quota_capacity_observations table:", error);
+		throw error;
 	}
-	ensuredCapacityTable.add(db);
 }
 
 interface PersistedObservationRow {
@@ -103,6 +197,9 @@ function readPersistedObservations(
 	accountKey: string,
 	fromMs: number,
 ): QuotaCapacityObservation[] {
+	if (readQuotaValueVersion(db) !== QUOTA_VALUE_LOGIC_VERSION) {
+		return [];
+	}
 	try {
 		const cols = new Set(
 			db
@@ -152,8 +249,13 @@ function readPersistedObservations(
 			impliedCapacityRequests: row.implied_capacity_requests,
 			impliedCapacitySessions: row.implied_capacity_sessions,
 		}));
-	} catch {
-		return [];
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error);
+		if (/no such table/i.test(msg)) {
+			return [];
+		}
+		console.error("Failed to read quota_capacity_observations:", error);
+		throw error;
 	}
 }
 
@@ -165,6 +267,7 @@ function persistObservations(
 	nowMs: number,
 ): void {
 	if (observations.length === 0) return;
+	if (!tableExists(db, "quota_capacity_observations")) return;
 	try {
 		const upsert = db.prepare(
 			`INSERT INTO quota_capacity_observations (
@@ -231,8 +334,12 @@ function persistObservations(
 				);
 			}
 		})();
-	} catch {
-		// Ignore persistence errors on read-only connections.
+	} catch (error) {
+		if (isReadOnlySqliteError(error, db)) {
+			return;
+		}
+		console.error("Failed to persist quota_capacity_observations:", error);
+		throw error;
 	}
 }
 
@@ -394,11 +501,9 @@ export function computeQuotaValuePayload(
 	const periodFromMs = nowMs - periodDays * DAY_MS;
 	const historyFromMs = nowMs - historyDays * DAY_MS;
 
-	try {
-		ensureQuotaCapacityTable(db);
-	} catch {
-		// Read-only DB: skip table creation.
-	}
+	ensureQuotaCapacityTable(db);
+	ensureCodexBarImportLogicVersion(db);
+	const canReadPersisted = ensureQuotaValueLogicVersion(db);
 
 	const configMap = new Map(configs.map((cfg) => [cfg.providerId, cfg]));
 	const usageCache = new Map<QuotaProviderId, UsageCorrelationRecord[]>();
@@ -457,12 +562,14 @@ export function computeQuotaValuePayload(
 			sortedUsage,
 		});
 
-		const persistedObs = readPersistedObservations(
-			db,
-			snap.providerId,
-			snap.accountKey,
-			historyFromMs,
-		);
+		const persistedObs = canReadPersisted
+			? readPersistedObservations(
+					db,
+					snap.providerId,
+					snap.accountKey,
+					historyFromMs,
+				)
+			: [];
 		const mergedObs = mergeCapacityObservations(persistedObs, computedObs);
 
 		if (computedObs.length > 0) {
