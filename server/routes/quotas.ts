@@ -113,7 +113,7 @@ export async function handleQuotasRoute(
 	}
 
 	if (segments.length === 3 && sub === "history" && method === "GET") {
-		const rawProvider = url.searchParams.get("providerId");
+		const rawProvider = url.searchParams.get("providerId")?.trim() || undefined;
 		const providerId = rawProvider
 			? assertQuotaProviderId(rawProvider, helpers)
 			: undefined;
@@ -132,14 +132,130 @@ export async function handleQuotasRoute(
 	}
 
 	if (segments.length === 3 && sub === "value" && method === "GET") {
-		const rawProvider = url.searchParams.get("providerId");
+		const rawProvider =
+			url.searchParams.get("providerId")?.trim() ||
+			url.searchParams.get("provider")?.trim() ||
+			undefined;
 		const providerId = rawProvider
 			? assertQuotaProviderId(rawProvider, helpers)
 			: undefined;
 		const periodDays = helpers.numberParam(url, "periodDays") ?? undefined;
 		const historyDays = helpers.numberParam(url, "historyDays") ?? undefined;
+		if (
+			periodDays !== undefined &&
+			(!Number.isInteger(periodDays) || periodDays < 1)
+		) {
+			throw helpers.validationError(
+				"periodDays must be a positive integer",
+				400,
+			);
+		}
+		if (
+			historyDays !== undefined &&
+			(!Number.isInteger(historyDays) || historyDays < 1)
+		) {
+			throw helpers.validationError(
+				"historyDays must be a positive integer",
+				400,
+			);
+		}
 		return helpers.json(
 			store.quotaValue({ providerId, periodDays, historyDays }),
+		);
+	}
+
+	if (
+		segments.length === 4 &&
+		sub === "value" &&
+		segments[3] === "cycles" &&
+		method === "GET"
+	) {
+		const rawProvider =
+			url.searchParams.get("provider")?.trim() ||
+			url.searchParams.get("providerId")?.trim() ||
+			undefined;
+		const providerId = rawProvider
+			? assertQuotaProviderId(rawProvider, helpers)
+			: undefined;
+		const accountKey = url.searchParams.get("accountKey")?.trim() || undefined;
+		const pool = url.searchParams.get("pool")?.trim() || undefined;
+		const windowType = url.searchParams.get("windowType")?.trim() || undefined;
+		const model = url.searchParams.get("model")?.trim() || undefined;
+		const cleanOnlyRaw = url.searchParams.get("cleanOnly");
+		const cleanOnly =
+			cleanOnlyRaw === "true" || cleanOnlyRaw === "1" ? true : undefined;
+		const historyDays = helpers.numberParam(url, "historyDays") ?? undefined;
+		const limit = helpers.numberParam(url, "limit") ?? undefined;
+		const offset = helpers.numberParam(url, "offset") ?? undefined;
+		if (
+			historyDays !== undefined &&
+			(!Number.isInteger(historyDays) || historyDays < 1)
+		) {
+			throw helpers.validationError(
+				"historyDays must be a positive integer",
+				400,
+			);
+		}
+		if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+			throw helpers.validationError("limit must be a positive integer", 400);
+		}
+		if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) {
+			throw helpers.validationError(
+				"offset must be a non-negative integer",
+				400,
+			);
+		}
+		return helpers.json(
+			store.quotaValueCycles({
+				providerId,
+				accountKey,
+				pool,
+				windowType,
+				model,
+				cleanOnly,
+				historyDays,
+				limit,
+				offset,
+			}),
+		);
+	}
+
+	if (
+		segments.length === 5 &&
+		sub === "value" &&
+		segments[3] === "cycles" &&
+		segments[4] === "sessions" &&
+		method === "GET"
+	) {
+		const rawProvider =
+			url.searchParams.get("provider")?.trim() ||
+			url.searchParams.get("providerId")?.trim() ||
+			undefined;
+		const providerId = assertQuotaProviderId(rawProvider, helpers);
+		const poolKey = url.searchParams.get("pool")?.trim() || null;
+		const startMs = helpers.numberParam(url, "startMs");
+		const endMs = helpers.numberParam(url, "endMs");
+		if (startMs === null || !Number.isFinite(startMs)) {
+			throw helpers.validationError("startMs is required", 400);
+		}
+		if (endMs === null || !Number.isFinite(endMs)) {
+			throw helpers.validationError("endMs is required", 400);
+		}
+		if (startMs > endMs) {
+			throw helpers.validationError(
+				"startMs must be less than or equal to endMs",
+				400,
+			);
+		}
+		const model = url.searchParams.get("model")?.trim() || null;
+		return helpers.json(
+			store.quotaValueCycleSessions({
+				providerId,
+				poolKey,
+				startMs,
+				endMs,
+				model,
+			}),
 		);
 	}
 

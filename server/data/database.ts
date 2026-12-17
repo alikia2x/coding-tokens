@@ -396,6 +396,33 @@ const MIGRATIONS: Migration[] = [
 			}
 		},
 	},
+	{
+		version: 14,
+		name: "add_models_json_and_refresh_quota_capacity_observations",
+		up: (db) => {
+			const table = db
+				.query<{ name: string }, []>(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quota_capacity_observations'",
+				)
+				.get();
+			if (table) {
+				const cols = new Set(
+					db
+						.query<{ name: string }, []>(
+							"PRAGMA table_info(quota_capacity_observations)",
+						)
+						.all()
+						.map((row) => row.name),
+				);
+				if (!cols.has("models_json")) {
+					db.exec(
+						"ALTER TABLE quota_capacity_observations ADD COLUMN models_json TEXT;",
+					);
+				}
+				db.exec("DELETE FROM quota_capacity_observations;");
+			}
+		},
+	},
 ];
 
 const LATEST_MIGRATION_VERSION =

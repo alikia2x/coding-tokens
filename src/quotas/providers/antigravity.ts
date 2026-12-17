@@ -121,11 +121,47 @@ interface GoogleAvailableModelsResponse {
 interface NormalizedAntigravityBucket {
 	id: string;
 	label: string;
+	poolKey: string;
+	poolLabel: string;
+	isSubWindow: boolean;
 	remainingFraction: number;
 	windowMinutes: number | null;
 	resetsAt: number | null;
 	resetDescription?: string | null;
 	windowRank: number;
+}
+
+function resolveAntigravityPool(
+	id: string,
+	label: string,
+	groupLabel?: string | null,
+): { poolKey: string; poolLabel: string; isSubWindow: boolean } {
+	const combined = `${id} ${label} ${groupLabel ?? ""}`.toLowerCase();
+	if (combined.includes("gemini")) {
+		return { poolKey: "gemini", poolLabel: "Gemini", isSubWindow: false };
+	}
+	if (
+		combined.includes("3p") ||
+		combined.includes("claude") ||
+		combined.includes("gpt") ||
+		combined.includes("sonnet") ||
+		combined.includes("opus") ||
+		combined.includes("haiku")
+	) {
+		return { poolKey: "3p", poolLabel: "Claude/GPT", isSubWindow: false };
+	}
+	if (groupLabel?.trim()) {
+		const slug = groupLabel
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "_");
+		return {
+			poolKey: slug || "default",
+			poolLabel: groupLabel.trim(),
+			isSubWindow: false,
+		};
+	}
+	return { poolKey: "default", poolLabel: "Default", isSubWindow: false };
 }
 
 const meta = createAdapterMeta("antigravity");
@@ -312,6 +348,9 @@ function buildWindowsFromBuckets(
 	buckets: Array<{
 		id: string;
 		label: string;
+		poolKey?: string;
+		poolLabel?: string;
+		isSubWindow?: boolean;
 		remainingFraction: number;
 		windowMinutes?: number | null;
 		resetsAt: number | null;
@@ -327,10 +366,21 @@ function buildWindowsFromBuckets(
 			primaryIndex = index;
 		}
 	}
-	return buckets.map((bucket, idx) =>
-		buildQuotaWindow({
+	return buckets.map((bucket, idx) => {
+		const pool =
+			bucket.poolKey !== undefined
+				? {
+						poolKey: bucket.poolKey,
+						poolLabel: bucket.poolLabel ?? bucket.poolKey,
+						isSubWindow: bucket.isSubWindow ?? false,
+					}
+				: resolveAntigravityPool(bucket.id, bucket.label);
+		return buildQuotaWindow({
 			id: bucket.id,
 			label: bucket.label,
+			poolKey: pool.poolKey,
+			poolLabel: pool.poolLabel,
+			isSubWindow: pool.isSubWindow,
 			remainingPercent:
 				Math.max(0, Math.min(1, bucket.remainingFraction)) * 100,
 			windowMinutes: bucket.windowMinutes ?? null,
@@ -340,8 +390,8 @@ function buildWindowsFromBuckets(
 				: {}),
 			isPrimary: idx === primaryIndex,
 			nowMs,
-		}),
-	);
+		});
+	});
 }
 
 export function resolveAgyBinaryCandidates(ctx: QuotaProbeContext): string[] {
@@ -454,9 +504,13 @@ export function parseQuotaSummaryReport(
 					? extractAntigravityResetDescription(b.description)
 					: undefined;
 
+			const pool = resolveAntigravityPool(id, label, groupLabel);
 			groupItems.push({
 				id,
 				label,
+				poolKey: pool.poolKey,
+				poolLabel: pool.poolLabel,
+				isSubWindow: pool.isSubWindow,
 				remainingFraction: rem,
 				windowMinutes,
 				resetsAt,

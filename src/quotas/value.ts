@@ -2,34 +2,51 @@ import { resolveSubscriptionMonthlyPrice } from "@shared/quota-plans";
 import type {
 	HarnessName,
 	QuotaCapacityObservation,
+	QuotaCycleModelUsage,
 	QuotaHistoryPoint,
 	QuotaHistorySeries,
 	QuotaMetricDistribution,
+	QuotaModelCapacityEstimate,
+	QuotaPoolValueSummary,
 	QuotaProviderId,
 	QuotaProviderSnapshot,
 	QuotaProviderValueReport,
+	QuotaSolverDiagnostics,
 	QuotaValueConfidence,
 	QuotaValueHistoryPoint,
+	QuotaValueWeeklyIndexPoint,
+	QuotaValueWeeklyModelPoint,
 	QuotaWindow,
 	QuotaWindowCadence,
 	QuotaWindowCapacityEstimate,
 } from "@shared/types";
 
-export const QUOTA_VALUE_LOGIC_VERSION = 2;
+export const QUOTA_VALUE_LOGIC_VERSION = 3;
 
-const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 const DAY_MINUTES = 1_440;
 const MONTH_MINUTES = 30 * DAY_MINUTES;
 const RESET_TOLERANCE_MS = 5 * MINUTE_MS;
 const ANCHOR_START_TOLERANCE_MS = 10 * MINUTE_MS;
 const EXTENDED_ANCHOR_TOLERANCE_MS = 90 * MINUTE_MS;
-const MIN_DELTA_PERCENT = 10;
+
+const MIN_DELTA_PERCENT = 5;
+const MAX_CLEAN_END_PERCENT = 99;
 const MIN_PRICED_RECORD_RATIO = 0.8;
-const RECENCY_HALF_LIFE_DAYS = 21;
-const REGIME_MIN_DELTA_PERCENT = 25;
-const REGIME_SHIFT_FACTOR = 2;
-const REGIME_MEMBER_FACTOR = 1.5;
+const MIN_CLEAN_USAGE_USD = 0.1;
+const PURE_MODEL_TOKEN_SHARE = 0.9;
+const OTHER_MODEL_KEY = "__OTHER__";
+const CV_ALPHA_GRID = [
+	1.0, 0.5, 0.25, 0.1, 0.05, 0.01, 0.005, 0.001, 0.0001,
+] as const;
+
+const DISJOINT_POOL_SETS: Partial<
+	Record<QuotaProviderId, ReadonlySet<string>>
+> = {
+	antigravity: new Set(["gemini", "3p"]),
+	codex: new Set(["default", "codex-spark"]),
+	gemini: new Set(["pro", "flash", "flash_lite"]),
+};
 
 export interface UsageCorrelationRecord {
 	timestamp: number;
@@ -42,6 +59,7 @@ export interface UsageCorrelationRecord {
 
 export interface WindowPoolSpec {
 	poolKey: string;
+	poolLabel: string;
 	isSubWindow: boolean;
 	modelMatches: (model: string) => boolean;
 }
@@ -98,52 +116,159 @@ export function inferWindowMinutes(
 	return null;
 }
 
+export function poolModelMatcher(
+	providerId: QuotaProviderId,
+	poolKey: string,
+	windowId = "",
+	windowLabel = "",
+): (model: string) => boolean {
+	if (providerId === "antigravity") {
+		if (poolKey === "gemini") return (model) => /gemini/i.test(model);
+		if (poolKey === "3p") return (model) => !/gemini/i.test(model);
+	}
+	if (providerId === "codex") {
+		if (poolKey === "codex-spark") return (model) => /spark/i.test(model);
+		if (poolKey === "default") return (model) => !/spark/i.test(model);
+	}
+	if (providerId === "claude") {
+		const combined = `${windowId} ${windowLabel}`.toLowerCase();
+		if (combined.includes("opus")) return (model) => /opus/i.test(model);
+		if (combined.includes("sonnet")) return (model) => /sonnet/i.test(model);
+		if (combined.includes("fable")) return (model) => /fable/i.test(model);
+		if (windowId.startsWith("seven_day_")) {
+			const slug = windowId.slice("seven_day_".length).toLowerCase();
+			if (slug) return (model) => model.toLowerCase().includes(slug);
+		}
+	}
+	if (providerId === "gemini") {
+		if (poolKey === "flash_lite") return (model) => /lite/i.test(model);
+		if (poolKey === "pro") return (model) => /pro/i.test(model);
+		if (poolKey === "flash") {
+			return (model) => /flash/i.test(model) && !/lite/i.test(model);
+		}
+	}
+	if (providerId === "zai" && poolKey === "mcp") {
+		return () => false;
+	}
+	return () => true;
+}
+
 export function classifyWindowPool(
 	providerId: QuotaProviderId,
 	windowId: string,
 	windowLabel: string,
+	windowMeta?: QuotaWindow,
 ): WindowPoolSpec {
 	const combined = `${windowId} ${windowLabel}`.toLowerCase();
+
+	let poolKey = "default";
+	let poolLabel = "Default";
+	let isSubWindow = false;
+
 	if (providerId === "antigravity") {
 		if (combined.includes("gemini")) {
-			return {
-				poolKey: "gemini",
-				isSubWindow: false,
-				modelMatches: (model) => /gemini/i.test(model),
-			};
-		}
-		if (
+			poolKey = "gemini";
+			poolLabel = "Gemini";
+		} else if (
 			combined.includes("3p") ||
 			combined.includes("claude") ||
-			combined.includes("gpt")
+			combined.includes("gpt") ||
+			combined.includes("sonnet") ||
+			combined.includes("opus")
 		) {
-			return {
-				poolKey: "3p",
-				isSubWindow: false,
-				modelMatches: (model) => !/gemini/i.test(model),
-			};
+			poolKey = "3p";
+			poolLabel = "Claude/GPT";
+		}
+	} else if (providerId === "codex") {
+		if (combined.includes("spark")) {
+			poolKey = "codex-spark";
+			poolLabel = "Codex Spark";
+		} else if (
+			windowId === "primary" ||
+			windowId === "secondary" ||
+			combined.includes("5-hour") ||
+			combined.includes("weekly")
+		) {
+			poolKey = "default";
+			poolLabel = "Codex";
+		} else {
+			poolKey = windowId.replace(/_primary$/, "") || "default";
+			poolLabel = windowLabel || windowId;
+		}
+	} else if (providerId === "claude") {
+		poolKey = "default";
+		poolLabel = "Claude";
+		isSubWindow =
+			combined.includes("opus") ||
+			combined.includes("sonnet") ||
+			combined.includes("fable") ||
+			(windowId.startsWith("seven_day_") && windowId !== "seven_day");
+	} else if (providerId === "gemini") {
+		if (combined.includes("lite")) {
+			poolKey = "flash_lite";
+			poolLabel = "Gemini Flash Lite";
+		} else if (combined.includes("pro")) {
+			poolKey = "pro";
+			poolLabel = "Gemini Pro";
+		} else if (combined.includes("flash")) {
+			poolKey = "flash";
+			poolLabel = "Gemini Flash";
+		}
+	} else if (providerId === "factory") {
+		if (combined.includes("core")) {
+			poolKey = "core";
+			poolLabel = "Core";
+		} else if (combined.includes("premium")) {
+			poolKey = "premium";
+			poolLabel = "Premium tokens";
+		} else {
+			poolKey = "standard";
+			poolLabel = "Standard";
+		}
+	} else if (providerId === "copilot") {
+		if (combined.includes("premium")) {
+			poolKey = "premium";
+			poolLabel = "Premium";
+		} else if (combined.includes("chat")) {
+			poolKey = "chat";
+			poolLabel = "Chat";
+		}
+	} else if (providerId === "windsurf") {
+		if (combined.includes("prompt")) {
+			poolKey = "prompt_credits";
+			poolLabel = "Prompt credits";
+		} else if (combined.includes("flow")) {
+			poolKey = "flow_credits";
+			poolLabel = "Flow credits";
+		} else {
+			poolKey = "default";
+			poolLabel = "Default";
+		}
+	} else if (providerId === "zai") {
+		if (combined.includes("mcp")) {
+			poolKey = "mcp";
+			poolLabel = "MCP tools";
+		} else {
+			poolKey = "default";
+			poolLabel = "Coding Plan";
 		}
 	}
-	if (providerId === "claude") {
-		if (combined.includes("opus")) {
-			return {
-				poolKey: "default",
-				isSubWindow: true,
-				modelMatches: (model) => /opus/i.test(model),
-			};
-		}
-		if (combined.includes("sonnet")) {
-			return {
-				poolKey: "default",
-				isSubWindow: true,
-				modelMatches: (model) => /sonnet/i.test(model),
-			};
-		}
+
+	if (windowMeta?.poolKey) {
+		poolKey = windowMeta.poolKey;
 	}
+	if (windowMeta?.poolLabel) {
+		poolLabel = windowMeta.poolLabel;
+	}
+	if (windowMeta?.isSubWindow !== undefined) {
+		isSubWindow = windowMeta.isSubWindow;
+	}
+
 	return {
-		poolKey: "default",
-		isSubWindow: false,
-		modelMatches: () => true,
+		poolKey,
+		poolLabel,
+		isSubWindow,
+		modelMatches: poolModelMatcher(providerId, poolKey, windowId, windowLabel),
 	};
 }
 
@@ -188,6 +313,23 @@ export function computeMetricDistribution(
 	};
 }
 
+export function isCleanCapacityObservation(
+	obs: QuotaCapacityObservation,
+): boolean {
+	return (
+		Number.isFinite(obs.deltaPercent) &&
+		obs.deltaPercent >= MIN_DELTA_PERCENT &&
+		Number.isFinite(obs.endPercent) &&
+		obs.endPercent < MAX_CLEAN_END_PERCENT &&
+		Number.isFinite(obs.pricedRecordRatio) &&
+		obs.pricedRecordRatio >= MIN_PRICED_RECORD_RATIO &&
+		Number.isFinite(obs.usageUsd) &&
+		obs.usageUsd > MIN_CLEAN_USAGE_USD &&
+		Number.isFinite(obs.impliedCapacityUsd) &&
+		obs.impliedCapacityUsd > 0
+	);
+}
+
 function lowerBoundByTimestamp(
 	records: readonly UsageCorrelationRecord[],
 	targetMs: number,
@@ -218,6 +360,7 @@ function aggregateUsageInRange(
 	sessions: number;
 	pricedRecordRatio: number;
 	dominantModel: string | null;
+	models: QuotaCycleModelUsage[];
 } {
 	const startIdx = lowerBoundByTimestamp(sortedUsage, fromMs);
 	let usageUsd = 0;
@@ -226,38 +369,48 @@ function aggregateUsageInRange(
 	let pricedCount = 0;
 	let pricedTokens = 0;
 	const sessions = new Set<string>();
-	const costByModel = new Map<string, number>();
+	const byModel = new Map<string, QuotaCycleModelUsage>();
 
 	for (let i = startIdx; i < sortedUsage.length; i++) {
 		const rec = sortedUsage[i];
 		if (!rec || rec.timestamp > untilMs) break;
 		if (!modelMatches(rec.model)) continue;
 		const recTokens = Math.max(0, Number.isFinite(rec.tokens) ? rec.tokens : 0);
+		const modelName = rec.model.trim() || "unknown";
 		requests += 1;
 		tokens += recTokens;
+
+		let entry = byModel.get(modelName);
+		if (!entry) {
+			entry = { model: modelName, usageUsd: 0, tokens: 0, requests: 0 };
+			byModel.set(modelName, entry);
+		}
+		entry.tokens += recTokens;
+		entry.requests += 1;
+
 		if (rec.hasPrice && Number.isFinite(rec.costUsd) && rec.costUsd > 0) {
 			usageUsd += rec.costUsd;
 			pricedCount += 1;
 			pricedTokens += recTokens;
-			const modelName = rec.model.trim();
-			if (modelName) {
-				costByModel.set(
-					modelName,
-					(costByModel.get(modelName) ?? 0) + rec.costUsd,
-				);
-			}
+			entry.usageUsd += rec.costUsd;
 		}
 		if (rec.sessionId) {
 			sessions.add(rec.sessionId);
 		}
 	}
 
+	const models = Array.from(byModel.values()).sort((a, b) => {
+		if (a.usageUsd !== b.usageUsd) return b.usageUsd - a.usageUsd;
+		if (a.tokens !== b.tokens) return b.tokens - a.tokens;
+		return a.model.localeCompare(b.model);
+	});
+
 	let dominantModel: string | null = null;
 	let maxModelCost = 0;
-	for (const [model, cost] of costByModel.entries()) {
-		if (cost > maxModelCost) {
-			maxModelCost = cost;
-			dominantModel = model;
+	for (const entry of models) {
+		if (entry.usageUsd > maxModelCost) {
+			maxModelCost = entry.usageUsd;
+			dominantModel = entry.model;
 		}
 	}
 
@@ -275,6 +428,7 @@ function aggregateUsageInRange(
 		sessions: sessions.size,
 		pricedRecordRatio,
 		dominantModel,
+		models,
 	};
 }
 
@@ -309,8 +463,6 @@ function groupSeriesIntoCycles(
 		const ptReset =
 			pt.resetsAt !== null && Number.isFinite(pt.resetsAt) ? pt.resetsAt : null;
 
-		// Idle zero-usage polls often slide resetsAt forward every tick; track the latest
-		// zero-baseline anchor for the upcoming active cycle instead of emitting pseudo-groups.
 		if (pt.usedPercent <= 0) {
 			pendingZero = { capturedAt: pt.capturedAt, resetsAt: ptReset };
 			lastAnyAt = pt.capturedAt;
@@ -356,8 +508,6 @@ function groupSeriesIntoCycles(
 				(m, p) => Math.max(p.usedPercent, m),
 				0,
 			);
-			// Allow small non-monotonic micro-jitter (up to 5%) without splitting before true peak,
-			// while bounding total span so reset-free series cannot span multiple windows.
 			if (
 				first &&
 				pt.capturedAt - first.capturedAt <= durationMs + RESET_TOLERANCE_MS &&
@@ -402,7 +552,12 @@ export function extractWindowObservations(options: {
 	}
 
 	const durationMs = windowMinutes * MINUTE_MS;
-	const pool = classifyWindowPool(providerId, series.windowId, windowLabel);
+	const pool = classifyWindowPool(
+		providerId,
+		series.windowId,
+		windowLabel,
+		windowMeta,
+	);
 	const groups = groupSeriesIntoCycles(series.points, durationMs);
 	const observations: QuotaCapacityObservation[] = [];
 
@@ -507,6 +662,8 @@ export function extractWindowObservations(options: {
 			windowLabel,
 			windowMinutes,
 			poolKey: pool.poolKey,
+			poolLabel: pool.poolLabel,
+			isSubWindow: pool.isSubWindow,
 			cycleStartMs,
 			cycleEndMs: peak.capturedAt,
 			resetsAt,
@@ -519,6 +676,7 @@ export function extractWindowObservations(options: {
 			sessions: usage.sessions,
 			pricedRecordRatio: usage.pricedRecordRatio,
 			dominantModel: usage.dominantModel,
+			models: usage.models,
 			impliedCapacityUsd: usage.usageUsd * scale,
 			impliedCapacityTokens: usage.tokens * scale,
 			impliedCapacityRequests: usage.requests * scale,
@@ -529,173 +687,686 @@ export function extractWindowObservations(options: {
 	return observations;
 }
 
-function weightedQuantile(
-	items: readonly { value: number; weight: number }[],
-	p: number,
-): number {
-	const sorted = items
-		.filter((item) => item.weight > 0 && Number.isFinite(item.value))
-		.sort((a, b) => a.value - b.value);
-	if (sorted.length === 0) return 0;
-	if (sorted.length === 1) return sorted[0]?.value ?? 0;
-
-	const totalWeight = sorted.reduce((sum, item) => sum + item.weight, 0);
-	if (totalWeight <= 0) return 0;
-
-	const midpoints: number[] = [];
-	let acc = 0;
-	for (const item of sorted) {
-		midpoints.push((acc + item.weight / 2) / totalWeight);
-		acc += item.weight;
-	}
-
-	const first = sorted[0];
-	const last = sorted[sorted.length - 1];
-	const firstMid = midpoints[0] ?? 0;
-	const lastMid = midpoints[midpoints.length - 1] ?? 1;
-	if (p <= firstMid) return first?.value ?? 0;
-	if (p >= lastMid) return last?.value ?? 0;
-
-	for (let i = 1; i < sorted.length; i++) {
-		const curMid = midpoints[i] ?? 1;
-		if (p <= curMid) {
-			const prevMid = midpoints[i - 1] ?? 0;
-			const prevVal = sorted[i - 1]?.value ?? 0;
-			const curVal = sorted[i]?.value ?? prevVal;
-			const span = curMid - prevMid;
-			const t = span > 0 ? (p - prevMid) / span : 0;
-			return prevVal + (curVal - prevVal) * t;
-		}
-	}
-	return last?.value ?? 0;
+export interface NonNegativeRidgeOptions {
+	minWeights?: readonly number[];
+	maxWeights?: readonly number[];
 }
 
-function computeRecencyTrimmedUsdCapacity(
-	observations: readonly QuotaCapacityObservation[],
-): number {
-	if (observations.length === 0) return 0;
-	if (observations.length === 1) {
-		return observations[0]?.impliedCapacityUsd ?? 0;
+/**
+ * Deterministic cyclic coordinate descent for:
+ *   min_{w_min <= w <= w_max} ||X w - y||^2 + sum_j lam_j * (w_j - w_prior_j)^2
+ */
+export function solveNonNegativeRidge(
+	X: readonly (readonly number[])[],
+	y: readonly number[],
+	wPrior: readonly number[],
+	lam: number | readonly number[],
+	options?: NonNegativeRidgeOptions,
+): number[] {
+	const n = X.length;
+	const p = wPrior.length;
+	if (p === 0) return [];
+
+	const minW = new Float64Array(p);
+	const maxW = new Float64Array(p);
+	const lamVec = new Float64Array(p);
+	for (let j = 0; j < p; j++) {
+		const rawMin = options?.minWeights?.[j];
+		minW[j] =
+			typeof rawMin === "number" && Number.isFinite(rawMin) && rawMin > 0
+				? rawMin
+				: 0;
+		const lo = minW[j] ?? 0;
+		const rawMax = options?.maxWeights?.[j];
+		maxW[j] =
+			typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax > lo
+				? rawMax
+				: Number.POSITIVE_INFINITY;
+		const rawLam = typeof lam === "number" ? lam : lam[j];
+		lamVec[j] =
+			typeof rawLam === "number" && Number.isFinite(rawLam) && rawLam > 0
+				? rawLam
+				: 1e-9;
 	}
 
-	let latestEndMs = observations[0]?.cycleEndMs ?? 0;
-	for (const obs of observations) {
-		if (obs.cycleEndMs > latestEndMs) {
-			latestEndMs = obs.cycleEndMs;
-		}
-	}
-	const halfLifeMs = RECENCY_HALF_LIFE_DAYS * DAY_MS;
-	const recencyWeightOf = (obs: QuotaCapacityObservation): number => {
-		const ageMs = Math.max(0, latestEndMs - obs.cycleEndMs);
-		return 0.5 ** (ageMs / halfLifeMs);
+	const clampWeight = (val: number, j: number): number => {
+		const lo = minW[j] ?? 0;
+		const hi = maxW[j] ?? Number.POSITIVE_INFINITY;
+		if (!Number.isFinite(val)) return lo;
+		return Math.min(hi, Math.max(lo, val));
 	};
 
-	// Operate in log-space weighted by deltaPercent * pricedRecordRatio * recency so
-	// recent high-coverage cycles anchor the estimate while still filtering outliers.
-	const weighted = observations.map((obs) => ({
-		value: Math.log(obs.impliedCapacityUsd),
-		weight:
-			obs.deltaPercent *
-			Math.max(0.1, obs.pricedRecordRatio) *
-			recencyWeightOf(obs),
-	}));
-	const logMed = weightedQuantile(weighted, 0.5);
-	const med = Math.exp(logMed);
-
-	let factor: number;
-	if (observations.length < 4) {
-		factor = 2.2;
-	} else {
-		const devs = weighted.map((item) => ({
-			value: Math.abs(item.value - logMed),
-			weight: item.weight,
-		}));
-		const mad = weightedQuantile(devs, 0.5);
-		const sigma = Math.max(1.4826 * mad, Math.log(1.35));
-		factor = Math.min(Math.max(Math.exp(2.2 * sigma), 2.2), 3.0);
-	}
-	const lower = med / factor;
-	const upper = med * factor;
-
-	const trimmed = observations.filter(
-		(obs) => obs.impliedCapacityUsd >= lower && obs.impliedCapacityUsd <= upper,
-	);
-	if (trimmed.length === 0) {
-		return med;
+	if (n === 0) {
+		return wPrior.map((v, j) => clampWeight(v, j));
 	}
 
-	let totalUsd = 0;
-	let totalDelta = 0;
-	for (const obs of trimmed) {
-		const w = recencyWeightOf(obs);
-		totalUsd += obs.usageUsd * w;
-		totalDelta += obs.deltaPercent * w;
-	}
-	if (totalDelta <= 0) return 0;
-	return totalUsd / (totalDelta / 100);
-}
+	const XtX = Array.from({ length: p }, () => new Float64Array(p));
+	const Xty = new Float64Array(p);
 
-function computeDeltaWeightedUsdCapacity(
-	observations: readonly QuotaCapacityObservation[],
-): number {
-	const qualityPool = observations.filter(
-		(obs) =>
-			Number.isFinite(obs.impliedCapacityUsd) &&
-			obs.impliedCapacityUsd > 0 &&
-			Number.isFinite(obs.deltaPercent) &&
-			obs.deltaPercent > 0 &&
-			obs.pricedRecordRatio >= MIN_PRICED_RECORD_RATIO,
-	);
-	const basePool =
-		qualityPool.length > 0
-			? qualityPool
-			: observations.filter(
-					(obs) =>
-						Number.isFinite(obs.impliedCapacityUsd) &&
-						obs.impliedCapacityUsd > 0 &&
-						Number.isFinite(obs.deltaPercent) &&
-						obs.deltaPercent > 0,
-				);
-	if (basePool.length === 0) return 0;
-	if (basePool.length === 1) return basePool[0]?.impliedCapacityUsd ?? 0;
-
-	const sorted = [...basePool].sort((a, b) => a.cycleEndMs - b.cycleEndMs);
-
-	// Detect the most recent >=2x regime shift backed by at least one substantial
-	// cycle (deltaPercent >= 25%) and anchor capacity on the current regime instead
-	// of clipping it away as a 90-day outlier.
-	let regimeStart: number | null = null;
-	if (sorted.length >= 3) {
-		for (let k = sorted.length - 1; k >= 1; k--) {
-			const older = sorted.slice(0, k);
-			const recent = sorted.slice(k);
-			if (older.length < 2 && recent.length < 2) continue;
-			if (!recent.some((obs) => obs.deltaPercent >= REGIME_MIN_DELTA_PERCENT)) {
-				continue;
+	for (let i = 0; i < n; i++) {
+		const xi = X[i];
+		const yi = y[i] ?? 0;
+		if (!xi) continue;
+		for (let j = 0; j < p; j++) {
+			const xij = xi[j] ?? 0;
+			if (xij === 0) continue;
+			Xty[j] = (Xty[j] ?? 0) + xij * yi;
+			const rowJ = XtX[j];
+			if (!rowJ) continue;
+			for (let k = 0; k < p; k++) {
+				const xik = xi[k] ?? 0;
+				if (xik !== 0) {
+					rowJ[k] = (rowJ[k] ?? 0) + xij * xik;
+				}
 			}
-			const olderCap = computeRecencyTrimmedUsdCapacity(older);
-			const recentCap = computeRecencyTrimmedUsdCapacity(recent);
-			if (olderCap <= 0 || recentCap <= 0) continue;
-			const ratio = recentCap / olderCap;
-			if (ratio < REGIME_SHIFT_FACTOR && ratio > 1 / REGIME_SHIFT_FACTOR) {
-				if (regimeStart !== null) break;
-				continue;
-			}
-			const isUp = ratio >= REGIME_SHIFT_FACTOR;
-			const allInRegime = recent.every((obs) =>
-				isUp
-					? obs.impliedCapacityUsd >= olderCap * REGIME_MEMBER_FACTOR
-					: obs.impliedCapacityUsd <= olderCap / REGIME_MEMBER_FACTOR,
-			);
-			if (!allInRegime) {
-				break;
-			}
-			regimeStart = k;
 		}
 	}
 
-	const activePool = regimeStart !== null ? sorted.slice(regimeStart) : sorted;
-	return computeRecencyTrimmedUsdCapacity(activePool);
+	const w = Float64Array.from(
+		wPrior.map((v, j) => clampWeight(Number.isFinite(v) && v > 0 ? v : 0, j)),
+	);
+
+	for (let iter = 0; iter < 2000; iter++) {
+		let maxDiff = 0;
+		for (let j = 0; j < p; j++) {
+			const rowJ = XtX[j];
+			if (!rowJ) continue;
+			const lamJ = lamVec[j] ?? 1e-9;
+			let r = (Xty[j] ?? 0) + lamJ * (wPrior[j] ?? 0);
+			for (let k = 0; k < p; k++) {
+				if (k !== j) {
+					r -= (rowJ[k] ?? 0) * (w[k] ?? 0);
+				}
+			}
+			const denom = (rowJ[j] ?? 0) + lamJ;
+			const candidate = denom > 0 ? r / denom : (wPrior[j] ?? 0);
+			const next = clampWeight(candidate, j);
+			const diff = Math.abs(next - (w[j] ?? 0));
+			if (diff > maxDiff) maxDiff = diff;
+			w[j] = next;
+		}
+		if (maxDiff < 1e-12) break;
+	}
+
+	return Array.from(w);
+}
+
+function getObservationModels(
+	obs: QuotaCapacityObservation,
+): QuotaCycleModelUsage[] {
+	if (obs.models && obs.models.length > 0) {
+		return obs.models;
+	}
+	if (obs.usageUsd > 0) {
+		return [
+			{
+				model: obs.dominantModel?.trim() || OTHER_MODEL_KEY,
+				usageUsd: obs.usageUsd,
+				tokens: obs.tokens,
+				requests: obs.requests,
+			},
+		];
+	}
+	return [];
+}
+
+interface PoolWindowSolverResult {
+	effectiveCapacityUsd: number;
+	diagnostics: QuotaSolverDiagnostics;
+	models: QuotaModelCapacityEstimate[];
+	weightByColumn: Map<string, number>;
+	keptModelSet: Set<string>;
+	hasOtherColumn: boolean;
+	wPool: number;
+}
+
+function fitPoolWindowModelCapacities(options: {
+	cleanObs: readonly QuotaCapacityObservation[];
+	periodUsage: readonly UsageCorrelationRecord[];
+	modelMatches: (model: string) => boolean;
+}): PoolWindowSolverResult | null {
+	const { cleanObs, periodUsage, modelMatches } = options;
+	if (cleanObs.length === 0) return null;
+
+	const sortedCycles = [...cleanObs].sort((a, b) => {
+		if (a.cycleEndMs !== b.cycleEndMs) return a.cycleEndMs - b.cycleEndMs;
+		return a.windowId.localeCompare(b.windowId);
+	});
+
+	interface ModelAcc {
+		sampleCount: number;
+		pureCapacitiesUsd: number[];
+		totalUsageUsd: number;
+		totalTokens: number;
+		totalRequests: number;
+	}
+
+	const statsByModel = new Map<string, ModelAcc>();
+	const cycleModelUsds: Array<Map<string, number>> = [];
+	const pureModelPerCycle: Array<string | null> = [];
+
+	for (const obs of sortedCycles) {
+		const entries = getObservationModels(obs);
+		const cycleMap = new Map<string, number>();
+		const totalCycleTokens = Math.max(obs.tokens, 0);
+		let pureModelForCycle: string | null = null;
+
+		for (const item of entries) {
+			const name = item.model.trim() || OTHER_MODEL_KEY;
+			const usd =
+				Number.isFinite(item.usageUsd) && item.usageUsd > 0 ? item.usageUsd : 0;
+			const tok =
+				Number.isFinite(item.tokens) && item.tokens > 0 ? item.tokens : 0;
+			const req =
+				Number.isFinite(item.requests) && item.requests > 0 ? item.requests : 0;
+
+			if (usd <= 0) continue;
+			cycleMap.set(name, (cycleMap.get(name) ?? 0) + usd);
+
+			let acc = statsByModel.get(name);
+			if (!acc) {
+				acc = {
+					sampleCount: 0,
+					pureCapacitiesUsd: [],
+					totalUsageUsd: 0,
+					totalTokens: 0,
+					totalRequests: 0,
+				};
+				statsByModel.set(name, acc);
+			}
+			acc.sampleCount += 1;
+			acc.totalUsageUsd += usd;
+			acc.totalTokens += tok;
+			acc.totalRequests += req;
+			if (
+				totalCycleTokens > 0 &&
+				tok / totalCycleTokens >= PURE_MODEL_TOKEN_SHARE
+			) {
+				acc.pureCapacitiesUsd.push(obs.impliedCapacityUsd);
+				if (name !== OTHER_MODEL_KEY) {
+					pureModelForCycle = name;
+				}
+			}
+		}
+		cycleModelUsds.push(cycleMap);
+		pureModelPerCycle.push(pureModelForCycle);
+	}
+
+	if (statsByModel.size === 0) {
+		return null;
+	}
+
+	// Retain models with adequate samples; group sparse tail models into __OTHER__.
+	const minCyclesForRetain = sortedCycles.length >= 3 ? 2 : 1;
+	const minUsdForRetain = sortedCycles.length >= 3 ? 0.5 : 0;
+
+	let keptModels = Array.from(statsByModel.entries())
+		.filter(
+			([name, acc]) =>
+				name !== OTHER_MODEL_KEY &&
+				((acc.sampleCount >= minCyclesForRetain &&
+					acc.totalUsageUsd >= minUsdForRetain) ||
+					(acc.pureCapacitiesUsd.length >= 1 &&
+						acc.totalUsageUsd >= minUsdForRetain)),
+		)
+		.map(([name]) => name);
+
+	if (keptModels.length === 0) {
+		keptModels = Array.from(statsByModel.entries())
+			.filter(
+				([name, acc]) => name !== OTHER_MODEL_KEY && acc.totalUsageUsd > 0,
+			)
+			.sort((a, b) => {
+				if (a[1].totalUsageUsd !== b[1].totalUsageUsd) {
+					return b[1].totalUsageUsd - a[1].totalUsageUsd;
+				}
+				return a[0].localeCompare(b[0]);
+			})
+			.slice(0, 8)
+			.map(([name]) => name);
+	} else {
+		keptModels.sort((a, b) => {
+			const au = statsByModel.get(a)?.totalUsageUsd ?? 0;
+			const bu = statsByModel.get(b)?.totalUsageUsd ?? 0;
+			if (au !== bu) return bu - au;
+			return a.localeCompare(b);
+		});
+	}
+
+	const keptSet = new Set(keptModels);
+	const tailModels = Array.from(statsByModel.keys()).filter(
+		(name) => !keptSet.has(name),
+	);
+	const hasOtherColumn = tailModels.length > 0;
+	const columns = hasOtherColumn
+		? [...keptModels, OTHER_MODEL_KEY]
+		: [...keptModels];
+	const colIndex = new Map<string, number>();
+	columns.forEach((col, idx) => {
+		colIndex.set(col, idx);
+	});
+
+	const X = cycleModelUsds.map((cycleMap) => {
+		const row = new Array<number>(columns.length).fill(0);
+		for (const [model, usd] of cycleMap.entries()) {
+			const idx = keptSet.has(model)
+				? colIndex.get(model)
+				: colIndex.get(OTHER_MODEL_KEY);
+			if (idx !== undefined) {
+				row[idx] = (row[idx] ?? 0) + usd;
+			}
+		}
+		return row;
+	});
+	const y = sortedCycles.map((obs) => obs.deltaPercent / 100);
+
+	const totalDeltaFrac = y.reduce((sum, v) => sum + v, 0);
+	const totalUsdAll = X.reduce(
+		(sum, row) => sum + row.reduce((rs, v) => rs + v, 0),
+		0,
+	);
+	const wPool = totalUsdAll > 0 ? totalDeltaFrac / totalUsdAll : 0;
+
+	const buildSubsetModelStats = (rowIndices: readonly number[]) => {
+		const pureCapsByCol = columns.map(() => [] as number[]);
+		const sampleCountsByCol = new Array<number>(columns.length).fill(0);
+		for (const idx of rowIndices) {
+			const row = X[idx];
+			if (!row) continue;
+			for (let j = 0; j < columns.length; j++) {
+				if ((row[j] ?? 0) > 0) {
+					sampleCountsByCol[j] = (sampleCountsByCol[j] ?? 0) + 1;
+				}
+			}
+			const pureModel = pureModelPerCycle[idx];
+			if (pureModel && keptSet.has(pureModel)) {
+				const j = colIndex.get(pureModel);
+				const obs = sortedCycles[idx];
+				if (j !== undefined && obs && obs.impliedCapacityUsd > 0) {
+					pureCapsByCol[j]?.push(obs.impliedCapacityUsd);
+				}
+			}
+		}
+		return { pureCapsByCol, sampleCountsByCol };
+	};
+
+	const buildPriorVector = (
+		pureCapsByCol: readonly (readonly number[])[],
+		fallbackW0: number,
+	): number[] => {
+		return columns.map((_, j) => {
+			const pureCaps = pureCapsByCol[j] ?? [];
+			if (pureCaps.length === 0 || fallbackW0 <= 0) return fallbackW0;
+			const pureDist = computeMetricDistribution(pureCaps);
+			if (pureDist.median <= 0) return fallbackW0;
+			const wPure = 1 / pureDist.median;
+			const pureWeight = pureCaps.length / (pureCaps.length + 1);
+			return pureWeight * wPure + (1 - pureWeight) * fallbackW0;
+		});
+	};
+
+	const buildWeightBounds = (
+		pureCapsByCol: readonly (readonly number[])[],
+		sampleCountsByCol: readonly number[],
+		fallbackW0: number,
+	): { minWeights: number[]; maxWeights: number[] } => {
+		if (fallbackW0 <= 0) {
+			return {
+				minWeights: columns.map(() => 0),
+				maxWeights: columns.map(() => Number.POSITIVE_INFINITY),
+			};
+		}
+		const fallbackCap = 1 / fallbackW0;
+		const minWeights: number[] = [];
+		const maxWeights: number[] = [];
+		for (let j = 0; j < columns.length; j++) {
+			const col = columns[j];
+			const pureCaps = pureCapsByCol[j] ?? [];
+			const nCount = sampleCountsByCol[j] ?? 0;
+			if (col === OTHER_MODEL_KEY) {
+				minWeights.push(fallbackW0 * 0.5);
+				maxWeights.push(fallbackW0 * 4);
+				continue;
+			}
+			if (pureCaps.length >= 3) {
+				const dist = computeMetricDistribution(pureCaps);
+				const capHi = Math.max(dist.p75, dist.median * 1.1);
+				const capLo = Math.max(
+					1e-6,
+					Math.min(dist.p25, dist.median * 0.9) * 0.5,
+				);
+				minWeights.push(capHi > 0 ? 1 / capHi : fallbackW0 * 0.25);
+				maxWeights.push(1 / capLo);
+			} else if (pureCaps.length === 2) {
+				const dist = computeMetricDistribution(pureCaps);
+				const capHi = Math.max(dist.p75 * 1.05, dist.median * 1.1);
+				const capLo = Math.max(
+					1e-6,
+					Math.min(dist.p25, dist.median * 0.9) * 0.5,
+				);
+				minWeights.push(capHi > 0 ? 1 / capHi : fallbackW0 * 0.25);
+				maxWeights.push(1 / capLo);
+			} else if (pureCaps.length === 1) {
+				const singleCap = pureCaps[0] ?? fallbackCap;
+				const capHi = Math.max(singleCap * 1.5, fallbackCap * 1.5);
+				const capLo = Math.max(1e-6, Math.min(singleCap, fallbackCap) * 0.25);
+				minWeights.push(1 / capHi);
+				maxWeights.push(1 / capLo);
+			} else {
+				const mult = nCount <= 3 ? 2.0 : 3.0;
+				minWeights.push(fallbackW0 / mult);
+				maxWeights.push(fallbackW0 * 5);
+			}
+		}
+		return { minWeights, maxWeights };
+	};
+
+	const buildPerColumnLambda = (
+		mat: readonly (readonly number[])[],
+		pureCapsByCol: readonly (readonly number[])[],
+		sampleCountsByCol: readonly number[],
+		alpha: number,
+		fallbackScale: number,
+	): { lamVec: number[]; scaleNorm: number } => {
+		const diag = columns.map((_, j) =>
+			mat.reduce((s, row) => s + (row[j] ?? 0) ** 2, 0),
+		);
+		const sortedDiag = [...diag].sort((a, b) => a - b);
+		const medianDiag = sortedDiag[Math.floor(sortedDiag.length / 2)] ?? 0;
+		const scaleNorm = medianDiag > 0 ? medianDiag : fallbackScale;
+		const lamVec = diag.map((d, j) => {
+			const pureCount = pureCapsByCol[j]?.length ?? 0;
+			const nCount = sampleCountsByCol[j] ?? 0;
+			// Blend column's own diagonal XtX[j][j] with median scale so high-spend
+			// models receive proportional regularization and tiny columns do not overfit.
+			const base = 0.5 * d + 0.5 * scaleNorm;
+			const sparseMult =
+				columns.length > 1 && mat.length >= 4 && pureCount === 0 && nCount <= 3
+					? nCount <= 1
+						? 4
+						: 2
+					: 1;
+			let lamJ = Math.max(1e-9, alpha * base * sparseMult);
+			if (
+				columns.length > 1 &&
+				mat.length >= 4 &&
+				pureCount === 0 &&
+				(nCount <= 3 || d < 0.05 * scaleNorm)
+			) {
+				lamJ = Math.max(lamJ, 0.05 * scaleNorm);
+			}
+			return lamJ;
+		});
+		return { lamVec, scaleNorm };
+	};
+
+	const allRowIndices = sortedCycles.map((_, i) => i);
+	const allStats = buildSubsetModelStats(allRowIndices);
+	const wPrior = buildPriorVector(allStats.pureCapsByCol, wPool);
+	const allBounds = buildWeightBounds(
+		allStats.pureCapsByCol,
+		allStats.sampleCountsByCol,
+		wPool,
+	);
+	const { scaleNorm } = buildPerColumnLambda(
+		X,
+		allStats.pureCapsByCol,
+		allStats.sampleCountsByCol,
+		1,
+		1,
+	);
+
+	let selectedAlpha = columns.length === 1 ? 0.0001 : 0.05;
+	let cvRmsePercent: number | null = null;
+	if (sortedCycles.length >= 2) {
+		const folds = Math.min(5, sortedCycles.length);
+		const alphasToSearch =
+			columns.length === 1 ? ([0.0001] as const) : CV_ALPHA_GRID;
+		let bestCvSq = Number.POSITIVE_INFINITY;
+		// CV_ALPHA_GRID is ordered strongest -> weakest so ties keep stronger regularization.
+		for (const alpha of alphasToSearch) {
+			let cvSq = 0;
+			for (let f = 0; f < folds; f++) {
+				const trX: number[][] = [];
+				const trY: number[] = [];
+				const trIndices: number[] = [];
+				const teX: number[][] = [];
+				const teY: number[] = [];
+				for (let i = 0; i < sortedCycles.length; i++) {
+					const xi = X[i];
+					const yi = y[i];
+					if (!xi || yi === undefined) continue;
+					if (i % folds === f) {
+						teX.push(xi);
+						teY.push(yi);
+					} else {
+						trX.push(xi);
+						trY.push(yi);
+						trIndices.push(i);
+					}
+				}
+				const trSumY = trY.reduce((s, v) => s + v, 0);
+				const trSumU = trX.reduce(
+					(s, row) => s + row.reduce((rs, v) => rs + v, 0),
+					0,
+				);
+				const trW0 = trSumU > 0 ? trSumY / trSumU : wPool;
+				const trStats = buildSubsetModelStats(trIndices);
+				const trPrior = buildPriorVector(trStats.pureCapsByCol, trW0);
+				const trBounds = buildWeightBounds(
+					trStats.pureCapsByCol,
+					trStats.sampleCountsByCol,
+					trW0,
+				);
+				const { lamVec: trLam } = buildPerColumnLambda(
+					trX,
+					trStats.pureCapsByCol,
+					trStats.sampleCountsByCol,
+					alpha,
+					scaleNorm,
+				);
+				const wf = solveNonNegativeRidge(trX, trY, trPrior, trLam, trBounds);
+				for (let i = 0; i < teY.length; i++) {
+					const xi = teX[i];
+					const yi = teY[i] ?? 0;
+					if (!xi) continue;
+					let pred = 0;
+					for (let j = 0; j < columns.length; j++) {
+						pred += (xi[j] ?? 0) * (wf[j] ?? 0);
+					}
+					cvSq += (yi - pred) ** 2;
+				}
+			}
+			if (cvSq + 1e-12 < bestCvSq) {
+				bestCvSq = cvSq;
+				selectedAlpha = alpha;
+			}
+		}
+		cvRmsePercent = Math.sqrt(bestCvSq / sortedCycles.length) * 100;
+	}
+
+	const { lamVec: finalLamVec } = buildPerColumnLambda(
+		X,
+		allStats.pureCapsByCol,
+		allStats.sampleCountsByCol,
+		selectedAlpha,
+		scaleNorm,
+	);
+	const finalLam =
+		finalLamVec.reduce((sum, v) => sum + v, 0) /
+		Math.max(1, finalLamVec.length);
+	const wSolved = solveNonNegativeRidge(X, y, wPrior, finalLamVec, allBounds);
+
+	let r2: number | null = null;
+	if (sortedCycles.length >= 2) {
+		const yMean = totalDeltaFrac / sortedCycles.length;
+		let ssRes = 0;
+		let ssTot = 0;
+		for (let i = 0; i < sortedCycles.length; i++) {
+			const xi = X[i];
+			const yi = y[i] ?? 0;
+			if (!xi) continue;
+			let pred = 0;
+			for (let j = 0; j < columns.length; j++) {
+				pred += (xi[j] ?? 0) * (wSolved[j] ?? 0);
+			}
+			ssRes += (yi - pred) ** 2;
+			ssTot += (yi - yMean) ** 2;
+		}
+		if (ssTot > 0) {
+			r2 = 1 - ssRes / ssTot;
+		}
+	}
+
+	const weightByColumn = new Map<string, number>();
+	columns.forEach((col, j) => {
+		weightByColumn.set(col, wSolved[j] ?? wPool);
+	});
+
+	// Compute 30-day (periodDays) model-mix USD shares inside this pool.
+	const periodUsdByCol = new Map<string, number>();
+	let totalPeriodUsd = 0;
+	for (const rec of periodUsage) {
+		if (!modelMatches(rec.model)) continue;
+		if (!rec.hasPrice || !Number.isFinite(rec.costUsd) || rec.costUsd <= 0) {
+			continue;
+		}
+		const name = rec.model.trim() || OTHER_MODEL_KEY;
+		if (!keptSet.has(name) && !hasOtherColumn) {
+			continue;
+		}
+		const col = keptSet.has(name) ? name : OTHER_MODEL_KEY;
+		periodUsdByCol.set(col, (periodUsdByCol.get(col) ?? 0) + rec.costUsd);
+		totalPeriodUsd += rec.costUsd;
+	}
+
+	const periodShareByCol = new Map<string, number>();
+	if (totalPeriodUsd > 0) {
+		for (const [col, usd] of periodUsdByCol.entries()) {
+			periodShareByCol.set(col, usd / totalPeriodUsd);
+		}
+	} else {
+		for (const col of columns) {
+			let colUsd = 0;
+			if (col === OTHER_MODEL_KEY) {
+				for (const tail of tailModels) {
+					colUsd += statsByModel.get(tail)?.totalUsageUsd ?? 0;
+				}
+			} else {
+				colUsd = statsByModel.get(col)?.totalUsageUsd ?? 0;
+			}
+			periodShareByCol.set(col, totalUsdAll > 0 ? colUsd / totalUsdAll : 0);
+		}
+	}
+
+	let wMix = 0;
+	for (const [col, share] of periodShareByCol.entries()) {
+		if (share <= 0) continue;
+		const solvedW = weightByColumn.get(col);
+		const effectiveW =
+			solvedW !== undefined && solvedW > 1e-9 ? solvedW : wPool;
+		wMix += share * effectiveW;
+	}
+	const effectiveCapacityUsd =
+		wMix > 1e-9 ? 1 / wMix : wPool > 1e-9 ? 1 / wPool : 0;
+
+	// Build per-model capacity summaries.
+	const modelEstimates: QuotaModelCapacityEstimate[] = columns.map((col, j) => {
+		const isOther = col === OTHER_MODEL_KEY;
+		let sampleCount = 0;
+		let totalUsageUsd = 0;
+		let totalTokens = 0;
+		let totalRequests = 0;
+		let pureCaps: number[] = [];
+
+		if (isOther) {
+			const tailSet = new Set(tailModels);
+			for (const obs of sortedCycles) {
+				const entries = getObservationModels(obs);
+				let tailUsd = 0;
+				let tailTok = 0;
+				let tailReq = 0;
+				for (const e of entries) {
+					const name = e.model.trim() || OTHER_MODEL_KEY;
+					if (tailSet.has(name) && e.usageUsd > 0) {
+						tailUsd += e.usageUsd;
+						tailTok += Math.max(0, e.tokens);
+						tailReq += Math.max(0, e.requests);
+					}
+				}
+				if (tailUsd > 0) {
+					sampleCount += 1;
+					totalUsageUsd += tailUsd;
+					totalTokens += tailTok;
+					totalRequests += tailReq;
+					if (
+						obs.tokens > 0 &&
+						tailTok / obs.tokens >= PURE_MODEL_TOKEN_SHARE
+					) {
+						pureCaps.push(obs.impliedCapacityUsd);
+					}
+				}
+			}
+		} else {
+			const acc = statsByModel.get(col);
+			if (acc) {
+				sampleCount = acc.sampleCount;
+				totalUsageUsd = acc.totalUsageUsd;
+				totalTokens = acc.totalTokens;
+				totalRequests = acc.totalRequests;
+				pureCaps = acc.pureCapacitiesUsd;
+			}
+		}
+
+		const wj = wSolved[j] ?? 0;
+		const estUsd = wj > 1e-9 ? 1 / wj : null;
+		const estTokens =
+			estUsd !== null && totalUsageUsd > 0 && totalTokens > 0
+				? estUsd * (totalTokens / totalUsageUsd)
+				: null;
+		const estRequests =
+			estUsd !== null && totalUsageUsd > 0 && totalRequests > 0
+				? estUsd * (totalRequests / totalUsageUsd)
+				: null;
+
+		const pureDist =
+			pureCaps.length > 0 ? computeMetricDistribution(pureCaps) : null;
+
+		return {
+			model: col,
+			isOther,
+			sampleCount,
+			pureSampleCount: pureCaps.length,
+			totalUsageUsd,
+			totalTokens,
+			totalRequests,
+			periodMixShare: periodShareByCol.get(col) ?? 0,
+			estimatedCapacityUsd: estUsd,
+			estimatedCapacityTokens: estTokens,
+			estimatedCapacityRequests: estRequests,
+			pureMedianUsd: pureDist ? pureDist.median : null,
+			pureP25Usd: pureDist ? pureDist.p25 : null,
+			pureP75Usd: pureDist ? pureDist.p75 : null,
+			pureUsdDistribution: pureDist,
+		};
+	});
+
+	return {
+		effectiveCapacityUsd,
+		diagnostics: {
+			sampleCount: sortedCycles.length,
+			modelCount: columns.length,
+			lambda: finalLam,
+			r2,
+			cvRmsePercent,
+			priorCapacityUsd: wPool > 1e-9 ? 1 / wPool : null,
+		},
+		models: modelEstimates,
+		weightByColumn,
+		keptModelSet: keptSet,
+		hasOtherColumn,
+		wPool,
+	};
 }
 
 export function computeImpliedMonthlyUsd(
@@ -723,43 +1394,10 @@ function classifyConfidence(
 	return "low";
 }
 
-export interface BuildProviderValueReportInput {
-	providerId: QuotaProviderId;
-	accountKey: string;
-	displayName: string;
-	harnessId: HarnessName | null;
-	planName: string | null;
-	userMonthlyPriceUsd: number | null | undefined;
-	currentWindows: readonly QuotaWindow[];
-	observations: readonly QuotaCapacityObservation[];
-	actualPeriodDays: number;
-	actualUsageUsd: number;
-	actualTokens: number;
-	actualRequests: number;
-	actualSessions: number;
-	nowMs?: number;
-}
-
-function calendarBucketStartMs(
-	timestampMs: number,
-	cadence: QuotaWindowCadence,
-): number | null {
-	if (cadence !== "daily" && cadence !== "weekly" && cadence !== "monthly") {
-		return null;
-	}
+export function isoWeekStartMs(timestampMs: number): number {
 	const d = new Date(timestampMs);
-	if (cadence === "daily") {
-		return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-	}
-	if (cadence === "weekly") {
-		const dayIdx = (d.getUTCDay() + 6) % 7;
-		return Date.UTC(
-			d.getUTCFullYear(),
-			d.getUTCMonth(),
-			d.getUTCDate() - dayIdx,
-		);
-	}
-	return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+	const dayIdx = (d.getUTCDay() + 6) % 7;
+	return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dayIdx);
 }
 
 function pickBucketDominantModel(
@@ -767,6 +1405,15 @@ function pickBucketDominantModel(
 ): string | null {
 	const costByModel = new Map<string, number>();
 	for (const obs of observations) {
+		const entries = getObservationModels(obs);
+		if (entries.length > 0) {
+			for (const e of entries) {
+				const model = e.model.trim();
+				if (!model || model === OTHER_MODEL_KEY || e.usageUsd <= 0) continue;
+				costByModel.set(model, (costByModel.get(model) ?? 0) + e.usageUsd);
+			}
+			continue;
+		}
 		const model = obs.dominantModel?.trim();
 		if (!model || !Number.isFinite(obs.usageUsd) || obs.usageUsd <= 0) {
 			continue;
@@ -784,13 +1431,26 @@ function pickBucketDominantModel(
 	return dominant;
 }
 
-export function buildValueHistory(options: {
+export interface BuildValueHistoryResult {
+	history: QuotaValueHistoryPoint[];
+	weeklyModelSeries: QuotaValueWeeklyModelPoint[];
+	weeklyNormalizedHistory: QuotaValueWeeklyIndexPoint[];
+}
+
+export function buildValueHistoryDetailed(options: {
 	providerId: QuotaProviderId;
 	observations: readonly QuotaCapacityObservation[];
 	windowMetaById?: ReadonlyMap<string, QuotaWindow>;
 	monthlyPriceUsd: number | null;
-}): QuotaValueHistoryPoint[] {
-	const { providerId, observations, windowMetaById, monthlyPriceUsd } = options;
+	solverByGroup?: ReadonlyMap<string, PoolWindowSolverResult>;
+}): BuildValueHistoryResult {
+	const {
+		providerId,
+		observations,
+		windowMetaById,
+		monthlyPriceUsd,
+		solverByGroup,
+	} = options;
 	const hasPositivePrice =
 		monthlyPriceUsd !== null &&
 		Number.isFinite(monthlyPriceUsd) &&
@@ -809,14 +1469,16 @@ export function buildValueHistory(options: {
 		)
 		.sort((a, b) => a.cycleEndMs - b.cycleEndMs);
 
-	const history: QuotaValueHistoryPoint[] = [];
 	const buckets = new Map<
 		string,
 		{
-			bucketStartMs: number;
+			weekStartMs: number;
 			cadence: QuotaWindowCadence;
+			windowId: string;
 			windowLabel: string;
+			poolKey: string;
 			isSubWindow: boolean;
+			groupKey: string;
 			observations: QuotaCapacityObservation[];
 		}
 	>();
@@ -829,64 +1491,50 @@ export function buildValueHistory(options: {
 			obs.windowId,
 			windowLabel,
 		);
-		const pool = classifyWindowPool(providerId, obs.windowId, windowLabel);
-		const bucketStartMs = calendarBucketStartMs(obs.cycleEndMs, cadence);
+		const pool = classifyWindowPool(
+			providerId,
+			obs.windowId,
+			windowLabel,
+			meta,
+		);
+		const poolKey = obs.poolKey || pool.poolKey;
+		const isSubWindow = obs.isSubWindow ?? pool.isSubWindow;
+		const weekStartMs = isoWeekStartMs(obs.cycleEndMs);
+		const groupKey = `${poolKey}\0${cadence}\0${isSubWindow ? obs.windowId : ""}`;
+		const key = `${obs.windowId}\0${weekStartMs}`;
 
-		if (bucketStartMs === null) {
-			const impliedMonthlyUsd = pool.isSubWindow
-				? null
-				: computeImpliedMonthlyUsd(
-						obs.impliedCapacityUsd,
-						cadence,
-						obs.windowMinutes,
-					);
-			const impliedPlanMultiplier =
-				hasPositivePrice && impliedMonthlyUsd !== null && monthlyPriceUsd
-					? impliedMonthlyUsd / monthlyPriceUsd
-					: null;
-			history.push({
-				timestamp: obs.cycleEndMs,
-				resetsAt: obs.resetsAt,
-				windowId: obs.windowId,
-				windowLabel,
-				cadence,
-				poolKey: obs.poolKey,
-				deltaPercent: obs.deltaPercent,
-				impliedCapacityUsd: obs.impliedCapacityUsd,
-				impliedMonthlyUsd,
-				impliedPlanMultiplier,
-				tokens: obs.impliedCapacityTokens,
-				requests: obs.impliedCapacityRequests,
-				sessions: obs.impliedCapacitySessions,
-				dominantModel: obs.dominantModel ?? null,
-			});
-			continue;
-		}
-
-		const key = `${obs.windowId}\0${bucketStartMs}`;
 		const existing = buckets.get(key);
 		if (existing) {
 			existing.observations.push(obs);
 		} else {
 			buckets.set(key, {
-				bucketStartMs,
+				weekStartMs,
 				cadence,
+				windowId: obs.windowId,
 				windowLabel,
-				isSubWindow: pool.isSubWindow,
+				poolKey,
+				isSubWindow,
+				groupKey,
 				observations: [obs],
 			});
 		}
 	}
 
+	const history: QuotaValueHistoryPoint[] = [];
+	const weeklyModelSeries: QuotaValueWeeklyModelPoint[] = [];
+	const weeklyNormalizedHistory: QuotaValueWeeklyIndexPoint[] = [];
+
 	for (const bucket of buckets.values()) {
 		const first = bucket.observations[0];
 		if (!first) continue;
+
 		let latest = first;
 		let totalDeltaPercent = 0;
 		let totalUsageUsd = 0;
 		let totalTokens = 0;
 		let totalRequests = 0;
 		let totalSessions = 0;
+
 		for (const obs of bucket.observations) {
 			if (obs.cycleEndMs > latest.cycleEndMs) {
 				latest = obs;
@@ -900,11 +1548,105 @@ export function buildValueHistory(options: {
 		if (totalDeltaPercent <= 0 || totalUsageUsd <= 0) continue;
 
 		const scale = 100 / totalDeltaPercent;
-		const impliedCapacityUsd = totalUsageUsd * scale;
+		const rawCapacityUsd = totalUsageUsd * scale;
+		const solver = solverByGroup?.get(bucket.groupKey);
+
+		// Compute model-mix-normalized capacity index for this ISO week.
+		let normalizedCapacityIndex = 1;
+		let normalizedCapacityUsd = rawCapacityUsd;
+
+		if (!bucket.isSubWindow && solver && solver.effectiveCapacityUsd > 0) {
+			let actualFrac = 0;
+			let predFrac = 0;
+
+			// Also accumulate per-model attributed USD and delta% for this week.
+			const modelWeekAcc = new Map<
+				string,
+				{ usageUsd: number; attributedDelta: number; sampleCount: number }
+			>();
+
+			for (const obs of bucket.observations) {
+				const yi = obs.deltaPercent / 100;
+				actualFrac += yi;
+				const entries = getObservationModels(obs);
+				let obsPred = 0;
+				const colUsds: Array<{ model: string; usd: number; pred: number }> = [];
+
+				for (const entry of entries) {
+					if (entry.usageUsd <= 0) continue;
+					const rawName = entry.model.trim() || OTHER_MODEL_KEY;
+					const col = solver.keptModelSet.has(rawName)
+						? rawName
+						: solver.hasOtherColumn
+							? OTHER_MODEL_KEY
+							: rawName;
+					const wRaw = solver.weightByColumn.get(col);
+					const wm = wRaw !== undefined && wRaw > 1e-9 ? wRaw : solver.wPool;
+					const mPred = entry.usageUsd * wm;
+					obsPred += mPred;
+					colUsds.push({ model: col, usd: entry.usageUsd, pred: mPred });
+				}
+
+				if (obsPred > 0) {
+					predFrac += obsPred;
+					const seenInCycle = new Set<string>();
+					for (const item of colUsds) {
+						const attributed = obs.deltaPercent * (item.pred / obsPred);
+						const prev = modelWeekAcc.get(item.model) ?? {
+							usageUsd: 0,
+							attributedDelta: 0,
+							sampleCount: 0,
+						};
+						prev.usageUsd += item.usd;
+						prev.attributedDelta += attributed;
+						if (!seenInCycle.has(item.model)) {
+							prev.sampleCount += 1;
+							seenInCycle.add(item.model);
+						}
+						modelWeekAcc.set(item.model, prev);
+					}
+				}
+			}
+
+			if (actualFrac > 0 && predFrac > 0) {
+				normalizedCapacityIndex = predFrac / actualFrac;
+				normalizedCapacityUsd =
+					solver.effectiveCapacityUsd * normalizedCapacityIndex;
+			}
+
+			for (const [model, acc] of modelWeekAcc.entries()) {
+				if (acc.attributedDelta <= 0 || acc.usageUsd <= 0) continue;
+				const modelCapUsd = acc.usageUsd * (100 / acc.attributedDelta);
+				const modelMonthlyUsd = computeImpliedMonthlyUsd(
+					modelCapUsd,
+					bucket.cadence,
+					latest.windowMinutes,
+				);
+				const modelPlanMult =
+					hasPositivePrice && modelMonthlyUsd !== null && monthlyPriceUsd
+						? modelMonthlyUsd / monthlyPriceUsd
+						: null;
+				weeklyModelSeries.push({
+					weekStartMs: bucket.weekStartMs,
+					poolKey: bucket.poolKey,
+					windowId: latest.windowId,
+					windowLabel: bucket.windowLabel,
+					cadence: bucket.cadence,
+					model,
+					sampleCount: acc.sampleCount,
+					usageUsd: acc.usageUsd,
+					attributedDeltaPercent: acc.attributedDelta,
+					impliedCapacityUsd: modelCapUsd,
+					impliedMonthlyUsd: modelMonthlyUsd,
+					impliedPlanMultiplier: modelPlanMult,
+				});
+			}
+		}
+
 		const impliedMonthlyUsd = bucket.isSubWindow
 			? null
 			: computeImpliedMonthlyUsd(
-					impliedCapacityUsd,
+					rawCapacityUsd,
 					bucket.cadence,
 					latest.windowMinutes,
 				);
@@ -913,30 +1655,223 @@ export function buildValueHistory(options: {
 				? impliedMonthlyUsd / monthlyPriceUsd
 				: null;
 
+		const normMonthlyUsd = bucket.isSubWindow
+			? null
+			: computeImpliedMonthlyUsd(
+					normalizedCapacityUsd,
+					bucket.cadence,
+					latest.windowMinutes,
+				);
+		const normPlanMult =
+			hasPositivePrice && normMonthlyUsd !== null && monthlyPriceUsd
+				? normMonthlyUsd / monthlyPriceUsd
+				: null;
+
+		const dominantModel = pickBucketDominantModel(bucket.observations);
+
 		history.push({
-			timestamp: bucket.bucketStartMs,
+			timestamp: bucket.weekStartMs,
 			resetsAt: latest.resetsAt,
 			windowId: latest.windowId,
 			windowLabel: bucket.windowLabel,
 			cadence: bucket.cadence,
-			poolKey: latest.poolKey,
+			poolKey: bucket.poolKey,
 			deltaPercent: totalDeltaPercent,
-			impliedCapacityUsd,
+			impliedCapacityUsd: rawCapacityUsd,
 			impliedMonthlyUsd,
 			impliedPlanMultiplier,
+			normalizedCapacityIndex: solver ? normalizedCapacityIndex : null,
+			normalizedCapacityUsd: solver ? normalizedCapacityUsd : null,
+			sampleCount: bucket.observations.length,
 			tokens: totalTokens * scale,
 			requests: totalRequests * scale,
 			sessions: totalSessions * scale,
-			dominantModel: pickBucketDominantModel(bucket.observations),
+			dominantModel,
 		});
+
+		if (!bucket.isSubWindow) {
+			weeklyNormalizedHistory.push({
+				weekStartMs: bucket.weekStartMs,
+				poolKey: bucket.poolKey,
+				windowId: latest.windowId,
+				windowLabel: bucket.windowLabel,
+				cadence: bucket.cadence,
+				sampleCount: bucket.observations.length,
+				usageUsd: totalUsageUsd,
+				deltaPercent: totalDeltaPercent,
+				rawCapacityUsd,
+				normalizedCapacityIndex,
+				normalizedCapacityUsd,
+				normalizedMonthlyUsd: normMonthlyUsd,
+				normalizedPlanMultiplier: normPlanMult,
+				dominantModel,
+			});
+		}
 	}
 
 	history.sort((a, b) => {
 		if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
 		return a.windowId.localeCompare(b.windowId);
 	});
+	weeklyModelSeries.sort((a, b) => {
+		if (a.weekStartMs !== b.weekStartMs) return a.weekStartMs - b.weekStartMs;
+		if (a.windowId !== b.windowId) return a.windowId.localeCompare(b.windowId);
+		return a.model.localeCompare(b.model);
+	});
+	weeklyNormalizedHistory.sort((a, b) => {
+		if (a.weekStartMs !== b.weekStartMs) return a.weekStartMs - b.weekStartMs;
+		return a.windowId.localeCompare(b.windowId);
+	});
 
-	return history;
+	return { history, weeklyModelSeries, weeklyNormalizedHistory };
+}
+
+export function buildValueHistory(options: {
+	providerId: QuotaProviderId;
+	observations: readonly QuotaCapacityObservation[];
+	windowMetaById?: ReadonlyMap<string, QuotaWindow>;
+	monthlyPriceUsd: number | null;
+}): QuotaValueHistoryPoint[] {
+	return buildValueHistoryDetailed(options).history;
+}
+
+export interface PoolCapacityEntry {
+	poolKey: string;
+	capacityUsd: number;
+	cadence: QuotaWindowCadence;
+}
+
+/**
+ * Combines bound pool capacities without double-counting pools whose model
+ * filters overlap the same underlying usage. Mutually disjoint partition pools
+ * are summed; overlapping pools are combined via min (tighter constraint).
+ */
+export function combinePoolCapacities(
+	providerId: QuotaProviderId,
+	entries: readonly PoolCapacityEntry[],
+	observedModels?: ReadonlySet<string>,
+): { capacityUsd: number | null; bindingCadence: QuotaWindowCadence | null } {
+	const byPool = new Map<string, PoolCapacityEntry>();
+	for (const entry of entries) {
+		if (!Number.isFinite(entry.capacityUsd) || entry.capacityUsd <= 0) {
+			continue;
+		}
+		const prev = byPool.get(entry.poolKey);
+		if (!prev || entry.capacityUsd < prev.capacityUsd) {
+			byPool.set(entry.poolKey, entry);
+		}
+	}
+	if (byPool.size === 0) {
+		return { capacityUsd: null, bindingCadence: null };
+	}
+
+	const disjointSet = DISJOINT_POOL_SETS[providerId];
+	const disjointItems: PoolCapacityEntry[] = [];
+	const overlappingItems: PoolCapacityEntry[] = [];
+
+	for (const item of byPool.values()) {
+		if (disjointSet?.has(item.poolKey)) {
+			disjointItems.push(item);
+		} else {
+			overlappingItems.push(item);
+		}
+	}
+
+	let disjointSum: number | null = null;
+	let disjointCadence: QuotaWindowCadence | null = null;
+	if (disjointItems.length > 0) {
+		const matchers = disjointItems.map((item) =>
+			poolModelMatcher(providerId, item.poolKey),
+		);
+		const visited = new Array<boolean>(disjointItems.length).fill(false);
+		const componentMins: PoolCapacityEntry[] = [];
+
+		for (let i = 0; i < disjointItems.length; i++) {
+			if (visited[i]) continue;
+			const startItem = disjointItems[i];
+			if (!startItem) continue;
+			visited[i] = true;
+			const queue = [i];
+			let minEntry = startItem;
+			while (queue.length > 0) {
+				const cur = queue.shift();
+				if (cur === undefined) continue;
+				const curItem = disjointItems[cur];
+				if (!curItem) continue;
+				if (curItem.capacityUsd < minEntry.capacityUsd) {
+					minEntry = curItem;
+				}
+				if (!observedModels || observedModels.size === 0) continue;
+				const matcherA = matchers[cur];
+				if (!matcherA) continue;
+				for (let j = 0; j < disjointItems.length; j++) {
+					if (visited[j]) continue;
+					const matcherB = matchers[j];
+					if (!matcherB) continue;
+					let sharesModel = false;
+					for (const model of observedModels) {
+						if (matcherA(model) && matcherB(model)) {
+							sharesModel = true;
+							break;
+						}
+					}
+					if (sharesModel) {
+						visited[j] = true;
+						queue.push(j);
+					}
+				}
+			}
+			componentMins.push(minEntry);
+		}
+
+		let sum = 0;
+		let dominant = -1;
+		for (const comp of componentMins) {
+			sum += comp.capacityUsd;
+			if (comp.capacityUsd > dominant) {
+				dominant = comp.capacityUsd;
+				disjointCadence = comp.cadence;
+			}
+		}
+		disjointSum = sum > 0 ? sum : null;
+	}
+
+	let overlappingMin: number | null = null;
+	let overlappingCadence: QuotaWindowCadence | null = null;
+	for (const item of overlappingItems) {
+		if (overlappingMin === null || item.capacityUsd < overlappingMin) {
+			overlappingMin = item.capacityUsd;
+			overlappingCadence = item.cadence;
+		}
+	}
+
+	if (disjointSum !== null && overlappingMin !== null) {
+		return overlappingMin <= disjointSum
+			? { capacityUsd: overlappingMin, bindingCadence: overlappingCadence }
+			: { capacityUsd: disjointSum, bindingCadence: disjointCadence };
+	}
+	if (disjointSum !== null) {
+		return { capacityUsd: disjointSum, bindingCadence: disjointCadence };
+	}
+	return { capacityUsd: overlappingMin, bindingCadence: overlappingCadence };
+}
+
+export interface BuildProviderValueReportInput {
+	providerId: QuotaProviderId;
+	accountKey: string;
+	displayName: string;
+	harnessId: HarnessName | null;
+	planName: string | null;
+	userMonthlyPriceUsd: number | null | undefined;
+	currentWindows: readonly QuotaWindow[];
+	observations: readonly QuotaCapacityObservation[];
+	periodUsage?: readonly UsageCorrelationRecord[];
+	actualPeriodDays: number;
+	actualUsageUsd: number;
+	actualTokens: number;
+	actualRequests: number;
+	actualSessions: number;
+	nowMs?: number;
 }
 
 export function buildProviderValueReport(
@@ -947,17 +1882,12 @@ export function buildProviderValueReport(
 		input.planName,
 		input.userMonthlyPriceUsd,
 	);
+	const hasPositivePrice =
+		price.monthlyPriceUsd !== null && price.monthlyPriceUsd > 0;
 
 	const windowMetaById = new Map(
 		input.currentWindows.map((win) => [win.id, win]),
 	);
-
-	const byWindow = new Map<string, QuotaCapacityObservation[]>();
-	for (const obs of input.observations) {
-		const list = byWindow.get(obs.windowId);
-		if (list) list.push(obs);
-		else byWindow.set(obs.windowId, [obs]);
-	}
 
 	const hasExplicitUsdLimit = (win: QuotaWindow | undefined): number | null => {
 		if (!win) return null;
@@ -972,83 +1902,176 @@ export function buildProviderValueReport(
 		return win.limitAmount;
 	};
 
-	const windowEstimates: QuotaWindowCapacityEstimate[] = [];
-	for (const [windowId, obsList] of byWindow.entries()) {
-		const latest = obsList.reduce((a, b) =>
-			b.cycleEndMs > a.cycleEndMs ? b : a,
-		);
-		const meta = windowMetaById.get(windowId);
-		const windowLabel = meta?.label || latest.windowLabel || windowId;
-		const windowMinutes = latest.windowMinutes;
-		const cadence = classifyWindowCadence(windowMinutes, windowId, windowLabel);
-		const pool = classifyWindowPool(input.providerId, windowId, windowLabel);
-		const explicitUsdLimit = hasExplicitUsdLimit(meta);
-		const estimatedCapacityUsd =
-			explicitUsdLimit ?? computeDeltaWeightedUsdCapacity(obsList);
-		const totalDeltaPercent = obsList.reduce(
-			(sum, obs) => sum + obs.deltaPercent,
-			0,
-		);
-		const impliedMonthlyUsd = pool.isSubWindow
-			? null
-			: computeImpliedMonthlyUsd(estimatedCapacityUsd, cadence, windowMinutes);
-
-		windowEstimates.push({
-			windowId,
-			windowLabel,
-			windowMinutes,
-			cadence,
-			poolKey: pool.poolKey,
-			isSubWindow: pool.isSubWindow,
-			sampleCount: obsList.length,
-			totalDeltaPercent,
-			estimatedCapacityUsd,
-			usdDistribution: computeMetricDistribution(
-				obsList.map((o) => o.impliedCapacityUsd),
-			),
-			tokensDistribution: computeMetricDistribution(
-				obsList.map((o) => o.impliedCapacityTokens),
-			),
-			requestsDistribution: computeMetricDistribution(
-				obsList.map((o) => o.impliedCapacityRequests),
-			),
-			sessionsDistribution: computeMetricDistribution(
-				obsList.map((o) => o.impliedCapacitySessions),
-			),
-			latestObservationAt: latest.cycleEndMs,
-			impliedMonthlyUsd,
-		});
+	// Group observations by (poolKey, cadence, subWindowId)
+	interface WindowGroup {
+		groupKey: string;
+		windowId: string;
+		windowLabel: string;
+		windowMinutes: number;
+		cadence: QuotaWindowCadence;
+		pool: WindowPoolSpec;
+		allObs: QuotaCapacityObservation[];
+		cleanObs: QuotaCapacityObservation[];
+		currentMeta: QuotaWindow | undefined;
 	}
 
+	const groups = new Map<string, WindowGroup>();
+
+	for (const obs of input.observations) {
+		const meta = windowMetaById.get(obs.windowId);
+		const windowLabel = meta?.label || obs.windowLabel || obs.windowId;
+		const cadence = classifyWindowCadence(
+			obs.windowMinutes,
+			obs.windowId,
+			windowLabel,
+		);
+		const pool = classifyWindowPool(
+			input.providerId,
+			obs.windowId,
+			windowLabel,
+			meta,
+		);
+		const poolKey = obs.poolKey || pool.poolKey;
+		const isSubWindow = obs.isSubWindow ?? pool.isSubWindow;
+		const groupKey = `${poolKey}\0${cadence}\0${isSubWindow ? obs.windowId : ""}`;
+
+		let group = groups.get(groupKey);
+		if (!group) {
+			group = {
+				groupKey,
+				windowId: meta?.id ?? obs.windowId,
+				windowLabel,
+				windowMinutes: obs.windowMinutes,
+				cadence,
+				pool: {
+					...pool,
+					poolKey,
+					poolLabel: obs.poolLabel || pool.poolLabel,
+					isSubWindow,
+				},
+				allObs: [],
+				cleanObs: [],
+				currentMeta: meta,
+			};
+			groups.set(groupKey, group);
+		} else if (meta && !group.currentMeta) {
+			group.currentMeta = meta;
+			group.windowId = meta.id;
+			group.windowLabel = meta.label || group.windowLabel;
+		}
+		group.allObs.push(obs);
+		if (isCleanCapacityObservation(obs)) {
+			group.cleanObs.push(obs);
+		}
+	}
+
+	// Retain current windows (including zero-usage pools such as Antigravity 3p and explicit USD windows).
 	for (const win of input.currentWindows) {
-		if (byWindow.has(win.id)) continue;
-		const explicitUsdLimit = hasExplicitUsdLimit(win);
-		if (explicitUsdLimit === null) continue;
+		if (win.unit?.trim().toLowerCase() === "unlimited") continue;
 		const inferredMinutes = inferWindowMinutes(win, win.id, win.label);
 		const cadence = classifyWindowCadence(inferredMinutes, win.id, win.label);
 		const windowMinutes =
 			inferredMinutes ?? (cadence === "monthly" ? MONTH_MINUTES : 0);
-		const pool = classifyWindowPool(input.providerId, win.id, win.label);
-		const impliedMonthlyUsd = pool.isSubWindow
-			? null
-			: computeImpliedMonthlyUsd(explicitUsdLimit, cadence, windowMinutes);
-		const emptyDist = computeMetricDistribution([]);
+		const pool = classifyWindowPool(input.providerId, win.id, win.label, win);
+		const groupKey = `${pool.poolKey}\0${cadence}\0${pool.isSubWindow ? win.id : ""}`;
+		if (groups.has(groupKey)) continue;
 
-		windowEstimates.push({
+		groups.set(groupKey, {
+			groupKey,
 			windowId: win.id,
 			windowLabel: win.label || win.id,
 			windowMinutes,
 			cadence,
-			poolKey: pool.poolKey,
-			isSubWindow: pool.isSubWindow,
-			sampleCount: 0,
-			totalDeltaPercent: 0,
-			estimatedCapacityUsd: explicitUsdLimit,
-			usdDistribution: emptyDist,
-			tokensDistribution: emptyDist,
-			requestsDistribution: emptyDist,
-			sessionsDistribution: emptyDist,
-			latestObservationAt: 0,
+			pool,
+			allObs: [],
+			cleanObs: [],
+			currentMeta: win,
+		});
+	}
+
+	const periodUsage = input.periodUsage ?? [];
+	const solverByGroup = new Map<string, PoolWindowSolverResult>();
+	const windowEstimates: QuotaWindowCapacityEstimate[] = [];
+
+	for (const group of groups.values()) {
+		const explicitUsdLimit = hasExplicitUsdLimit(group.currentMeta);
+		const solver =
+			explicitUsdLimit === null && group.cleanObs.length > 0
+				? fitPoolWindowModelCapacities({
+						cleanObs: group.cleanObs,
+						periodUsage,
+						modelMatches: group.pool.modelMatches,
+					})
+				: null;
+
+		if (solver) {
+			solverByGroup.set(group.groupKey, solver);
+		}
+
+		const hasUsageData = group.cleanObs.length > 0;
+		const estimatedCapacityUsd =
+			explicitUsdLimit ?? (solver ? solver.effectiveCapacityUsd : 0);
+		const effectiveCapacityUsd =
+			explicitUsdLimit !== null
+				? explicitUsdLimit
+				: solver
+					? solver.effectiveCapacityUsd
+					: null;
+
+		const totalDeltaPercent = group.cleanObs.reduce(
+			(sum, obs) => sum + obs.deltaPercent,
+			0,
+		);
+		const latestObservationAt = group.cleanObs.reduce(
+			(max, obs) => Math.max(max, obs.cycleEndMs),
+			0,
+		);
+		const impliedMonthlyUsd =
+			group.pool.isSubWindow ||
+			(!hasUsageData && explicitUsdLimit === null) ||
+			estimatedCapacityUsd <= 0
+				? null
+				: computeImpliedMonthlyUsd(
+						estimatedCapacityUsd,
+						group.cadence,
+						group.windowMinutes,
+					);
+		const effectiveMultiplier =
+			hasPositivePrice && impliedMonthlyUsd !== null && price.monthlyPriceUsd
+				? impliedMonthlyUsd / price.monthlyPriceUsd
+				: null;
+
+		windowEstimates.push({
+			windowId: group.windowId,
+			windowLabel: group.windowLabel,
+			windowMinutes: group.windowMinutes,
+			cadence: group.cadence,
+			poolKey: group.pool.poolKey,
+			poolLabel: group.pool.poolLabel,
+			isSubWindow: group.pool.isSubWindow,
+			hasUsageData,
+			hasExplicitLimit: explicitUsdLimit !== null,
+			sampleCount: group.cleanObs.length,
+			totalSampleCount: group.allObs.length,
+			totalDeltaPercent,
+			estimatedCapacityUsd,
+			effectiveCapacityUsd,
+			effectiveMultiplier,
+			diagnostics: solver ? solver.diagnostics : null,
+			models: solver ? solver.models : [],
+			usdDistribution: computeMetricDistribution(
+				group.cleanObs.map((o) => o.impliedCapacityUsd),
+			),
+			tokensDistribution: computeMetricDistribution(
+				group.cleanObs.map((o) => o.impliedCapacityTokens),
+			),
+			requestsDistribution: computeMetricDistribution(
+				group.cleanObs.map((o) => o.impliedCapacityRequests),
+			),
+			sessionsDistribution: computeMetricDistribution(
+				group.cleanObs.map((o) => o.impliedCapacitySessions),
+			),
+			latestObservationAt,
 			impliedMonthlyUsd,
 		});
 	}
@@ -1073,45 +2096,56 @@ export function buildProviderValueReport(
 			windowId: string;
 			windowMinutes: number;
 			estimatedCapacityUsd: number;
-			explicitUsdLimit: number | null;
 			monthlyUsd: number;
 			cadence: QuotaWindowCadence;
 		}
 	>();
 	for (const est of windowEstimates) {
-		if (est.isSubWindow || est.impliedMonthlyUsd === null) continue;
+		if (
+			est.isSubWindow ||
+			est.impliedMonthlyUsd === null ||
+			est.impliedMonthlyUsd <= 0
+		) {
+			continue;
+		}
 		const current = poolBindings.get(est.poolKey);
 		if (!current || est.impliedMonthlyUsd < current.monthlyUsd) {
 			poolBindings.set(est.poolKey, {
 				windowId: est.windowId,
 				windowMinutes: est.windowMinutes,
 				estimatedCapacityUsd: est.estimatedCapacityUsd,
-				explicitUsdLimit: hasExplicitUsdLimit(windowMetaById.get(est.windowId)),
 				monthlyUsd: est.impliedMonthlyUsd,
 				cadence: est.cadence,
 			});
 		}
 	}
 
-	let estimatedMonthlyCapacityUsd: number | null = null;
-	let bindingCadence: QuotaWindowCadence | null = null;
-	if (poolBindings.size > 0) {
-		let sum = 0;
-		let dominantMonthly = -1;
-		for (const binding of poolBindings.values()) {
-			sum += binding.monthlyUsd;
-			if (binding.monthlyUsd > dominantMonthly) {
-				dominantMonthly = binding.monthlyUsd;
-				bindingCadence = binding.cadence;
-			}
+	const observedModels = new Set<string>();
+	for (const obs of input.observations) {
+		for (const item of getObservationModels(obs)) {
+			const m = item.model.trim();
+			if (m && m !== OTHER_MODEL_KEY) observedModels.add(m);
 		}
-		estimatedMonthlyCapacityUsd = sum > 0 ? sum : null;
 	}
+	for (const rec of periodUsage) {
+		const m = rec.model.trim();
+		if (m) observedModels.add(m);
+	}
+
+	const combinedCapacity = combinePoolCapacities(
+		input.providerId,
+		Array.from(poolBindings.entries()).map(([poolKey, binding]) => ({
+			poolKey,
+			capacityUsd: binding.monthlyUsd,
+			cadence: binding.cadence,
+		})),
+		observedModels,
+	);
+	const estimatedMonthlyCapacityUsd = combinedCapacity.capacityUsd;
+	const bindingCadence = combinedCapacity.bindingCadence;
 
 	const effectivePeriodDays = Math.max(1, input.actualPeriodDays);
 	const periodMonths = effectivePeriodDays / 30;
-	const hasPositivePrice =
-		price.monthlyPriceUsd !== null && price.monthlyPriceUsd > 0;
 	const planMultiplier =
 		hasPositivePrice &&
 		estimatedMonthlyCapacityUsd !== null &&
@@ -1127,68 +2161,82 @@ export function buildProviderValueReport(
 			? input.actualUsageUsd / periodSpendUsd
 			: null;
 
-	// Compute contemporaneous capacity over periodDays for each binding pool so
-	// regime shifts and bonus reset-credit cycles are reflected honestly without
-	// stale 90d extrapolation mismatch.
-	let periodEndMs =
-		typeof input.nowMs === "number" && Number.isFinite(input.nowMs)
-			? input.nowMs
-			: 0;
-	if (periodEndMs <= 0) {
-		for (const obs of input.observations) {
-			if (obs.cycleEndMs > periodEndMs) {
-				periodEndMs = obs.cycleEndMs;
-			}
-		}
-	}
-	const periodStartMs = periodEndMs - effectivePeriodDays * DAY_MS;
-
-	let periodCapacityUsd = 0;
-	for (const binding of poolBindings.values()) {
-		const nominalCycles =
-			binding.windowMinutes > 0
-				? (effectivePeriodDays * DAY_MINUTES) / binding.windowMinutes
-				: periodMonths;
-		const winObs = byWindow.get(binding.windowId) ?? [];
-		const periodObs =
-			periodEndMs > 0
-				? winObs.filter(
-						(obs) =>
-							obs.cycleEndMs >= periodStartMs && obs.cycleEndMs <= periodEndMs,
-					)
-				: [];
-
-		let observedPeriodCap = 0;
-		for (const obs of periodObs) {
-			if (binding.explicitUsdLimit !== null) {
-				observedPeriodCap += binding.explicitUsdLimit;
-			} else if (
-				obs.deltaPercent < REGIME_MIN_DELTA_PERCENT &&
-				(obs.impliedCapacityUsd < binding.estimatedCapacityUsd * 0.4 ||
-					obs.impliedCapacityUsd > binding.estimatedCapacityUsd * 2.5)
-			) {
-				observedPeriodCap += binding.estimatedCapacityUsd;
-			} else {
-				observedPeriodCap += obs.impliedCapacityUsd;
-			}
-		}
-		const missingCycles = Math.max(0, nominalCycles - periodObs.length);
-		periodCapacityUsd +=
-			observedPeriodCap + missingCycles * binding.estimatedCapacityUsd;
-	}
-
+	// Consistent period capacity directly prorated from estimatedMonthlyCapacityUsd
+	// (no contradictory recency/regime overrides).
+	const periodCapacityUsd =
+		estimatedMonthlyCapacityUsd !== null && estimatedMonthlyCapacityUsd > 0
+			? estimatedMonthlyCapacityUsd * periodMonths
+			: null;
 	const utilizationRatio =
-		periodCapacityUsd > 0 ? input.actualUsageUsd / periodCapacityUsd : null;
+		periodCapacityUsd !== null && periodCapacityUsd > 0
+			? input.actualUsageUsd / periodCapacityUsd
+			: null;
 
-	const history = buildValueHistory({
+	// Build pool-level summaries.
+	const poolsMap = new Map<string, QuotaWindowCapacityEstimate[]>();
+	for (const est of windowEstimates) {
+		const list = poolsMap.get(est.poolKey);
+		if (list) list.push(est);
+		else poolsMap.set(est.poolKey, [est]);
+	}
+
+	const pools: QuotaPoolValueSummary[] = [];
+	for (const [poolKey, poolWindows] of poolsMap.entries()) {
+		const binding = poolBindings.get(poolKey);
+		const matcher = poolModelMatcher(input.providerId, poolKey);
+		let poolPeriodUsd = 0;
+		let poolPeriodTokens = 0;
+		let poolPeriodRequests = 0;
+		for (const rec of periodUsage) {
+			if (!matcher(rec.model)) continue;
+			poolPeriodRequests += 1;
+			poolPeriodTokens += Math.max(
+				0,
+				Number.isFinite(rec.tokens) ? rec.tokens : 0,
+			);
+			if (rec.hasPrice && Number.isFinite(rec.costUsd) && rec.costUsd > 0) {
+				poolPeriodUsd += rec.costUsd;
+			}
+		}
+		const poolLabel =
+			poolWindows.find((w) => w.poolLabel)?.poolLabel ?? poolKey;
+		const poolSamples = poolWindows.reduce(
+			(s, w) => s + (w.isSubWindow ? 0 : w.sampleCount),
+			0,
+		);
+		const poolMonthly = binding?.monthlyUsd ?? null;
+		pools.push({
+			poolKey,
+			poolLabel,
+			hasUsageData: poolWindows.some((w) => w.hasUsageData),
+			sampleCount: poolSamples,
+			bindingCadence: binding?.cadence ?? null,
+			bindingWindowId: binding?.windowId ?? null,
+			estimatedMonthlyCapacityUsd: poolMonthly,
+			planMultiplier:
+				hasPositivePrice && poolMonthly !== null && price.monthlyPriceUsd
+					? poolMonthly / price.monthlyPriceUsd
+					: null,
+			periodUsageUsd: poolPeriodUsd,
+			periodTokens: poolPeriodTokens,
+			periodRequests: poolPeriodRequests,
+			windows: poolWindows,
+		});
+	}
+
+	const cleanObservations = input.observations.filter(
+		isCleanCapacityObservation,
+	);
+	const detailedHistory = buildValueHistoryDetailed({
 		providerId: input.providerId,
-		observations: input.observations,
+		observations: cleanObservations,
 		windowMetaById,
 		monthlyPriceUsd: price.monthlyPriceUsd,
+		solverByGroup,
 	});
 
-	const totalObservations = input.observations.length;
-	const totalDeltaPercent = input.observations.reduce(
+	const totalObservations = cleanObservations.length;
+	const totalDeltaPercent = cleanObservations.reduce(
 		(sum, obs) => sum + obs.deltaPercent,
 		0,
 	);
@@ -1215,7 +2263,10 @@ export function buildProviderValueReport(
 		totalObservations,
 		confidence: classifyConfidence(totalObservations, totalDeltaPercent),
 		windows: windowEstimates,
-		history,
+		pools,
+		history: detailedHistory.history,
+		weeklyModelSeries: detailedHistory.weeklyModelSeries,
+		weeklyNormalizedHistory: detailedHistory.weeklyNormalizedHistory,
 	};
 }
 

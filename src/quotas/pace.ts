@@ -74,6 +74,9 @@ export function formatResetCountdown(
 export interface BuildWindowInput {
 	id: string;
 	label: string;
+	poolKey?: string;
+	poolLabel?: string;
+	isSubWindow?: boolean;
 	usedPercent?: number | null;
 	remainingPercent?: number | null;
 	windowMinutes?: number | null;
@@ -140,6 +143,11 @@ export function buildQuotaWindow(input: BuildWindowInput): QuotaWindow {
 	return {
 		id: input.id,
 		label: input.label,
+		...(input.poolKey !== undefined ? { poolKey: input.poolKey } : {}),
+		...(input.poolLabel !== undefined ? { poolLabel: input.poolLabel } : {}),
+		...(input.isSubWindow !== undefined
+			? { isSubWindow: input.isSubWindow }
+			: {}),
 		usedPercent,
 		remainingPercent,
 		windowMinutes,

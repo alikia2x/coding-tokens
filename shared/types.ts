@@ -967,6 +967,9 @@ export type QuotaAuthSource =
 export interface QuotaWindow {
 	id: string;
 	label: string;
+	poolKey?: string;
+	poolLabel?: string;
+	isSubWindow?: boolean;
 	usedPercent: number | null;
 	remainingPercent: number | null;
 	windowMinutes: number | null;
@@ -1084,11 +1087,20 @@ export type QuotaWindowCadence =
 	| "monthly"
 	| "other";
 
+export interface QuotaCycleModelUsage {
+	model: string;
+	usageUsd: number;
+	tokens: number;
+	requests: number;
+}
+
 export interface QuotaCapacityObservation {
 	windowId: string;
 	windowLabel: string;
 	windowMinutes: number;
 	poolKey: string;
+	poolLabel?: string;
+	isSubWindow?: boolean;
 	cycleStartMs: number;
 	cycleEndMs: number;
 	resetsAt: number;
@@ -1101,10 +1113,38 @@ export interface QuotaCapacityObservation {
 	sessions: number;
 	pricedRecordRatio: number;
 	dominantModel?: string | null;
+	models?: QuotaCycleModelUsage[];
 	impliedCapacityUsd: number;
 	impliedCapacityTokens: number;
 	impliedCapacityRequests: number;
 	impliedCapacitySessions: number;
+}
+
+export interface QuotaModelCapacityEstimate {
+	model: string;
+	isOther: boolean;
+	sampleCount: number;
+	pureSampleCount: number;
+	totalUsageUsd: number;
+	totalTokens: number;
+	totalRequests: number;
+	periodMixShare: number;
+	estimatedCapacityUsd: number | null;
+	estimatedCapacityTokens: number | null;
+	estimatedCapacityRequests: number | null;
+	pureMedianUsd: number | null;
+	pureP25Usd: number | null;
+	pureP75Usd: number | null;
+	pureUsdDistribution: QuotaMetricDistribution | null;
+}
+
+export interface QuotaSolverDiagnostics {
+	sampleCount: number;
+	modelCount: number;
+	lambda: number;
+	r2: number | null;
+	cvRmsePercent: number | null;
+	priorCapacityUsd: number | null;
 }
 
 export interface QuotaWindowCapacityEstimate {
@@ -1113,16 +1153,39 @@ export interface QuotaWindowCapacityEstimate {
 	windowMinutes: number;
 	cadence: QuotaWindowCadence;
 	poolKey: string;
+	poolLabel?: string;
 	isSubWindow: boolean;
+	hasUsageData: boolean;
+	hasExplicitLimit?: boolean;
 	sampleCount: number;
+	totalSampleCount?: number;
 	totalDeltaPercent: number;
 	estimatedCapacityUsd: number;
+	effectiveCapacityUsd?: number | null;
+	effectiveMultiplier?: number | null;
+	diagnostics?: QuotaSolverDiagnostics | null;
+	models?: QuotaModelCapacityEstimate[];
 	usdDistribution: QuotaMetricDistribution;
 	tokensDistribution: QuotaMetricDistribution;
 	requestsDistribution: QuotaMetricDistribution;
 	sessionsDistribution: QuotaMetricDistribution;
 	latestObservationAt: number;
 	impliedMonthlyUsd: number | null;
+}
+
+export interface QuotaPoolValueSummary {
+	poolKey: string;
+	poolLabel: string;
+	hasUsageData: boolean;
+	sampleCount: number;
+	bindingCadence: QuotaWindowCadence | null;
+	bindingWindowId: string | null;
+	estimatedMonthlyCapacityUsd: number | null;
+	planMultiplier: number | null;
+	periodUsageUsd: number;
+	periodTokens: number;
+	periodRequests: number;
+	windows: QuotaWindowCapacityEstimate[];
 }
 
 export interface QuotaValueHistoryPoint {
@@ -1136,10 +1199,45 @@ export interface QuotaValueHistoryPoint {
 	impliedCapacityUsd: number;
 	impliedMonthlyUsd: number | null;
 	impliedPlanMultiplier: number | null;
+	normalizedCapacityIndex?: number | null;
+	normalizedCapacityUsd?: number | null;
+	sampleCount?: number;
 	tokens: number;
 	requests: number;
 	sessions: number;
 	dominantModel?: string | null;
+}
+
+export interface QuotaValueWeeklyModelPoint {
+	weekStartMs: number;
+	poolKey: string;
+	windowId: string;
+	windowLabel: string;
+	cadence: QuotaWindowCadence;
+	model: string;
+	sampleCount: number;
+	usageUsd: number;
+	attributedDeltaPercent: number;
+	impliedCapacityUsd: number;
+	impliedMonthlyUsd: number | null;
+	impliedPlanMultiplier: number | null;
+}
+
+export interface QuotaValueWeeklyIndexPoint {
+	weekStartMs: number;
+	poolKey: string;
+	windowId: string;
+	windowLabel: string;
+	cadence: QuotaWindowCadence;
+	sampleCount: number;
+	usageUsd: number;
+	deltaPercent: number;
+	rawCapacityUsd: number;
+	normalizedCapacityIndex: number;
+	normalizedCapacityUsd: number;
+	normalizedMonthlyUsd: number | null;
+	normalizedPlanMultiplier: number | null;
+	dominantModel: string | null;
 }
 
 export type QuotaValuePriceSource = "user" | "plan_default" | "none";
@@ -1167,7 +1265,10 @@ export interface QuotaProviderValueReport {
 	totalObservations: number;
 	confidence: QuotaValueConfidence;
 	windows: QuotaWindowCapacityEstimate[];
+	pools?: QuotaPoolValueSummary[];
 	history: QuotaValueHistoryPoint[];
+	weeklyModelSeries?: QuotaValueWeeklyModelPoint[];
+	weeklyNormalizedHistory?: QuotaValueWeeklyIndexPoint[];
 }
 
 export interface QuotaValuePayload {
@@ -1175,6 +1276,71 @@ export interface QuotaValuePayload {
 	periodDays: number;
 	historyDays: number;
 	providers: QuotaProviderValueReport[];
+}
+
+export interface QuotaValueCycleRow {
+	providerId: QuotaProviderId;
+	displayName: string;
+	harnessId: HarnessName | null;
+	accountKey: string;
+	windowId: string;
+	windowLabel: string;
+	windowMinutes: number;
+	windowType: QuotaWindowCadence;
+	poolKey: string;
+	poolLabel: string;
+	isSubWindow: boolean;
+	cycleStartMs: number;
+	cycleEndMs: number;
+	resetsAt: number;
+	startPercent: number;
+	endPercent: number;
+	deltaPercent: number;
+	usageUsd: number;
+	tokens: number;
+	requests: number;
+	sessions: number;
+	pricedRecordRatio: number;
+	dominantModel: string | null;
+	impliedCapacityUsd: number;
+	impliedCapacityTokens: number;
+	impliedCapacityRequests: number;
+	impliedCapacitySessions: number;
+	isClean: boolean;
+	models: QuotaCycleModelUsage[];
+}
+
+export interface QuotaValueCyclesPayload {
+	total: number;
+	limit: number;
+	offset: number;
+	cycles: QuotaValueCycleRow[];
+}
+
+export interface QuotaCycleSessionRow {
+	key: string;
+	harness: HarnessName;
+	sessionId: string;
+	title: string;
+	cwd: string | null;
+	projectName: string;
+	hasTranscript: boolean;
+	isSubagent: boolean;
+	isReview: boolean;
+	firstActivityAt: number;
+	lastActivityAt: number;
+	usageUsd: number;
+	tokens: number;
+	requests: number;
+	models: QuotaCycleModelUsage[];
+}
+
+export interface QuotaValueCycleSessionsPayload {
+	providerId: QuotaProviderId;
+	poolKey: string | null;
+	startMs: number;
+	endMs: number;
+	sessions: QuotaCycleSessionRow[];
 }
 
 export interface QuotaStatusPayload {

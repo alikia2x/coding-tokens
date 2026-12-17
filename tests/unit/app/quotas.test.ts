@@ -1,17 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import type {
 	QuotaExtraUsage,
+	QuotaModelCapacityEstimate,
+	QuotaPoolValueSummary,
 	QuotaProviderConfig,
 	QuotaProviderSnapshot,
 	QuotaValueHistoryPoint,
+	QuotaValueWeeklyIndexPoint,
+	QuotaValueWeeklyModelPoint,
 	QuotaWindow,
+	QuotaWindowCapacityEstimate,
 } from "@shared/types";
 import {
+	buildPoolModelCapacityRows,
 	buildValueTrendChartData,
+	buildWeeklyTrendChartData,
 	classifyQuotaPace,
 	filterQuotaSnapshots,
+	formatCyclePercent,
+	formatCycleTimeRange,
 	formatExtraUsageValueLocalized,
+	formatQuotaMultiplier,
 	formatQuotaPlanName,
+	formatQuotaUsd,
 	formatResetCountdown,
 	formatResetCountdownLocalized,
 	formatValueHistoryTooltipDate,
@@ -20,11 +31,14 @@ import {
 	getQuotaAuthSourceLabelKey,
 	getQuotaSnapshotState,
 	getQuotaStateMeta,
+	hasPoolCapacityContent,
 	isActiveQuotaSnapshot,
 	isAttentionQuotaSnapshot,
 	isDetectedQuotaSnapshot,
 	isQuotaUnavailable,
 	localizeExtraUsageLabel,
+	localizePoolLabel,
+	localizeQuotaModelName,
 	localizeQuotaUnit,
 	localizeQuotaWindowLabel,
 	normalizeQuotaFilterTab,
@@ -32,11 +46,14 @@ import {
 	quotaChartRows,
 	quotaHistoryBounds,
 	quotaHistoryTicks,
+	resolveProviderPools,
+	resolveSecondaryWindowLabel,
 	sanitizeDiagnosticDetail,
 	sortQuotaSnapshots,
 	sortQuotaWindows,
 	type TranslateFn,
 } from "../../../app/components/quota-format";
+import { api } from "../../../app/lib/api";
 import { formatBucketTooltipLabelFor } from "../../../app/lib/date-locale";
 import i18n, { LOCALE_RESOURCES } from "../../../app/lib/i18n";
 
@@ -1011,6 +1028,11 @@ describe("quota-format helpers", () => {
 				const key = getQuotaAuthSourceLabelKey(source);
 				expect(forbidden.test(catalog[key])).toBe(false);
 			}
+			for (const key of Object.keys(catalog) as Array<keyof typeof catalog>) {
+				if (key.startsWith("quotas.value.")) {
+					expect(forbidden.test(catalog[key])).toBe(false);
+				}
+			}
 			for (const key of [
 				"quotas.codexBarStatusFailed",
 				"quotas.confirmClearCodexBar",
@@ -1024,5 +1046,652 @@ describe("quota-format helpers", () => {
 				expect(forbidden.test(catalog[key])).toBe(false);
 			}
 		}
+	});
+
+	test("buildPoolModelCapacityRows merges 5h and weekly models, computes single-model multiplier, and handles empty/explicit pools", () => {
+		const emptyDist = {
+			sampleCount: 0,
+			mean: 0,
+			median: 0,
+			p25: 0,
+			p75: 0,
+			min: 0,
+			max: 0,
+		};
+		const makeModelEst = (
+			overrides: Partial<QuotaModelCapacityEstimate>,
+		): QuotaModelCapacityEstimate => ({
+			model: "claude-opus-4-6",
+			isOther: false,
+			sampleCount: 10,
+			pureSampleCount: 4,
+			totalUsageUsd: 50,
+			totalTokens: 500_000,
+			totalRequests: 100,
+			periodMixShare: 0.6,
+			estimatedCapacityUsd: 20,
+			estimatedCapacityTokens: 200_000,
+			estimatedCapacityRequests: 40,
+			pureMedianUsd: 19,
+			pureP25Usd: 17,
+			pureP75Usd: 22,
+			pureUsdDistribution: null,
+			...overrides,
+		});
+		const makeWindowEst = (
+			overrides: Partial<QuotaWindowCapacityEstimate>,
+		): QuotaWindowCapacityEstimate => ({
+			windowId: "five_hour",
+			windowLabel: "5-hour session",
+			windowMinutes: 300,
+			cadence: "five_hour",
+			poolKey: "default",
+			poolLabel: "Claude",
+			isSubWindow: false,
+			hasUsageData: true,
+			hasExplicitLimit: false,
+			sampleCount: 10,
+			totalDeltaPercent: 500,
+			estimatedCapacityUsd: 20,
+			effectiveCapacityUsd: 20,
+			effectiveMultiplier: null,
+			diagnostics: null,
+			models: [],
+			usdDistribution: emptyDist,
+			tokensDistribution: emptyDist,
+			requestsDistribution: emptyDist,
+			sessionsDistribution: emptyDist,
+			latestObservationAt: 1_750_000_000_000,
+			impliedMonthlyUsd: null,
+			...overrides,
+		});
+
+		const pool: QuotaPoolValueSummary = {
+			poolKey: "default",
+			poolLabel: "Claude",
+			hasUsageData: true,
+			sampleCount: 14,
+			bindingCadence: "weekly",
+			bindingWindowId: "seven_day",
+			estimatedMonthlyCapacityUsd: 428.57,
+			planMultiplier: 4.29,
+			periodUsageUsd: 120,
+			periodTokens: 1_200_000,
+			periodRequests: 300,
+			windows: [
+				makeWindowEst({
+					windowId: "five_hour",
+					cadence: "five_hour",
+					windowMinutes: 300,
+					models: [
+						makeModelEst({
+							model: "__OTHER__",
+							isOther: true,
+							periodMixShare: 0.7,
+							estimatedCapacityUsd: 15,
+							pureSampleCount: 0,
+							pureP25Usd: null,
+							pureP75Usd: null,
+						}),
+						makeModelEst({
+							model: "claude-sonnet-4-6",
+							periodMixShare: 0.3,
+							estimatedCapacityUsd: 30,
+							pureSampleCount: 3,
+							pureP25Usd: 25,
+							pureP75Usd: 34,
+						}),
+						makeModelEst({
+							model: "claude-opus-4-6",
+							periodMixShare: 0.55,
+							estimatedCapacityUsd: 18,
+						}),
+					],
+				}),
+				makeWindowEst({
+					windowId: "seven_day",
+					windowLabel: "Weekly",
+					cadence: "weekly",
+					windowMinutes: 10_080,
+					models: [
+						makeModelEst({
+							model: "claude-opus-4-6",
+							periodMixShare: 0.55,
+							estimatedCapacityUsd: 140,
+							pureSampleCount: 2,
+							pureP25Usd: 130,
+							pureP75Usd: 150,
+						}),
+						makeModelEst({
+							model: "claude-sonnet-4-6",
+							periodMixShare: 0.3,
+							estimatedCapacityUsd: 210,
+							pureSampleCount: 0,
+							pureP25Usd: null,
+							pureP75Usd: null,
+						}),
+					],
+				}),
+			],
+		};
+
+		const breakdown = buildPoolModelCapacityRows(pool, 100);
+		// Non-other models sorted by periodMixShare desc; __OTHER__ always last.
+		expect(breakdown.rows.map((r) => r.model)).toEqual([
+			"claude-opus-4-6",
+			"claude-sonnet-4-6",
+			"__OTHER__",
+		]);
+		const opus = breakdown.rows[0];
+		expect(opus).toBeDefined();
+		expect(opus?.fiveHour?.estimatedCapacityUsd).toBe(18);
+		expect(opus?.secondary?.estimatedCapacityUsd).toBe(140);
+		// 140 * (43200 / 10080) / 100 = 6.0x
+		expect(opus?.singleModelMultiplier).toBeCloseTo(6.0, 4);
+
+		// __OTHER__ only appeared in 5h window (no weekly estimate -> null multiplier).
+		const other = breakdown.rows[2];
+		expect(other).toBeDefined();
+		expect(other?.singleModelMultiplier).toBeNull();
+		expect(other?.fiveHour?.pureSampleCount).toBe(0);
+
+		// Explicit USD limit windows stay separated cleanly when present.
+		const explicitPool: QuotaPoolValueSummary = {
+			...pool,
+			hasUsageData: false,
+			windows: [
+				makeWindowEst({
+					windowId: "monthly_credits",
+					windowLabel: "Monthly credits",
+					cadence: "monthly",
+					windowMinutes: 43_200,
+					hasUsageData: false,
+					hasExplicitLimit: true,
+					estimatedCapacityUsd: 70,
+					effectiveCapacityUsd: 70,
+					impliedMonthlyUsd: 70,
+					effectiveMultiplier: 3.5,
+				}),
+			],
+		};
+		const explicitBreakdown = buildPoolModelCapacityRows(explicitPool, 20);
+		expect(explicitBreakdown.rows).toEqual([]);
+		expect(explicitBreakdown.explicitLimitWindows).toHaveLength(1);
+		expect(explicitBreakdown.explicitLimitWindows[0]?.effectiveMultiplier).toBe(
+			3.5,
+		);
+
+		// resolveProviderPools falls back to grouping windows when pools is omitted.
+		const synthesized = resolveProviderPools({
+			windows: [
+				makeWindowEst({ poolKey: "gemini", poolLabel: "Gemini" }),
+				makeWindowEst({
+					windowId: "3p_5h",
+					poolKey: "3p",
+					poolLabel: "Claude/GPT",
+					hasUsageData: false,
+					sampleCount: 0,
+				}),
+			],
+			monthlyPriceUsd: 20,
+			actualUsageUsd: 10,
+			actualTokens: 1000,
+			actualRequests: 5,
+		});
+		expect(synthesized.map((p) => p.poolKey)).toEqual(["gemini", "3p"]);
+		expect(synthesized[0]?.hasUsageData).toBe(true);
+		expect(synthesized[1]?.hasUsageData).toBe(false);
+	});
+
+	test("buildWeeklyTrendChartData isolates pools and supports normalized index vs per-model USD modes", () => {
+		const tEn = fixedT("en");
+		const tZh = fixedT("zh-CN");
+		const w1 = Date.UTC(2026, 9, 5, 0, 0, 0);
+		const w2 = Date.UTC(2026, 9, 12, 0, 0, 0);
+
+		const weeklyNormalizedHistory: QuotaValueWeeklyIndexPoint[] = [
+			{
+				weekStartMs: w1,
+				poolKey: "gemini",
+				windowId: "gemini_5h",
+				windowLabel: "Gemini (5h)",
+				cadence: "five_hour",
+				sampleCount: 4,
+				usageUsd: 24,
+				deltaPercent: 120,
+				rawCapacityUsd: 20,
+				normalizedCapacityIndex: 1.0,
+				normalizedCapacityUsd: 20,
+				normalizedMonthlyUsd: null,
+				normalizedPlanMultiplier: null,
+				dominantModel: "gemini-3-pro",
+			},
+			{
+				weekStartMs: w2,
+				poolKey: "gemini",
+				windowId: "gemini_5h",
+				windowLabel: "Gemini (5h)",
+				cadence: "five_hour",
+				sampleCount: 6,
+				usageUsd: 36,
+				deltaPercent: 150,
+				rawCapacityUsd: 24,
+				normalizedCapacityIndex: 1.2,
+				normalizedCapacityUsd: 24,
+				normalizedMonthlyUsd: null,
+				normalizedPlanMultiplier: null,
+				dominantModel: "gemini-3-flash",
+			},
+		];
+
+		const weeklyModelSeries: QuotaValueWeeklyModelPoint[] = [
+			{
+				weekStartMs: w1,
+				poolKey: "gemini",
+				windowId: "gemini_5h",
+				windowLabel: "Gemini (5h)",
+				cadence: "five_hour",
+				model: "gemini-3-pro",
+				sampleCount: 3,
+				usageUsd: 18,
+				attributedDeltaPercent: 90,
+				impliedCapacityUsd: 20,
+				impliedMonthlyUsd: null,
+				impliedPlanMultiplier: null,
+			},
+			{
+				weekStartMs: w2,
+				poolKey: "gemini",
+				windowId: "gemini_5h",
+				windowLabel: "Gemini (5h)",
+				cadence: "five_hour",
+				model: "gemini-3-pro",
+				sampleCount: 2,
+				usageUsd: 11,
+				attributedDeltaPercent: 50,
+				impliedCapacityUsd: 22,
+				impliedMonthlyUsd: null,
+				impliedPlanMultiplier: null,
+			},
+			{
+				weekStartMs: w2,
+				poolKey: "gemini",
+				windowId: "gemini_5h",
+				windowLabel: "Gemini (5h)",
+				cadence: "five_hour",
+				model: "gemini-3-flash",
+				sampleCount: 4,
+				usageUsd: 25,
+				attributedDeltaPercent: 100,
+				impliedCapacityUsd: 25,
+				impliedMonthlyUsd: null,
+				impliedPlanMultiplier: null,
+			},
+		];
+
+		// Normalized mode on gemini pool
+		const norm = buildWeeklyTrendChartData({
+			report: {
+				history: [],
+				weeklyNormalizedHistory,
+				weeklyModelSeries,
+				bindingCadence: "five_hour",
+			},
+			poolKey: "gemini",
+			mode: "normalized",
+			selectedCadence: null,
+			selectedModels: null,
+			t: tEn,
+		});
+		expect(norm.effectiveMode).toBe("normalized");
+		expect(norm.seriesMeta.map((s) => s.key)).toEqual(["gemini_5h"]);
+		expect(norm.rows[0]?.gemini_5h).toBe(1);
+		expect(norm.rows[1]?.gemini_5h).toBe(1.2);
+
+		// Empty 3p pool must never leak gemini data
+		const emptyPool = buildWeeklyTrendChartData({
+			report: {
+				history: [],
+				weeklyNormalizedHistory,
+				weeklyModelSeries,
+				bindingCadence: "five_hour",
+			},
+			poolKey: "3p",
+			mode: "normalized",
+			selectedCadence: null,
+			selectedModels: null,
+			t: tEn,
+		});
+		expect(emptyPool.hasNormalizedData).toBe(false);
+		expect(emptyPool.hasModelData).toBe(false);
+		expect(emptyPool.rows).toEqual([]);
+
+		// Model mode filters by selectedModels and uses deterministic colors
+		const byModel = buildWeeklyTrendChartData({
+			report: {
+				history: [],
+				weeklyNormalizedHistory,
+				weeklyModelSeries,
+				bindingCadence: "five_hour",
+			},
+			poolKey: "gemini",
+			mode: "model",
+			selectedCadence: null,
+			selectedModels: ["gemini-3-pro"],
+			t: tZh,
+		});
+		expect(byModel.effectiveMode).toBe("model");
+		expect(byModel.availableModels.map((m) => m.model)).toEqual([
+			"gemini-3-pro",
+			"gemini-3-flash",
+		]);
+		expect(byModel.seriesMeta.map((s) => s.key)).toEqual(["gemini-3-pro"]);
+		expect(byModel.rows[0]?.["gemini-3-pro"]).toBe(20);
+		expect(byModel.rows[1]?.["gemini-3-pro"]).toBe(22);
+	});
+
+	test("formatting and localization helpers for pools, models, and cycle ranges are clean", () => {
+		const tEn = fixedT("en");
+		const tZh = fixedT("zh-CN");
+
+		expect(formatQuotaUsd(12)).toBe("$12.00");
+		expect(formatQuotaUsd(20, true)).toBe("$20");
+		expect(formatQuotaUsd(0.0042)).toBe("$0.0042");
+		expect(formatQuotaUsd(null)).toBe("—");
+
+		expect(formatQuotaMultiplier(4.26)).toBe("4.3×");
+		expect(formatQuotaMultiplier(120.4)).toBe("120×");
+		expect(formatQuotaMultiplier(null)).toBe("—");
+
+		expect(formatCyclePercent(84)).toBe("84%");
+		expect(formatCyclePercent(12.34)).toBe("12.3%");
+
+		expect(localizePoolLabel(tZh, "default", "Default")).toBe("默认额度池");
+		expect(localizePoolLabel(tEn, "3p", "Claude/GPT")).toBe("Claude/GPT");
+		expect(localizeQuotaModelName(tZh, "__OTHER__")).toBe("其他模型");
+		expect(localizeQuotaModelName(tEn, "gpt-5.4")).toBe("gpt-5.4");
+
+		const sameDayRange = formatCycleTimeRange(
+			new Date(2026, 9, 5, 14, 0).getTime(),
+			new Date(2026, 9, 5, 19, 0).getTime(),
+			"en",
+		);
+		expect(sameDayRange.includes(" - ")).toBe(true);
+		expect(/[\u00b7;；|•]/u.test(sameDayRange)).toBe(false);
+	});
+
+	test("buildPoolModelCapacityRows prefers populated bindingWindowId and skips empty weekly windows in secondary fallback", () => {
+		const emptyDist = {
+			sampleCount: 0,
+			mean: 0,
+			median: 0,
+			p25: 0,
+			p75: 0,
+			min: 0,
+			max: 0,
+		};
+		const makeModelEst = (
+			overrides: Partial<QuotaModelCapacityEstimate>,
+		): QuotaModelCapacityEstimate => ({
+			model: "gpt-5.4",
+			isOther: false,
+			sampleCount: 4,
+			pureSampleCount: 2,
+			totalUsageUsd: 30,
+			totalTokens: 300_000,
+			totalRequests: 60,
+			periodMixShare: 1,
+			estimatedCapacityUsd: 120,
+			estimatedCapacityTokens: 1_200_000,
+			estimatedCapacityRequests: 240,
+			pureMedianUsd: 120,
+			pureP25Usd: 110,
+			pureP75Usd: 130,
+			pureUsdDistribution: null,
+			...overrides,
+		});
+		const makeWindowEst = (
+			overrides: Partial<QuotaWindowCapacityEstimate>,
+		): QuotaWindowCapacityEstimate => ({
+			windowId: "weekly",
+			windowLabel: "Weekly",
+			windowMinutes: 10_080,
+			cadence: "weekly",
+			poolKey: "default",
+			poolLabel: "Default",
+			isSubWindow: false,
+			hasUsageData: false,
+			hasExplicitLimit: false,
+			sampleCount: 0,
+			totalDeltaPercent: 0,
+			estimatedCapacityUsd: 0,
+			effectiveCapacityUsd: 0,
+			effectiveMultiplier: null,
+			diagnostics: null,
+			models: [],
+			usdDistribution: emptyDist,
+			tokensDistribution: emptyDist,
+			requestsDistribution: emptyDist,
+			sessionsDistribution: emptyDist,
+			latestObservationAt: 1_750_000_000_000,
+			impliedMonthlyUsd: null,
+			...overrides,
+		});
+
+		// Empty weekly window must not block populated monthly window.
+		const poolWithEmptyWeekly: QuotaPoolValueSummary = {
+			poolKey: "default",
+			poolLabel: "Default",
+			hasUsageData: true,
+			sampleCount: 4,
+			bindingCadence: "five_hour",
+			bindingWindowId: "five_hour",
+			estimatedMonthlyCapacityUsd: 120,
+			planMultiplier: 6,
+			periodUsageUsd: 30,
+			periodTokens: 300_000,
+			periodRequests: 60,
+			windows: [
+				makeWindowEst({
+					windowId: "five_hour",
+					windowLabel: "5-hour session",
+					cadence: "five_hour",
+					windowMinutes: 300,
+					hasUsageData: true,
+					sampleCount: 4,
+					models: [makeModelEst({ estimatedCapacityUsd: 25 })],
+				}),
+				makeWindowEst({
+					windowId: "weekly",
+					windowLabel: "Weekly",
+					cadence: "weekly",
+					hasUsageData: false,
+					models: [],
+				}),
+				makeWindowEst({
+					windowId: "monthly",
+					windowLabel: "Monthly",
+					cadence: "monthly",
+					windowMinutes: 43_200,
+					hasUsageData: true,
+					sampleCount: 3,
+					models: [makeModelEst({ estimatedCapacityUsd: 120 })],
+				}),
+			],
+		};
+
+		const monthlyFallback = buildPoolModelCapacityRows(poolWithEmptyWeekly, 20);
+		expect(monthlyFallback.secondaryWindow?.windowId).toBe("monthly");
+		expect(monthlyFallback.rows).toHaveLength(1);
+		expect(monthlyFallback.rows[0]?.secondary?.estimatedCapacityUsd).toBe(120);
+		expect(monthlyFallback.rows[0]?.singleModelMultiplier).toBeCloseTo(6, 4);
+
+		// When bindingWindowId points to a populated non-5h window, prefer it over weekly.
+		const poolPreferringBinding: QuotaPoolValueSummary = {
+			...poolWithEmptyWeekly,
+			bindingCadence: "monthly",
+			bindingWindowId: "monthly",
+			windows: [
+				makeWindowEst({
+					windowId: "weekly",
+					windowLabel: "Weekly",
+					cadence: "weekly",
+					hasUsageData: true,
+					sampleCount: 2,
+					models: [makeModelEst({ estimatedCapacityUsd: 40 })],
+				}),
+				makeWindowEst({
+					windowId: "monthly",
+					windowLabel: "Monthly",
+					cadence: "monthly",
+					windowMinutes: 43_200,
+					hasUsageData: true,
+					sampleCount: 5,
+					models: [makeModelEst({ estimatedCapacityUsd: 160 })],
+				}),
+			],
+		};
+		const bindingPreferred = buildPoolModelCapacityRows(
+			poolPreferringBinding,
+			20,
+		);
+		expect(bindingPreferred.secondaryWindow?.windowId).toBe("monthly");
+		expect(bindingPreferred.rows[0]?.secondary?.estimatedCapacityUsd).toBe(160);
+
+		// Empty secondary windows yield null instead of rendering an empty column.
+		const onlyFiveHourPopulated: QuotaPoolValueSummary = {
+			...poolWithEmptyWeekly,
+			windows: [
+				makeWindowEst({
+					windowId: "five_hour",
+					windowLabel: "5-hour session",
+					cadence: "five_hour",
+					windowMinutes: 300,
+					hasUsageData: true,
+					sampleCount: 4,
+					models: [makeModelEst({ estimatedCapacityUsd: 25 })],
+				}),
+				makeWindowEst({
+					windowId: "weekly",
+					windowLabel: "Weekly",
+					cadence: "weekly",
+					hasUsageData: false,
+					models: [],
+				}),
+			],
+		};
+		const fiveHourOnly = buildPoolModelCapacityRows(onlyFiveHourPopulated, 20);
+		expect(fiveHourOnly.fiveHourWindow?.windowId).toBe("five_hour");
+		expect(fiveHourOnly.secondaryWindow).toBeNull();
+
+		// Empty rows with hasUsageData=true and no explicit/sub windows reports no renderable content.
+		const emptyRowsButUsageFlagTrue: QuotaPoolValueSummary = {
+			...poolWithEmptyWeekly,
+			hasUsageData: true,
+			windows: [
+				makeWindowEst({
+					windowId: "weekly",
+					cadence: "weekly",
+					hasUsageData: true,
+					models: [],
+				}),
+			],
+		};
+		const emptyBreakdown = buildPoolModelCapacityRows(
+			emptyRowsButUsageFlagTrue,
+			20,
+		);
+		expect(emptyBreakdown.rows).toEqual([]);
+		expect(hasPoolCapacityContent(emptyBreakdown)).toBe(false);
+
+		// Explicit limit windows keep renderable content when rows are empty.
+		const explicitOnlyPool: QuotaPoolValueSummary = {
+			...poolWithEmptyWeekly,
+			hasUsageData: false,
+			windows: [
+				makeWindowEst({
+					windowId: "monthly_credits",
+					windowLabel: "Monthly credits",
+					cadence: "monthly",
+					windowMinutes: 43_200,
+					hasUsageData: false,
+					hasExplicitLimit: true,
+					estimatedCapacityUsd: 70,
+					effectiveCapacityUsd: 70,
+					impliedMonthlyUsd: 70,
+					effectiveMultiplier: 3.5,
+				}),
+			],
+		};
+		const explicitOnlyBreakdown = buildPoolModelCapacityRows(
+			explicitOnlyPool,
+			20,
+		);
+		expect(explicitOnlyBreakdown.rows).toEqual([]);
+		expect(hasPoolCapacityContent(explicitOnlyBreakdown)).toBe(true);
+
+		// Secondary column header and badge align with resolved cadence or custom window label.
+		const tEn = fixedT("en");
+		expect(
+			resolveSecondaryWindowLabel(tEn, monthlyFallback.secondaryWindow),
+		).toEqual({
+			badgeLabel: "Monthly",
+			headerLabel: "Monthly Capacity",
+		});
+		expect(
+			resolveSecondaryWindowLabel(
+				tEn,
+				makeWindowEst({
+					windowId: "custom_48h",
+					windowLabel: "48h Limit",
+					cadence: "other",
+					windowMinutes: 2880,
+				}),
+			),
+		).toEqual({
+			badgeLabel: "48h Limit",
+			headerLabel: "48h Limit Capacity",
+		});
+	});
+
+	test("api.quotaValueCycles includes accountKey when provided and omits it when absent", async () => {
+		const originalFetch = globalThis.fetch;
+		const requestedUrls: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			requestedUrls.push(String(input));
+			return new Response(
+				JSON.stringify({ total: 0, limit: 20, offset: 0, cycles: [] }),
+				{
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				},
+			);
+		}) as unknown as typeof fetch;
+
+		try {
+			await api.quotaValueCycles({
+				providerId: "codex",
+				accountKey: "acct-b",
+				limit: 20,
+				offset: 0,
+			});
+			await api.quotaValueCycles({
+				providerId: "codex",
+				limit: 20,
+			});
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+
+		expect(requestedUrls).toHaveLength(2);
+		const firstUrl = new URL(requestedUrls[0] ?? "", "http://localhost");
+		expect(firstUrl.pathname).toBe("/api/quotas/value/cycles");
+		expect(firstUrl.searchParams.get("providerId")).toBe("codex");
+		expect(firstUrl.searchParams.get("accountKey")).toBe("acct-b");
+		expect(firstUrl.searchParams.get("limit")).toBe("20");
+		expect(firstUrl.searchParams.get("offset")).toBe("0");
+
+		const secondUrl = new URL(requestedUrls[1] ?? "", "http://localhost");
+		expect(secondUrl.searchParams.has("accountKey")).toBe(false);
 	});
 });

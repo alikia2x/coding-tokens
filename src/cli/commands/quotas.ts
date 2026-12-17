@@ -16,6 +16,7 @@ import { resolveDatabasePath } from "../../../server/data/database";
 import { store } from "../../../server/data/store";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { defaultQuotaRegistry } from "../../quotas/registry";
+import { combinePoolCapacities } from "../../quotas/value";
 import {
 	CLI_NAME,
 	CliUsageError,
@@ -24,7 +25,7 @@ import {
 	parseQuotasArgs,
 	suggestClosest,
 } from "../args";
-import { printWarnings, withCliStore } from "../data";
+import { printWarnings } from "../data";
 import {
 	createSpinner,
 	createStyle,
@@ -102,12 +103,17 @@ function printQuotasValueHelp(): void {
 	console.log(`Usage: ${CLI_NAME} quotas value [options]
 
 Correlate quota percentage deltas with local API-priced usage to estimate
-window capacity, plan multiplier, and realized subscription multiplier.
+per-pool and per-model window capacity, plan multiplier, and realized multiplier.
 
 Options:
   --provider <ids>       Comma-separated quota provider IDs
   --days <n>             Lookback days for actual usage totals (default: 30)
   --history-days <n>     Lookback days for capacity observations (default: 90)
+  --cycles               Inspect individual correlated quota cycles
+  --pool <key>           Filter cycles by pool key (with --cycles)
+  --window <type>        Filter cycles by window cadence or ID (with --cycles)
+  --model <name>         Filter cycles by model name (with --cycles)
+  --limit <n>            Max cycles to display with --cycles (default: 50)
   -f, --format <fmt>     Output format: table or json (default: table)
   --db <path>            Override local SQLite database path
   --no-color             Disable colored terminal output
@@ -117,6 +123,7 @@ Options:
 Examples:
   ${CLI_NAME} quotas value
   ${CLI_NAME} quotas value --provider claude,codex --days 30
+  ${CLI_NAME} quotas value --cycles --provider codex --window weekly --limit 20
   ${CLI_NAME} quotas value --format json`);
 }
 
@@ -236,11 +243,44 @@ function pickCadenceCapacity(
 	report: QuotaProviderValueReport,
 	cadence: "five_hour" | "weekly",
 ): string {
-	const match =
-		report.windows.find((w) => w.cadence === cadence && !w.isSubWindow) ??
-		report.windows.find((w) => w.cadence === cadence);
-	if (!match) return "-";
-	return formatUsdOrDash(match.estimatedCapacityUsd);
+	const matches = report.windows.filter(
+		(w) =>
+			w.cadence === cadence &&
+			!w.isSubWindow &&
+			(w.hasUsageData || w.hasExplicitLimit) &&
+			w.estimatedCapacityUsd > 0,
+	);
+	if (matches.length === 0) return "-";
+	const combined = combinePoolCapacities(
+		report.providerId,
+		matches.map((w) => ({
+			poolKey: w.poolKey,
+			capacityUsd: w.estimatedCapacityUsd,
+			cadence: w.cadence,
+		})),
+	);
+	return formatUsdOrDash(combined.capacityUsd);
+}
+
+function formatPercentOrDash(ratio: number | null | undefined): string {
+	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
+		return "-";
+	}
+	return `${(ratio * 100).toFixed(0)}%`;
+}
+
+function formatShortIsoDate(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) return "-";
+	return new Date(ms).toISOString().slice(5, 16).replace("T", " ");
+}
+
+function formatPureRange(
+	p25: number | null,
+	p75: number | null,
+	count: number,
+): string {
+	if (count < 2 || p25 === null || p75 === null) return "-";
+	return `${formatUsdOrDash(p25)} - ${formatUsdOrDash(p75)}`;
 }
 
 async function runQuotasValueCommand(args: string[]): Promise<void> {
@@ -250,9 +290,14 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 			args,
 			allowPositionals: false,
 			options: {
-				provider: { type: "string" },
+				provider: { type: "string", multiple: true },
 				days: { type: "string" },
 				"history-days": { type: "string" },
+				cycles: { type: "boolean" },
+				pool: { type: "string" },
+				window: { type: "string" },
+				model: { type: "string" },
+				limit: { type: "string" },
 				format: { type: "string", short: "f" },
 				db: { type: "string" },
 				"no-color": { type: "boolean" },
@@ -277,8 +322,11 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 		throw new CliUsageError("--format accepts table or json");
 	}
 
+	const rawProviders = values.provider as string[] | undefined;
 	const selectedProviders = parseList(
-		values.provider as string | undefined,
+		rawProviders && rawProviders.length > 0
+			? rawProviders.join(",")
+			: undefined,
 		QUOTA_PROVIDER_IDS,
 		"--provider",
 	);
@@ -289,31 +337,47 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 			values["history-days"] as string | undefined,
 			"--history-days",
 		) ?? 90;
+	const showCycles = Boolean(values.cycles);
+	const poolFilter = (values.pool as string | undefined)?.trim() || undefined;
+	const windowFilter =
+		(values.window as string | undefined)?.trim() || undefined;
+	const modelFilter = (values.model as string | undefined)?.trim() || undefined;
+	const limit =
+		parsePositiveInt(values.limit as string | undefined, "--limit") ?? 50;
 	const noColor = Boolean(values["no-color"]);
 	const quiet = Boolean(values.quiet);
 	const style = createStyle({ noColor });
+	const resolvedDbPath = resolveDbPath(values.db as string | undefined);
 
-	await withCliStore(
-		{
-			dbPath: values.db as string | undefined,
-			quiet,
-			json: format === "json",
-			noColor,
-		},
-		async (s) => {
-			const payload = s.quotaValue({ periodDays, historyDays });
-			let providers = payload.providers;
-			if (selectedProviders?.length) {
-				const wanted = new Set(selectedProviders);
-				providers = providers.filter((p) => wanted.has(p.providerId));
-			}
+	try {
+		store.configure({
+			dbPath: resolvedDbPath,
+			useIndexWorker: false,
+			skipAutoPricingRefresh: true,
+			skipAutoQuotaRefresh: true,
+			skipLiveProbes: true,
+		});
+		const s = store;
+		if (showCycles) {
+			const cyclesPayload = s.quotaValueCycles({
+				providerIds: selectedProviders,
+				pool: poolFilter,
+				windowType: windowFilter,
+				model: modelFilter,
+				historyDays,
+				limit,
+			});
+			const cycles = cyclesPayload.cycles;
+			const total = cyclesPayload.total;
 
 			if (format === "json") {
 				console.log(
 					JSON.stringify(
 						{
-							...payload,
-							providers,
+							total,
+							limit,
+							offset: cyclesPayload.offset,
+							cycles,
 						},
 						null,
 						2,
@@ -323,61 +387,235 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 				return;
 			}
 
-			if (providers.length === 0) {
-				console.log(
-					style.yellow("No quota value analytics are available yet."),
-				);
-				console.log(
-					style.dim(
-						`Run "${CLI_NAME} quotas --refresh" after running AI sessions to capture quota deltas.`,
-					),
-				);
+			if (cycles.length === 0) {
+				console.log(style.yellow("No correlated quota cycles matched."));
 				printWarnings(s.warningList(), style, quiet);
 				return;
 			}
 
-			const rows = providers.map((report) => ({
-				provider: report.displayName,
-				plan: report.planName ?? "-",
-				price: formatUsdOrDash(report.monthlyPriceUsd),
-				planMult: formatMultiplierOrDash(report.planMultiplier),
-				realized: formatMultiplierOrDash(report.realizedMultiplier),
-				util: formatUtilizationOrDash(report.utilizationRatio),
-				fiveHour: pickCadenceCapacity(report, "five_hour"),
-				weekly: pickCadenceCapacity(report, "weekly"),
-				samples: formatNumber(report.totalObservations),
+			const cycleRows = cycles.map((c) => ({
+				provider: c.displayName,
+				pool: c.poolLabel || c.poolKey,
+				window: c.windowLabel || c.windowId,
+				start: formatShortIsoDate(c.cycleStartMs),
+				end: formatShortIsoDate(c.cycleEndMs),
+				delta: `${c.deltaPercent.toFixed(1)}%`,
+				endPct: `${c.endPercent.toFixed(1)}%`,
+				usd: formatUsdOrDash(c.usageUsd),
+				cap: formatUsdOrDash(c.impliedCapacityUsd),
+				model: c.dominantModel ?? "-",
+				clean: c.isClean
+					? style.green("Clean")
+					: c.endPercent >= 99
+						? style.yellow("Saturated")
+						: style.dim("Filtered"),
 			}));
 
 			console.log(
 				renderTable({
 					columns: [
-						{ key: "provider", header: "Provider", minWidth: 12 },
-						{ key: "plan", header: "Plan", minWidth: 6, maxWidth: 16 },
-						{ key: "price", header: "Price/mo", align: "right" },
-						{ key: "planMult", header: "Plan Mult", align: "right" },
-						{ key: "realized", header: "Realized", align: "right" },
-						{ key: "util", header: "Util", align: "right" },
-						{ key: "fiveHour", header: "5h Cap", align: "right" },
-						{ key: "weekly", header: "Weekly Cap", align: "right" },
-						{ key: "samples", header: "Samples", align: "right" },
+						{ key: "provider", header: "Provider", minWidth: 11 },
+						{ key: "pool", header: "Pool", minWidth: 8, maxWidth: 14 },
+						{ key: "window", header: "Window", minWidth: 10, maxWidth: 18 },
+						{ key: "start", header: "Start", minWidth: 11 },
+						{ key: "end", header: "End", minWidth: 11 },
+						{ key: "delta", header: "Delta", align: "right" },
+						{ key: "endPct", header: "End%", align: "right" },
+						{ key: "usd", header: "API USD", align: "right" },
+						{ key: "cap", header: "Cap USD", align: "right" },
+						{
+							key: "model",
+							header: "Dominant Model",
+							minWidth: 12,
+							maxWidth: 24,
+						},
+						{ key: "clean", header: "Status", minWidth: 9 },
 					],
-					rows,
+					rows: cycleRows,
 					style,
 				}),
 			);
-
-			const missingPrice = providers.some((p) => p.monthlyPriceUsd === null);
-			if (missingPrice) {
-				console.log("");
-				console.log(
-					style.dim(
-						`Set a subscription price with "${CLI_NAME} quotas config <provider> --monthly-price <usd>".`,
-					),
-				);
-			}
+			console.log("");
+			console.log(
+				style.dim(
+					`Showing ${formatNumber(cycles.length)} of ${formatNumber(total)} cycles`,
+				),
+			);
 			printWarnings(s.warningList(), style, quiet);
-		},
-	);
+			return;
+		}
+
+		const payload = s.quotaValue({ periodDays, historyDays });
+		let providers = payload.providers;
+		if (selectedProviders?.length) {
+			const wanted = new Set(selectedProviders);
+			providers = providers.filter((p) => wanted.has(p.providerId));
+		}
+
+		if (format === "json") {
+			console.log(
+				JSON.stringify(
+					{
+						...payload,
+						providers,
+					},
+					null,
+					2,
+				),
+			);
+			printWarnings(s.warningList(), style, quiet);
+			return;
+		}
+
+		if (providers.length === 0) {
+			console.log(style.yellow("No quota value analytics are available yet."));
+			console.log(
+				style.dim(
+					`Run "${CLI_NAME} quotas --refresh" after running AI sessions to capture quota deltas.`,
+				),
+			);
+			printWarnings(s.warningList(), style, quiet);
+			return;
+		}
+
+		const rows = providers.map((report) => ({
+			provider: report.displayName,
+			plan: report.planName ?? "-",
+			price: formatUsdOrDash(report.monthlyPriceUsd),
+			planMult: formatMultiplierOrDash(report.planMultiplier),
+			realized: formatMultiplierOrDash(report.realizedMultiplier),
+			util: formatUtilizationOrDash(report.utilizationRatio),
+			fiveHour: pickCadenceCapacity(report, "five_hour"),
+			weekly: pickCadenceCapacity(report, "weekly"),
+			samples: formatNumber(report.totalObservations),
+		}));
+
+		console.log(
+			renderTable({
+				columns: [
+					{ key: "provider", header: "Provider", minWidth: 12 },
+					{ key: "plan", header: "Plan", minWidth: 6, maxWidth: 16 },
+					{ key: "price", header: "Price/mo", align: "right" },
+					{ key: "planMult", header: "Plan Mult", align: "right" },
+					{ key: "realized", header: "Realized", align: "right" },
+					{ key: "util", header: "Util", align: "right" },
+					{ key: "fiveHour", header: "5h Cap", align: "right" },
+					{ key: "weekly", header: "Weekly Cap", align: "right" },
+					{ key: "samples", header: "Samples", align: "right" },
+				],
+				rows,
+				style,
+			}),
+		);
+
+		// Render per-pool and per-model breakdown rows cleanly.
+		const detailRows: Array<Record<string, string>> = [];
+		for (const report of providers) {
+			for (const win of report.windows) {
+				const poolName = win.poolLabel || win.poolKey;
+				const winName = win.windowLabel || win.windowId;
+				if (!win.hasUsageData && !win.hasExplicitLimit) {
+					detailRows.push({
+						provider: report.displayName,
+						pool: poolName,
+						window: winName,
+						model: "No delta data",
+						estCap: "-",
+						pureMed: "-",
+						pureIqr: "-",
+						mixShare: "-",
+						samples: "0",
+						fit: "-",
+					});
+					continue;
+				}
+				const fitParts: string[] = [];
+				if (win.diagnostics?.r2 !== null && win.diagnostics?.r2 !== undefined) {
+					fitParts.push(`R2 ${win.diagnostics.r2.toFixed(2)}`);
+				}
+				if (
+					win.diagnostics?.cvRmsePercent !== null &&
+					win.diagnostics?.cvRmsePercent !== undefined
+				) {
+					fitParts.push(`RMSE ${win.diagnostics.cvRmsePercent.toFixed(1)}%`);
+				}
+				const fitLabel = fitParts.length > 0 ? fitParts.join(", ") : "-";
+
+				if (!win.models || win.models.length === 0) {
+					detailRows.push({
+						provider: report.displayName,
+						pool: poolName,
+						window: winName,
+						model: win.hasExplicitLimit ? "Explicit USD limit" : "Pool mix",
+						estCap: formatUsdOrDash(win.estimatedCapacityUsd),
+						pureMed: "-",
+						pureIqr: "-",
+						mixShare: "100%",
+						samples: formatNumber(win.sampleCount),
+						fit: fitLabel,
+					});
+					continue;
+				}
+
+				for (const m of win.models) {
+					detailRows.push({
+						provider: report.displayName,
+						pool: poolName,
+						window: winName,
+						model: m.isOther ? "Other models" : m.model,
+						estCap: formatUsdOrDash(m.estimatedCapacityUsd),
+						pureMed: formatUsdOrDash(m.pureMedianUsd),
+						pureIqr: formatPureRange(
+							m.pureP25Usd,
+							m.pureP75Usd,
+							m.pureSampleCount,
+						),
+						mixShare: formatPercentOrDash(m.periodMixShare),
+						samples:
+							m.pureSampleCount > 0
+								? `${formatNumber(m.sampleCount)} (${formatNumber(m.pureSampleCount)} pure)`
+								: formatNumber(m.sampleCount),
+						fit: fitLabel,
+					});
+				}
+			}
+		}
+
+		if (detailRows.length > 0) {
+			console.log("");
+			console.log(
+				renderTable({
+					columns: [
+						{ key: "provider", header: "Provider", minWidth: 11 },
+						{ key: "pool", header: "Pool", minWidth: 8, maxWidth: 14 },
+						{ key: "window", header: "Window", minWidth: 10, maxWidth: 18 },
+						{ key: "model", header: "Model", minWidth: 12, maxWidth: 26 },
+						{ key: "estCap", header: "Model Cap", align: "right" },
+						{ key: "pureMed", header: "Pure Med", align: "right" },
+						{ key: "pureIqr", header: "Pure P25-P75", align: "right" },
+						{ key: "mixShare", header: "30d Mix", align: "right" },
+						{ key: "samples", header: "Samples", align: "right" },
+						{ key: "fit", header: "Diagnostics", minWidth: 12 },
+					],
+					rows: detailRows,
+					style,
+				}),
+			);
+		}
+
+		const missingPrice = providers.some((p) => p.monthlyPriceUsd === null);
+		if (missingPrice) {
+			console.log("");
+			console.log(
+				style.dim(
+					`Set a subscription price with "${CLI_NAME} quotas config <provider> --monthly-price <usd>".`,
+				),
+			);
+		}
+		printWarnings(s.warningList(), style, quiet);
+	} finally {
+		store.close();
+	}
 }
 
 function resolveQuotaProviderArg(input: string): QuotaProviderId {

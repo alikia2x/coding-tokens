@@ -458,6 +458,8 @@ export const codexAdapter: QuotaProviderAdapter = {
 			label: string,
 			raw: CodexRateWindowRaw | null | undefined,
 			isPrimary: boolean,
+			poolKey: string,
+			poolLabel: string,
 			useMinutesLabel = true,
 		) => {
 			if (!raw || raw.used_percent === null || raw.used_percent === undefined) {
@@ -471,6 +473,9 @@ export const codexAdapter: QuotaProviderAdapter = {
 					label: useMinutesLabel
 						? windowLabelFromMinutes(windowMinutes, label)
 						: label,
+					poolKey,
+					poolLabel,
+					isSubWindow: false,
 					usedPercent: raw.used_percent,
 					windowMinutes,
 					resetsAt,
@@ -489,12 +494,16 @@ export const codexAdapter: QuotaProviderAdapter = {
 			"5-hour session",
 			normalizedRateWindows.primary,
 			true,
+			"default",
+			"Codex",
 		);
 		pushRateWindow(
 			"secondary",
 			"Weekly",
 			normalizedRateWindows.secondary,
 			windows.length === 0,
+			"default",
+			"Codex",
 		);
 
 		if (Array.isArray(res.data.additional_rate_limits)) {
@@ -531,7 +540,15 @@ export const codexAdapter: QuotaProviderAdapter = {
 							continue;
 						}
 						seenExtraIds.add(id);
-						pushRateWindow(id, label, raw, false, false);
+						pushRateWindow(
+							id,
+							label,
+							raw,
+							false,
+							"codex-spark",
+							"Codex Spark",
+							false,
+						);
 					}
 					continue;
 				}
@@ -550,7 +567,15 @@ export const codexAdapter: QuotaProviderAdapter = {
 					extra.rate_limit?.secondary_window;
 				if (extraWindow) {
 					seenExtraIds.add(id);
-					pushRateWindow(id, baseName, extraWindow, false, false);
+					pushRateWindow(
+						id,
+						baseName,
+						extraWindow,
+						false,
+						slug,
+						baseName,
+						false,
+					);
 				}
 			}
 		}

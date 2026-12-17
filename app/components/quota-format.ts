@@ -5,16 +5,25 @@ import {
 import type {
 	QuotaAuthSource,
 	QuotaExtraUsage,
+	QuotaModelCapacityEstimate,
+	QuotaPoolValueSummary,
 	QuotaProviderConfig,
 	QuotaProviderId,
 	QuotaProviderSnapshot,
 	QuotaProviderValueReport,
 	QuotaValueHistoryPoint,
+	QuotaValueWeeklyIndexPoint,
+	QuotaValueWeeklyModelPoint,
 	QuotaWindow,
 	QuotaWindowCadence,
+	QuotaWindowCapacityEstimate,
 	TrayResetTimeStyle,
 } from "@shared/types";
-import { categoricalColors } from "../lib/chart-colors";
+import {
+	categoricalColors,
+	colorForKey,
+	otherColor,
+} from "../lib/chart-colors";
 import {
 	type DateLocaleCode,
 	formatBucketTooltipLabelFor,
@@ -1152,6 +1161,15 @@ export interface ValueTrendChartRow {
 	[seriesKey: string]: number | Record<string, string> | undefined;
 }
 
+export function utcBucketToLocalMidnight(timestamp: number): number {
+	const utc = new Date(timestamp);
+	return new Date(
+		utc.getUTCFullYear(),
+		utc.getUTCMonth(),
+		utc.getUTCDate(),
+	).getTime();
+}
+
 export function formatValueHistoryTooltipDate(
 	timestamp: number,
 	cadence: QuotaWindowCadence | null,
@@ -1161,17 +1179,736 @@ export function formatValueHistoryTooltipDate(
 	if (cadence === "daily" || cadence === "weekly" || cadence === "monthly") {
 		// Daily, weekly, and monthly value-history points are bucketed at 00:00Z;
 		// project their UTC calendar date into local midnight for localized formatting.
-		const utc = new Date(timestamp);
-		const localDateMs = new Date(
-			utc.getUTCFullYear(),
-			utc.getUTCMonth(),
-			utc.getUTCDate(),
-		).getTime();
+		const localDateMs = utcBucketToLocalMidnight(timestamp);
 		const unit =
 			cadence === "weekly" ? "week" : cadence === "monthly" ? "month" : "day";
 		return formatBucketTooltipLabelFor(localDateMs, unit, localeCode);
 	}
 	return formatBucketTooltipLabelFor(timestamp, "hour", localeCode);
+}
+
+export function formatQuotaUsd(
+	value: number | null,
+	compactWhole = false,
+): string {
+	if (value === null || !Number.isFinite(value)) return "—";
+	const abs = Math.abs(value);
+	const sign = value < 0 ? "-" : "";
+	if (abs > 0 && abs < 0.01) {
+		const formatted = new Intl.NumberFormat("en-US", {
+			minimumFractionDigits: 2,
+			maximumFractionDigits: 4,
+		}).format(abs);
+		return `${sign}$${formatted}`;
+	}
+	const whole = compactWhole && Math.abs(abs - Math.round(abs)) < 0.005;
+	const formatted = new Intl.NumberFormat("en-US", {
+		minimumFractionDigits: whole ? 0 : 2,
+		maximumFractionDigits: whole ? 0 : 2,
+	}).format(whole ? Math.round(abs) : abs);
+	return `${sign}$${formatted}`;
+}
+
+export function formatQuotaMultiplier(value: number | null): string {
+	if (value === null || !Number.isFinite(value)) return "—";
+	if (value >= 100) return `${Math.round(value)}×`;
+	return `${value.toFixed(1)}×`;
+}
+
+export function formatCyclePercent(value: number | null): string {
+	if (value === null || !Number.isFinite(value)) return "—";
+	if (Math.abs(value - Math.round(value)) < 0.05) {
+		return `${Math.round(value)}%`;
+	}
+	return `${value.toFixed(1)}%`;
+}
+
+export function formatCycleTimeRange(
+	startMs: number,
+	endMs: number,
+	localeCode: DateLocaleCode,
+): string {
+	if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return "—";
+	const start = new Date(startMs);
+	const end = new Date(endMs);
+	const sameDay =
+		start.getFullYear() === end.getFullYear() &&
+		start.getMonth() === end.getMonth() &&
+		start.getDate() === end.getDate();
+
+	const dateTimeFmt = new Intl.DateTimeFormat(localeCode, {
+		month: "short",
+		day: "numeric",
+		hour: "numeric",
+		minute: "2-digit",
+	});
+
+	if (sameDay) {
+		const timeFmt = new Intl.DateTimeFormat(localeCode, {
+			hour: "numeric",
+			minute: "2-digit",
+		});
+		return `${dateTimeFmt.format(start)} - ${timeFmt.format(end)}`;
+	}
+	return `${dateTimeFmt.format(start)} - ${dateTimeFmt.format(end)}`;
+}
+
+export function localizePoolLabel(
+	t: TranslateFn,
+	poolKey: string,
+	poolLabel?: string | null,
+): string {
+	const raw = poolLabel?.trim();
+	if (raw && raw.toLowerCase() !== "default") return raw;
+	if (poolKey && poolKey !== "default") return poolKey;
+	return t("quotas.value.pool.default");
+}
+
+export function localizeQuotaModelName(
+	t: TranslateFn,
+	model: string | null | undefined,
+): string {
+	const raw = model?.trim();
+	if (!raw || raw === "__OTHER__") {
+		return t("quotas.value.otherModels");
+	}
+	return raw;
+}
+
+export function resolveProviderPools(
+	report: Pick<
+		QuotaProviderValueReport,
+		| "pools"
+		| "windows"
+		| "monthlyPriceUsd"
+		| "actualUsageUsd"
+		| "actualTokens"
+		| "actualRequests"
+	>,
+): QuotaPoolValueSummary[] {
+	if (report.pools && report.pools.length > 0) {
+		return report.pools;
+	}
+	if (report.windows.length === 0) return [];
+
+	const byPool = new Map<string, QuotaWindowCapacityEstimate[]>();
+	for (const win of report.windows) {
+		const key = win.poolKey || "default";
+		const list = byPool.get(key);
+		if (list) list.push(win);
+		else byPool.set(key, [win]);
+	}
+
+	const pools: QuotaPoolValueSummary[] = [];
+	for (const [poolKey, windows] of byPool.entries()) {
+		const poolLabel = windows.find((w) => w.poolLabel)?.poolLabel ?? poolKey;
+		const mainBinding = windows
+			.filter(
+				(w) =>
+					!w.isSubWindow &&
+					w.impliedMonthlyUsd !== null &&
+					w.impliedMonthlyUsd > 0,
+			)
+			.sort(
+				(a, b) =>
+					(a.impliedMonthlyUsd ?? Number.POSITIVE_INFINITY) -
+					(b.impliedMonthlyUsd ?? Number.POSITIVE_INFINITY),
+			)[0];
+		const monthlyUsd = mainBinding?.impliedMonthlyUsd ?? null;
+		const price =
+			report.monthlyPriceUsd !== null && report.monthlyPriceUsd > 0
+				? report.monthlyPriceUsd
+				: null;
+		pools.push({
+			poolKey,
+			poolLabel,
+			hasUsageData: windows.some((w) => w.hasUsageData),
+			sampleCount: windows.reduce(
+				(sum, w) => sum + (w.isSubWindow ? 0 : w.sampleCount),
+				0,
+			),
+			bindingCadence: mainBinding?.cadence ?? null,
+			bindingWindowId: mainBinding?.windowId ?? null,
+			estimatedMonthlyCapacityUsd: monthlyUsd,
+			planMultiplier:
+				price !== null && monthlyUsd !== null ? monthlyUsd / price : null,
+			periodUsageUsd: report.actualUsageUsd,
+			periodTokens: report.actualTokens,
+			periodRequests: report.actualRequests,
+			windows,
+		});
+	}
+	return pools;
+}
+
+const MINUTES_PER_MONTH = 30 * 24 * 60;
+
+export interface PoolModelCapacityRow {
+	model: string;
+	isOther: boolean;
+	periodMixShare: number;
+	totalUsageUsd: number;
+	fiveHour: QuotaModelCapacityEstimate | null;
+	secondary: QuotaModelCapacityEstimate | null;
+	singleModelMultiplier: number | null;
+}
+
+export interface PoolCapacityBreakdown {
+	fiveHourWindow: QuotaWindowCapacityEstimate | null;
+	secondaryWindow: QuotaWindowCapacityEstimate | null;
+	explicitLimitWindows: QuotaWindowCapacityEstimate[];
+	subWindows: QuotaWindowCapacityEstimate[];
+	rows: PoolModelCapacityRow[];
+}
+
+export function computeWindowModelMonthlyUsd(
+	capacityUsd: number | null | undefined,
+	window: Pick<QuotaWindowCapacityEstimate, "cadence" | "windowMinutes"> | null,
+): number | null {
+	if (
+		!window ||
+		capacityUsd === null ||
+		capacityUsd === undefined ||
+		!Number.isFinite(capacityUsd) ||
+		capacityUsd <= 0
+	) {
+		return null;
+	}
+	if (window.cadence === "monthly") return capacityUsd;
+	if (
+		window.cadence === "five_hour" ||
+		!Number.isFinite(window.windowMinutes) ||
+		window.windowMinutes < 24 * 60
+	) {
+		return null;
+	}
+	return capacityUsd * (MINUTES_PER_MONTH / window.windowMinutes);
+}
+
+export function buildPoolModelCapacityRows(
+	pool: QuotaPoolValueSummary,
+	monthlyPriceUsd: number | null,
+): PoolCapacityBreakdown {
+	const mainWindows = pool.windows.filter((w) => !w.isSubWindow);
+	const candidateWindows = mainWindows.length > 0 ? mainWindows : pool.windows;
+
+	const isPopulatedWindow = (w: QuotaWindowCapacityEstimate): boolean =>
+		w.hasUsageData &&
+		((w.models?.length ?? 0) > 0 || w.hasExplicitLimit === true);
+
+	const fiveHourWindow =
+		candidateWindows.find(
+			(w) => w.cadence === "five_hour" && isPopulatedWindow(w),
+		) ?? null;
+
+	const isPopulatedSecondary = (w: QuotaWindowCapacityEstimate): boolean =>
+		w.cadence !== "five_hour" && isPopulatedWindow(w);
+
+	const bindingSecondary = pool.bindingWindowId
+		? (candidateWindows.find(
+				(w) => w.windowId === pool.bindingWindowId && isPopulatedSecondary(w),
+			) ?? null)
+		: null;
+
+	const secondaryWindow =
+		bindingSecondary ??
+		candidateWindows.find(
+			(w) => w.cadence === "weekly" && isPopulatedSecondary(w),
+		) ??
+		candidateWindows.find(
+			(w) => w.cadence === "daily" && isPopulatedSecondary(w),
+		) ??
+		candidateWindows.find(
+			(w) => w.cadence === "monthly" && isPopulatedSecondary(w),
+		) ??
+		candidateWindows.find((w) => isPopulatedSecondary(w)) ??
+		null;
+
+	const explicitLimitWindows = pool.windows.filter(
+		(w) =>
+			w.hasExplicitLimit === true &&
+			(w.effectiveCapacityUsd ?? w.estimatedCapacityUsd) > 0,
+	);
+	const subWindows = pool.windows.filter(
+		(w) =>
+			w.isSubWindow &&
+			w.hasUsageData &&
+			(w.effectiveCapacityUsd ?? w.estimatedCapacityUsd) > 0,
+	);
+
+	const byModel = new Map<
+		string,
+		{
+			model: string;
+			isOther: boolean;
+			periodMixShare: number;
+			totalUsageUsd: number;
+			fiveHour: QuotaModelCapacityEstimate | null;
+			secondary: QuotaModelCapacityEstimate | null;
+		}
+	>();
+
+	const attachWindowModels = (
+		win: QuotaWindowCapacityEstimate | null,
+		slot: "fiveHour" | "secondary",
+	) => {
+		if (!win?.models) return;
+		for (const item of win.models) {
+			const existing = byModel.get(item.model);
+			if (!existing) {
+				byModel.set(item.model, {
+					model: item.model,
+					isOther: item.isOther,
+					periodMixShare: item.periodMixShare,
+					totalUsageUsd: item.totalUsageUsd,
+					fiveHour: slot === "fiveHour" ? item : null,
+					secondary: slot === "secondary" ? item : null,
+				});
+			} else {
+				existing[slot] = item;
+				existing.isOther = existing.isOther || item.isOther;
+				existing.periodMixShare = Math.max(
+					existing.periodMixShare,
+					item.periodMixShare,
+				);
+				existing.totalUsageUsd = Math.max(
+					existing.totalUsageUsd,
+					item.totalUsageUsd,
+				);
+			}
+		}
+	};
+
+	attachWindowModels(fiveHourWindow, "fiveHour");
+	attachWindowModels(secondaryWindow, "secondary");
+
+	const positivePrice =
+		monthlyPriceUsd !== null &&
+		Number.isFinite(monthlyPriceUsd) &&
+		monthlyPriceUsd > 0
+			? monthlyPriceUsd
+			: null;
+
+	const rows: PoolModelCapacityRow[] = Array.from(byModel.values()).map(
+		(entry) => {
+			const monthlyUsd = computeWindowModelMonthlyUsd(
+				entry.secondary?.estimatedCapacityUsd,
+				secondaryWindow,
+			);
+			const singleModelMultiplier =
+				positivePrice !== null && monthlyUsd !== null
+					? monthlyUsd / positivePrice
+					: null;
+			return {
+				...entry,
+				singleModelMultiplier,
+			};
+		},
+	);
+
+	rows.sort((a, b) => {
+		if (a.isOther !== b.isOther) return a.isOther ? 1 : -1;
+		if (a.periodMixShare !== b.periodMixShare) {
+			return b.periodMixShare - a.periodMixShare;
+		}
+		if (a.totalUsageUsd !== b.totalUsageUsd) {
+			return b.totalUsageUsd - a.totalUsageUsd;
+		}
+		return a.model.localeCompare(b.model);
+	});
+
+	return {
+		fiveHourWindow,
+		secondaryWindow,
+		explicitLimitWindows,
+		subWindows,
+		rows,
+	};
+}
+
+export function hasPoolCapacityContent(
+	breakdown: Pick<
+		PoolCapacityBreakdown,
+		"rows" | "explicitLimitWindows" | "subWindows"
+	>,
+): boolean {
+	return (
+		breakdown.rows.length > 0 ||
+		breakdown.explicitLimitWindows.length > 0 ||
+		breakdown.subWindows.length > 0
+	);
+}
+
+export function quotaCadenceLabelKey(
+	cadence: QuotaWindowCadence,
+): TranslationKey {
+	switch (cadence) {
+		case "five_hour":
+			return "quotas.value.cadence.fiveHour";
+		case "daily":
+			return "quotas.value.cadence.daily";
+		case "weekly":
+			return "quotas.value.cadence.weekly";
+		case "monthly":
+			return "quotas.value.cadence.monthly";
+		default:
+			return "quotas.value.cadence.other";
+	}
+}
+
+export function resolveSecondaryWindowLabel(
+	t: TranslateFn,
+	win: Pick<
+		QuotaWindowCapacityEstimate,
+		"cadence" | "windowId" | "windowLabel" | "windowMinutes"
+	> | null,
+): { badgeLabel: string | null; headerLabel: string } {
+	if (win === null) {
+		return {
+			badgeLabel: null,
+			headerLabel: t("quotas.value.col.weeklyCapacity"),
+		};
+	}
+	const badgeLabel =
+		win.cadence === "other"
+			? localizeQuotaWindowLabel(t, {
+					id: win.windowId,
+					label: win.windowLabel,
+					windowMinutes: win.windowMinutes,
+				})
+			: t(quotaCadenceLabelKey(win.cadence));
+	const headerLabel =
+		win.cadence === "weekly"
+			? t("quotas.value.col.weeklyCapacity")
+			: t("quotas.value.col.windowCapacity", { cadence: badgeLabel });
+	return { badgeLabel, headerLabel };
+}
+
+export type WeeklyTrendMode = "normalized" | "model";
+
+export interface WeeklyTrendPointMeta {
+	sampleCount: number;
+	usageUsd?: number;
+	rawCapacityUsd?: number;
+	normalizedCapacityUsd?: number;
+	dominantModel?: string | null;
+}
+
+export interface WeeklyTrendChartRow {
+	timestamp: number;
+	meta?: Record<string, WeeklyTrendPointMeta>;
+	[seriesKey: string]:
+		| number
+		| Record<string, WeeklyTrendPointMeta>
+		| undefined;
+}
+
+export interface WeeklyTrendModelOption {
+	model: string;
+	label: string;
+	color: string;
+	usageUsd: number;
+}
+
+export interface WeeklyTrendChartModel {
+	effectiveMode: WeeklyTrendMode;
+	hasNormalizedData: boolean;
+	hasModelData: boolean;
+	availableCadences: QuotaWindowCadence[];
+	effectiveCadence: QuotaWindowCadence | null;
+	availableModels: WeeklyTrendModelOption[];
+	selectedModelKeys: string[];
+	rows: WeeklyTrendChartRow[];
+	seriesMeta: ValueTrendSeriesMeta[];
+	tickUnit: "day" | "month";
+}
+
+function pickPreferredCadence(
+	cadences: QuotaWindowCadence[],
+	timestampsByCadence: ReadonlyMap<QuotaWindowCadence, Set<number>>,
+	selectedCadence: QuotaWindowCadence | null,
+	bindingCadence: QuotaWindowCadence | null,
+): QuotaWindowCadence | null {
+	if (selectedCadence !== null && cadences.includes(selectedCadence)) {
+		return selectedCadence;
+	}
+	const plottable = cadences.filter(
+		(c) => (timestampsByCadence.get(c)?.size ?? 0) >= 2,
+	);
+	if (bindingCadence && plottable.includes(bindingCadence)) {
+		return bindingCadence;
+	}
+	if (plottable.length > 0) {
+		return plottable[0] ?? null;
+	}
+	if (bindingCadence && cadences.includes(bindingCadence)) {
+		return bindingCadence;
+	}
+	return cadences[0] ?? null;
+}
+
+export function buildWeeklyTrendChartData({
+	report,
+	poolKey,
+	mode,
+	selectedCadence,
+	selectedModels,
+	t,
+}: {
+	report: Pick<
+		QuotaProviderValueReport,
+		| "history"
+		| "weeklyNormalizedHistory"
+		| "weeklyModelSeries"
+		| "bindingCadence"
+		| "pools"
+	>;
+	poolKey: string | null;
+	mode: WeeklyTrendMode;
+	selectedCadence: QuotaWindowCadence | null;
+	selectedModels: readonly string[] | null;
+	t: TranslateFn;
+}): WeeklyTrendChartModel {
+	const rawNormalized: QuotaValueWeeklyIndexPoint[] =
+		report.weeklyNormalizedHistory && report.weeklyNormalizedHistory.length > 0
+			? report.weeklyNormalizedHistory
+			: report.history.map((pt) => ({
+					weekStartMs: pt.timestamp,
+					poolKey: pt.poolKey,
+					windowId: pt.windowId,
+					windowLabel: pt.windowLabel,
+					cadence: pt.cadence,
+					sampleCount: pt.sampleCount ?? 1,
+					usageUsd: 0,
+					deltaPercent: pt.deltaPercent,
+					rawCapacityUsd: pt.impliedCapacityUsd,
+					normalizedCapacityIndex: pt.normalizedCapacityIndex ?? 1,
+					normalizedCapacityUsd:
+						pt.normalizedCapacityUsd ?? pt.impliedCapacityUsd,
+					normalizedMonthlyUsd: pt.impliedMonthlyUsd,
+					normalizedPlanMultiplier: pt.impliedPlanMultiplier,
+					dominantModel: pt.dominantModel ?? null,
+				}));
+
+	const normalizedPoolPoints = rawNormalized.filter(
+		(pt) =>
+			(poolKey === null || pt.poolKey === poolKey) &&
+			Number.isFinite(pt.weekStartMs) &&
+			Number.isFinite(pt.normalizedCapacityIndex),
+	);
+
+	const modelPoolPoints: QuotaValueWeeklyModelPoint[] = (
+		report.weeklyModelSeries ?? []
+	).filter(
+		(pt) =>
+			(poolKey === null || pt.poolKey === poolKey) &&
+			Number.isFinite(pt.weekStartMs) &&
+			Number.isFinite(pt.impliedCapacityUsd) &&
+			pt.impliedCapacityUsd > 0,
+	);
+
+	const hasNormalizedData = normalizedPoolPoints.length > 0;
+	const hasModelData = modelPoolPoints.length > 0;
+	const effectiveMode: WeeklyTrendMode =
+		mode === "model" && !hasModelData && hasNormalizedData
+			? "normalized"
+			: mode;
+
+	const poolBinding =
+		poolKey !== null
+			? (report.pools?.find((p) => p.poolKey === poolKey)?.bindingCadence ??
+				report.bindingCadence)
+			: report.bindingCadence;
+
+	if (effectiveMode === "model") {
+		const timestampsByCadence = new Map<QuotaWindowCadence, Set<number>>();
+		for (const pt of modelPoolPoints) {
+			let set = timestampsByCadence.get(pt.cadence);
+			if (!set) {
+				set = new Set<number>();
+				timestampsByCadence.set(pt.cadence, set);
+			}
+			set.add(pt.weekStartMs);
+		}
+
+		const availableCadences = Array.from(timestampsByCadence.keys()).sort(
+			(a, b) =>
+				(VALUE_TREND_CADENCE_ORDER[a] ?? 99) -
+				(VALUE_TREND_CADENCE_ORDER[b] ?? 99),
+		);
+		const effectiveCadence = pickPreferredCadence(
+			availableCadences,
+			timestampsByCadence,
+			selectedCadence,
+			poolBinding,
+		);
+
+		const usageByModel = new Map<string, number>();
+		const filtered = effectiveCadence
+			? modelPoolPoints.filter((pt) => pt.cadence === effectiveCadence)
+			: [];
+		for (const pt of filtered) {
+			usageByModel.set(
+				pt.model,
+				(usageByModel.get(pt.model) ?? 0) + Math.max(0, pt.usageUsd),
+			);
+		}
+
+		const availableModels: WeeklyTrendModelOption[] = Array.from(
+			usageByModel.entries(),
+		)
+			.sort((a, b) => {
+				const aOther = a[0] === "__OTHER__";
+				const bOther = b[0] === "__OTHER__";
+				if (aOther !== bOther) return aOther ? 1 : -1;
+				if (a[1] !== b[1]) return b[1] - a[1];
+				return a[0].localeCompare(b[0]);
+			})
+			.map(([model, usageUsd]) => ({
+				model,
+				label: localizeQuotaModelName(t, model),
+				color: model === "__OTHER__" ? otherColor : colorForKey(model),
+				usageUsd,
+			}));
+
+		const availableSet = new Set(availableModels.map((m) => m.model));
+		let selectedModelKeys: string[];
+		if (selectedModels === null) {
+			const named = availableModels.filter((m) => m.model !== "__OTHER__");
+			selectedModelKeys = (named.length > 0 ? named : availableModels)
+				.slice(0, 5)
+				.map((m) => m.model);
+		} else {
+			selectedModelKeys = selectedModels.filter((m) => availableSet.has(m));
+		}
+
+		const selectedSet = new Set(selectedModelKeys);
+		const seriesMeta: ValueTrendSeriesMeta[] = availableModels
+			.filter((m) => selectedSet.has(m.model))
+			.map((m) => ({ key: m.model, label: m.label, color: m.color }));
+
+		const byTimestamp = new Map<number, WeeklyTrendChartRow>();
+		for (const pt of filtered) {
+			if (!selectedSet.has(pt.model)) continue;
+			let row = byTimestamp.get(pt.weekStartMs);
+			if (!row) {
+				row = { timestamp: pt.weekStartMs };
+				byTimestamp.set(pt.weekStartMs, row);
+			}
+			row[pt.model] = Math.round(pt.impliedCapacityUsd * 100) / 100;
+			if (!row.meta) row.meta = {};
+			row.meta[pt.model] = {
+				sampleCount: pt.sampleCount,
+				usageUsd: pt.usageUsd,
+			};
+		}
+
+		const rows = Array.from(byTimestamp.values()).sort(
+			(a, b) => a.timestamp - b.timestamp,
+		);
+		const firstTs = rows[0]?.timestamp;
+		const lastTs = rows[rows.length - 1]?.timestamp;
+		const span =
+			rows.length >= 2 && firstTs !== undefined && lastTs !== undefined
+				? lastTs - firstTs
+				: 0;
+
+		return {
+			effectiveMode,
+			hasNormalizedData,
+			hasModelData,
+			availableCadences,
+			effectiveCadence,
+			availableModels,
+			selectedModelKeys,
+			rows,
+			seriesMeta,
+			tickUnit: span > 120 * 86_400_000 ? "month" : "day",
+		};
+	}
+
+	const timestampsByCadence = new Map<QuotaWindowCadence, Set<number>>();
+	for (const pt of normalizedPoolPoints) {
+		let set = timestampsByCadence.get(pt.cadence);
+		if (!set) {
+			set = new Set<number>();
+			timestampsByCadence.set(pt.cadence, set);
+		}
+		set.add(pt.weekStartMs);
+	}
+
+	const availableCadences = Array.from(timestampsByCadence.keys()).sort(
+		(a, b) =>
+			(VALUE_TREND_CADENCE_ORDER[a] ?? 99) -
+			(VALUE_TREND_CADENCE_ORDER[b] ?? 99),
+	);
+	const effectiveCadence = pickPreferredCadence(
+		availableCadences,
+		timestampsByCadence,
+		selectedCadence,
+		poolBinding,
+	);
+
+	const seriesMap = new Map<string, ValueTrendSeriesMeta>();
+	const byTimestamp = new Map<number, WeeklyTrendChartRow>();
+
+	if (effectiveCadence !== null) {
+		for (const pt of normalizedPoolPoints) {
+			if (pt.cadence !== effectiveCadence) continue;
+			const key = pt.windowId;
+			if (!seriesMap.has(key)) {
+				seriesMap.set(key, {
+					key,
+					label: localizeQuotaWindowLabel(t, {
+						id: pt.windowId,
+						label: pt.windowLabel || pt.windowId,
+						windowMinutes: null,
+					}),
+					color:
+						categoricalColors[seriesMap.size % categoricalColors.length] ??
+						"#4F83FF",
+				});
+			}
+
+			let row = byTimestamp.get(pt.weekStartMs);
+			if (!row) {
+				row = { timestamp: pt.weekStartMs };
+				byTimestamp.set(pt.weekStartMs, row);
+			}
+			row[key] = Math.round(pt.normalizedCapacityIndex * 1000) / 1000;
+			if (!row.meta) row.meta = {};
+			row.meta[key] = {
+				sampleCount: pt.sampleCount,
+				usageUsd: pt.usageUsd,
+				rawCapacityUsd: pt.rawCapacityUsd,
+				normalizedCapacityUsd: pt.normalizedCapacityUsd,
+				dominantModel: pt.dominantModel ?? null,
+			};
+		}
+	}
+
+	const rows = Array.from(byTimestamp.values()).sort(
+		(a, b) => a.timestamp - b.timestamp,
+	);
+	const firstTs = rows[0]?.timestamp;
+	const lastTs = rows[rows.length - 1]?.timestamp;
+	const span =
+		rows.length >= 2 && firstTs !== undefined && lastTs !== undefined
+			? lastTs - firstTs
+			: 0;
+
+	return {
+		effectiveMode,
+		hasNormalizedData,
+		hasModelData,
+		availableCadences,
+		effectiveCadence,
+		availableModels: [],
+		selectedModelKeys: [],
+		rows,
+		seriesMeta: Array.from(seriesMap.values()),
+		tickUnit: span > 120 * 86_400_000 ? "month" : "day",
+	};
 }
 
 export interface ValueTrendSeriesMeta {

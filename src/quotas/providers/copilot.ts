@@ -95,6 +95,9 @@ function buildCopilotWindow(
 		return buildQuotaWindow({
 			id,
 			label,
+			poolKey: id,
+			poolLabel: label,
+			isSubWindow: false,
 			usedPercent: 0,
 			remainingPercent: 100,
 			windowMinutes: 43_200,
@@ -120,6 +123,9 @@ function buildCopilotWindow(
 	return buildQuotaWindow({
 		id,
 		label,
+		poolKey: id,
+		poolLabel: label,
+		isSubWindow: false,
 		remainingPercent: item.percent_remaining ?? null,
 		windowMinutes: 43_200,
 		resetsAt,

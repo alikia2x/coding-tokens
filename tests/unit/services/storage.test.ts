@@ -501,7 +501,7 @@ describe("Database path resolution and migrations", () => {
 			const version = upgraded
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(13);
+			expect(version).toBe(14);
 			const quotaTable = upgraded
 				.query<{ name: string }, []>(
 					"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'quota_snapshots'",

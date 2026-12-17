@@ -159,6 +159,8 @@ export const factoryAdapter: QuotaProviderAdapter = {
 				label: string,
 				mins: number,
 				raw: FactoryLimitWindowRaw | null | undefined,
+				poolKey: string,
+				poolLabel: string,
 			) => {
 				if (!raw || typeof raw.usedPercent !== "number") {
 					return;
@@ -170,6 +172,9 @@ export const factoryAdapter: QuotaProviderAdapter = {
 					buildQuotaWindow({
 						id,
 						label,
+						poolKey,
+						poolLabel,
+						isSubWindow: false,
 						usedPercent: raw.usedPercent,
 						windowMinutes: mins,
 						resetsAt,
@@ -179,14 +184,49 @@ export const factoryAdapter: QuotaProviderAdapter = {
 				);
 			};
 
-			pushRateWin("five_hour", "5-hour session", 300, std?.fiveHour);
-			pushRateWin("weekly", "Weekly", 10_080, std?.weekly);
-			pushRateWin("monthly", "Monthly", 43_200, std?.monthly);
+			pushRateWin(
+				"five_hour",
+				"5-hour session",
+				300,
+				std?.fiveHour,
+				"standard",
+				"Standard",
+			);
+			pushRateWin(
+				"weekly",
+				"Weekly",
+				10_080,
+				std?.weekly,
+				"standard",
+				"Standard",
+			);
+			pushRateWin(
+				"monthly",
+				"Monthly",
+				43_200,
+				std?.monthly,
+				"standard",
+				"Standard",
+			);
 
 			const core = limitsRes.data.limits.core;
 			if (core) {
-				pushRateWin("core_five_hour", "Core 5-hour", 300, core.fiveHour);
-				pushRateWin("core_weekly", "Core weekly", 10_080, core.weekly);
+				pushRateWin(
+					"core_five_hour",
+					"Core 5-hour",
+					300,
+					core.fiveHour,
+					"core",
+					"Core",
+				);
+				pushRateWin(
+					"core_weekly",
+					"Core weekly",
+					10_080,
+					core.weekly,
+					"core",
+					"Core",
+				);
 			}
 
 			let extraUsage: QuotaExtraUsage | null = null;
@@ -250,6 +290,9 @@ export const factoryAdapter: QuotaProviderAdapter = {
 				buildQuotaWindow({
 					id: "standard",
 					label: "Standard tokens",
+					poolKey: "standard",
+					poolLabel: "Standard tokens",
+					isSubWindow: false,
 					usedPercent: usedPct,
 					usedAmount: used,
 					limitAmount: limit,
@@ -267,6 +310,9 @@ export const factoryAdapter: QuotaProviderAdapter = {
 				buildQuotaWindow({
 					id: "premium",
 					label: "Premium tokens",
+					poolKey: "premium",
+					poolLabel: "Premium tokens",
+					isSubWindow: false,
 					usedPercent:
 						typeof prem.usedRatio === "number" ? prem.usedRatio * 100 : null,
 					usedAmount: prem.userTokens ?? null,

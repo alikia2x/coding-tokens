@@ -103,6 +103,7 @@ function buildClaudeWindows(
 		windowMinutes: number,
 		raw: ClaudeUsageWindowRaw | null | undefined,
 		isPrimary: boolean,
+		isSubWindow: boolean,
 	) => {
 		if (!raw || raw.utilization === null || raw.utilization === undefined) {
 			return;
@@ -112,6 +113,9 @@ function buildClaudeWindows(
 			buildQuotaWindow({
 				id,
 				label,
+				poolKey: "default",
+				poolLabel: "Claude",
+				isSubWindow,
 				usedPercent: raw.utilization,
 				windowMinutes,
 				resetsAt,
@@ -121,13 +125,14 @@ function buildClaudeWindows(
 		);
 	};
 
-	pushStandard("five_hour", "5-hour session", 300, data.five_hour, true);
+	pushStandard("five_hour", "5-hour session", 300, data.five_hour, true, false);
 	pushStandard(
 		"seven_day",
 		"Weekly",
 		10_080,
 		data.seven_day,
 		windows.length === 0,
+		false,
 	);
 	pushStandard(
 		"seven_day_opus",
@@ -135,6 +140,7 @@ function buildClaudeWindows(
 		10_080,
 		data.seven_day_opus,
 		false,
+		true,
 	);
 	pushStandard(
 		"seven_day_sonnet",
@@ -142,6 +148,7 @@ function buildClaudeWindows(
 		10_080,
 		data.seven_day_sonnet,
 		false,
+		true,
 	);
 	pushStandard(
 		"seven_day_fable",
@@ -149,6 +156,7 @@ function buildClaudeWindows(
 		10_080,
 		data.seven_day_fable,
 		false,
+		true,
 	);
 
 	if (Array.isArray(data.limits)) {
@@ -182,6 +190,9 @@ function buildClaudeWindows(
 				buildQuotaWindow({
 					id,
 					label: `Weekly ${modelName}`,
+					poolKey: "default",
+					poolLabel: "Claude",
+					isSubWindow: true,
 					usedPercent: pct,
 					windowMinutes: 10_080,
 					resetsAt: normalizeResetTime(limit.resets_at, nowMs),

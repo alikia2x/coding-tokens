@@ -1857,6 +1857,33 @@ export class DataStore {
 		return this.quotaService.valueAnalytics(options);
 	}
 
+	quotaValueCycles(
+		options: {
+			providerId?: QuotaProviderId;
+			providerIds?: readonly QuotaProviderId[];
+			accountKey?: string;
+			pool?: string;
+			windowType?: string;
+			model?: string;
+			cleanOnly?: boolean;
+			historyDays?: number;
+			limit?: number;
+			offset?: number;
+		} = {},
+	) {
+		return this.quotaService.valueCycles(options);
+	}
+
+	quotaValueCycleSessions(options: {
+		providerId: QuotaProviderId;
+		poolKey?: string | null;
+		startMs: number;
+		endMs: number;
+		model?: string | null;
+	}) {
+		return this.quotaService.valueCycleSessions(options);
+	}
+
 	updateQuotaConfig(
 		providerId: QuotaProviderId,
 		patch: QuotaProviderSettingEntry,

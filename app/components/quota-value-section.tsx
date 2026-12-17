@@ -1,22 +1,30 @@
 import type {
-	QuotaMetricDistribution,
+	QuotaCycleModelUsage,
+	QuotaModelCapacityEstimate,
+	QuotaPoolValueSummary,
 	QuotaProviderId,
 	QuotaProviderValueReport,
+	QuotaValueCycleRow,
 	QuotaWindowCadence,
 	QuotaWindowCapacityEstimate,
 } from "@shared/types";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
 import {
 	CartesianGrid,
 	Line,
 	LineChart,
 	Tooltip as RechartsTooltip,
+	ReferenceLine,
 	ResponsiveContainer,
 	XAxis,
 	YAxis,
 } from "recharts";
 import { SectionHeading } from "~/components/section-heading";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -24,130 +32,59 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "~/components/ui/popover";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
+import { api } from "~/lib/api";
+import { colorForKey, otherColor } from "~/lib/chart-colors";
 import {
 	type DateLocaleCode,
 	formatBucketLabelFor,
 	useDateLocale,
 } from "~/lib/date-locale";
-import {
-	formatCompact,
-	formatCostAxis,
-	formatNumber,
-	formatTokens,
-} from "~/lib/format";
+import { formatCompact, formatCostAxis, formatTokens } from "~/lib/format";
 import { useT } from "~/lib/i18n";
 import { useQuotaValue, useUpdateQuotaConfig } from "~/lib/queries";
 import { QuotaBrandMark } from "./quota-brand-mark";
 import {
-	buildValueTrendChartData,
+	buildPoolModelCapacityRows,
+	buildWeeklyTrendChartData,
+	formatCyclePercent,
+	formatCycleTimeRange,
+	formatQuotaMultiplier,
 	formatQuotaPlanName,
+	formatQuotaUsd,
 	formatValueHistoryTooltipDate,
+	hasPoolCapacityContent,
+	localizePoolLabel,
+	localizeQuotaModelName,
 	localizeQuotaWindowLabel,
-	type ValueTrendChartMetric,
-	type ValueTrendChartRow,
+	type PoolModelCapacityRow,
+	quotaCadenceLabelKey,
+	resolveProviderPools,
+	resolveSecondaryWindowLabel,
+	utcBucketToLocalMidnight,
 	type ValueTrendSeriesMeta,
+	type WeeklyTrendChartRow,
+	type WeeklyTrendMode,
 } from "./quota-format";
 
-function formatUsd(value: number, compactWhole = false): string {
-	if (!Number.isFinite(value)) return "—";
-	const abs = Math.abs(value);
-	const sign = value < 0 ? "-" : "";
-	if (abs > 0 && abs < 0.01) {
-		const formatted = new Intl.NumberFormat("en-US", {
-			minimumFractionDigits: 2,
-			maximumFractionDigits: 4,
-		}).format(abs);
-		return `${sign}$${formatted}`;
-	}
-	const whole = compactWhole && Math.abs(abs - Math.round(abs)) < 0.005;
-	const formatted = new Intl.NumberFormat("en-US", {
-		minimumFractionDigits: whole ? 0 : 2,
-		maximumFractionDigits: whole ? 0 : 2,
-	}).format(whole ? Math.round(abs) : abs);
-	return `${sign}$${formatted}`;
-}
+const CYCLE_PAGE_SIZE = 20;
 
-function formatMultiplier(value: number | null): string {
-	if (value === null || !Number.isFinite(value)) return "—";
-	if (value >= 100) return `${Math.round(value)}×`;
-	return `${value.toFixed(1)}×`;
-}
-
-function formatUtilization(ratio: number | null): string {
-	if (ratio === null || !Number.isFinite(ratio)) return "—";
-	return `${Math.round(ratio * 100)}%`;
-}
-
-function DistributionCell({
-	primary,
-	dist,
-	formatValue,
-}: {
-	primary: string;
-	dist: QuotaMetricDistribution;
-	formatValue: (value: number) => string;
-}) {
-	const t = useT();
-	const showRange = dist.sampleCount >= 2;
-	const rangeText = showRange
-		? `${formatValue(dist.p25)} - ${formatValue(dist.p75)}`
-		: null;
-
-	const content = (
-		<div className="space-y-0.5 text-right tabular">
-			<div className="text-[12.5px] font-medium text-foreground">{primary}</div>
-			{rangeText ? (
-				<div className="text-[10.5px] text-muted-foreground">{rangeText}</div>
-			) : null}
-		</div>
-	);
-
-	if (!showRange) return content;
-
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<div className="cursor-help">{content}</div>
-			</TooltipTrigger>
-			<TooltipContent className="space-y-1 text-[11px] tabular">
-				<div className="flex items-center justify-between gap-4">
-					<span className="text-muted-foreground">
-						{t("quotas.value.dist.mean")}
-					</span>
-					<span className="font-medium">{formatValue(dist.mean)}</span>
-				</div>
-				<div className="flex items-center justify-between gap-4">
-					<span className="text-muted-foreground">
-						{t("quotas.value.dist.median")}
-					</span>
-					<span className="font-medium">{formatValue(dist.median)}</span>
-				</div>
-				<div className="flex items-center justify-between gap-4">
-					<span className="text-muted-foreground">
-						{t("quotas.value.dist.iqr")}
-					</span>
-					<span className="font-medium">
-						{formatValue(dist.p25)} - {formatValue(dist.p75)}
-					</span>
-				</div>
-				<div className="flex items-center justify-between gap-4">
-					<span className="text-muted-foreground">
-						{t("quotas.value.dist.minMax")}
-					</span>
-					<span className="font-medium">
-						{formatValue(dist.min)} - {formatValue(dist.max)}
-					</span>
-				</div>
-			</TooltipContent>
-		</Tooltip>
-	);
+function modelSwatchColor(model: string): string {
+	return model === "__OTHER__" ? otherColor : colorForKey(model);
 }
 
 function PriceEditor({
@@ -177,6 +114,7 @@ function PriceEditor({
 		const trimmed = draft.trim();
 		const parsed = trimmed === "" ? null : Number(trimmed);
 		if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
+			setErrorMessage(t("quotas.value.invalidPrice"));
 			return;
 		}
 		setErrorMessage(null);
@@ -216,7 +154,7 @@ function PriceEditor({
 				>
 					{report.monthlyPriceUsd !== null ? (
 						t("quotas.value.perMonth", {
-							price: formatUsd(report.monthlyPriceUsd, true),
+							price: formatQuotaUsd(report.monthlyPriceUsd, true),
 						})
 					) : (
 						<span className="text-primary">{t("quotas.value.setPrice")}</span>
@@ -258,7 +196,10 @@ function PriceEditor({
 							type="text"
 							inputMode="decimal"
 							value={draft}
-							onChange={(e) => setDraft(e.target.value)}
+							onChange={(e) => {
+								setDraft(e.target.value);
+								if (errorMessage) setErrorMessage(null);
+							}}
 							onKeyDown={(e) => {
 								if (e.key === "Escape") setOpen(false);
 							}}
@@ -295,36 +236,388 @@ function PriceEditor({
 	);
 }
 
-function cadenceLabelKey(cadence: QuotaWindowCadence) {
-	switch (cadence) {
-		case "five_hour":
-			return "quotas.value.cadence.fiveHour" as const;
-		case "daily":
-			return "quotas.value.cadence.daily" as const;
-		case "weekly":
-			return "quotas.value.cadence.weekly" as const;
-		case "monthly":
-			return "quotas.value.cadence.monthly" as const;
-		default:
-			return "quotas.value.cadence.other" as const;
+function ModelCapacityCell({
+	estimate,
+}: {
+	estimate: QuotaModelCapacityEstimate | null;
+}) {
+	const t = useT();
+	if (!estimate || estimate.estimatedCapacityUsd === null) {
+		return (
+			<div className="text-right text-[12.5px] text-muted-foreground tabular">
+				—
+			</div>
+		);
 	}
+
+	const primary = formatQuotaUsd(estimate.estimatedCapacityUsd);
+	const hasPureRange =
+		estimate.pureSampleCount >= 2 &&
+		estimate.pureP25Usd !== null &&
+		estimate.pureP75Usd !== null;
+	const pureRangeText =
+		hasPureRange && estimate.pureP25Usd !== null && estimate.pureP75Usd !== null
+			? `${formatQuotaUsd(estimate.pureP25Usd)} - ${formatQuotaUsd(estimate.pureP75Usd)}`
+			: null;
+
+	const content = (
+		<div className="space-y-0.5 text-right tabular">
+			<div className="text-[12.5px] font-medium text-foreground">{primary}</div>
+			{pureRangeText ? (
+				<div className="text-[10.5px] text-muted-foreground">
+					{pureRangeText}
+				</div>
+			) : null}
+		</div>
+	);
+
+	if (!hasPureRange) return content;
+
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<div className="cursor-help">{content}</div>
+			</TooltipTrigger>
+			<TooltipContent className="space-y-1 text-[11px] tabular">
+				<div className="font-medium text-foreground">
+					{t("quotas.value.pureRangeLabel", {
+						count: estimate.pureSampleCount,
+					})}
+				</div>
+				{estimate.pureMedianUsd !== null ? (
+					<div className="flex items-center justify-between gap-4">
+						<span className="text-muted-foreground">
+							{t("quotas.value.pureMedianLabel")}
+						</span>
+						<span className="font-medium">
+							{formatQuotaUsd(estimate.pureMedianUsd)}
+						</span>
+					</div>
+				) : null}
+				<div className="flex items-center justify-between gap-4">
+					<span className="text-muted-foreground">
+						{t("quotas.value.dist.iqr")}
+					</span>
+					<span className="font-medium">{pureRangeText}</span>
+				</div>
+			</TooltipContent>
+		</Tooltip>
+	);
 }
 
-function ValueHistoryTooltip({
+function ExplicitLimitWindowsTable({
+	windows,
+}: {
+	windows: readonly QuotaWindowCapacityEstimate[];
+}) {
+	const t = useT();
+	if (windows.length === 0) return null;
+
+	return (
+		<div className="overflow-x-auto">
+			<table className="w-full border-collapse text-left">
+				<thead>
+					<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
+						<th className="px-3 py-2">{t("quotas.value.col.window")}</th>
+						<th className="px-3 py-2 text-right">
+							{t("quotas.value.col.explicitLimit")}
+						</th>
+						<th className="px-3 py-2 text-right">
+							{t("quotas.value.col.monthlyCapacity")}
+						</th>
+						<th className="px-3 py-2 text-right">
+							{t("quotas.value.col.modelMultiplier")}
+						</th>
+					</tr>
+				</thead>
+				<tbody className="divide-y divide-border-subtle/50">
+					{windows.map((win) => (
+						<tr
+							key={win.windowId}
+							className="transition-colors hover:bg-hover/35"
+						>
+							<td className="px-3 py-2.5">
+								<div className="flex items-center gap-2">
+									<span className="text-[12.5px] font-medium text-foreground">
+										{localizeQuotaWindowLabel(t, {
+											id: win.windowId,
+											label: win.windowLabel,
+											windowMinutes: win.windowMinutes,
+										})}
+									</span>
+									<Badge variant="subtle">
+										{t("quotas.value.explicitLimitTag")}
+									</Badge>
+								</div>
+							</td>
+							<td className="px-3 py-2.5 text-right text-[12.5px] font-medium text-foreground tabular">
+								{formatQuotaUsd(
+									win.effectiveCapacityUsd ?? win.estimatedCapacityUsd,
+								)}
+							</td>
+							<td className="px-3 py-2.5 text-right text-[12.5px] text-muted-foreground tabular">
+								{formatQuotaUsd(win.impliedMonthlyUsd)}
+							</td>
+							<td className="px-3 py-2.5 text-right text-[12.5px] font-medium text-foreground tabular">
+								{formatQuotaMultiplier(win.effectiveMultiplier ?? null)}
+							</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	);
+}
+
+function PoolModelCapacityTable({
+	pool,
+	monthlyPriceUsd,
+}: {
+	pool: QuotaPoolValueSummary;
+	monthlyPriceUsd: number | null;
+}) {
+	const t = useT();
+	const breakdown = useMemo(
+		() => buildPoolModelCapacityRows(pool, monthlyPriceUsd),
+		[pool, monthlyPriceUsd],
+	);
+
+	if (!hasPoolCapacityContent(breakdown)) {
+		return (
+			<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-6 text-center text-[12px] text-muted-foreground">
+				{t("quotas.value.poolNoUsage", {
+					pool: localizePoolLabel(t, pool.poolKey, pool.poolLabel),
+				})}
+			</div>
+		);
+	}
+
+	const hasFiveHour = breakdown.fiveHourWindow !== null;
+	const secondaryWin = breakdown.secondaryWindow;
+	const { badgeLabel: secondaryBadgeLabel, headerLabel: secondaryHeaderLabel } =
+		resolveSecondaryWindowLabel(t, secondaryWin);
+
+	const renderTokensRequestsCell = (row: PoolModelCapacityRow) => {
+		const lines: Array<{
+			key: string;
+			cadenceLabel: string | null;
+			est: QuotaModelCapacityEstimate;
+		}> = [];
+		if (row.fiveHour) {
+			lines.push({
+				key: "5h",
+				cadenceLabel: secondaryWin ? t("quotas.value.cadence.fiveHour") : null,
+				est: row.fiveHour,
+			});
+		}
+		if (row.secondary && secondaryWin) {
+			lines.push({
+				key: "secondary",
+				cadenceLabel: hasFiveHour ? secondaryBadgeLabel : null,
+				est: row.secondary,
+			});
+		}
+		if (lines.length === 0) {
+			return <span className="text-[12px] text-muted-foreground">—</span>;
+		}
+		return (
+			<div className="space-y-1 text-right tabular">
+				{lines.map((line) => {
+					const tok =
+						line.est.estimatedCapacityTokens !== null
+							? formatTokens(line.est.estimatedCapacityTokens)
+							: "—";
+					const req =
+						line.est.estimatedCapacityRequests !== null
+							? t("quotas.value.requestsCount", {
+									count: formatCompact(
+										Math.round(line.est.estimatedCapacityRequests),
+									),
+								})
+							: "—";
+					return (
+						<div
+							key={line.key}
+							className="flex items-center justify-end gap-2 text-[11.5px]"
+						>
+							{line.cadenceLabel ? (
+								<span className="text-[10.5px] text-muted-foreground">
+									{line.cadenceLabel}
+								</span>
+							) : null}
+							<span className="font-medium text-foreground">{tok}</span>
+							<span className="text-muted-foreground">{req}</span>
+						</div>
+					);
+				})}
+			</div>
+		);
+	};
+
+	const renderSampleCyclesCell = (row: PoolModelCapacityRow) => {
+		const lines: Array<{
+			key: string;
+			cadenceLabel: string | null;
+			sampleCount: number;
+			pureCount: number;
+		}> = [];
+		if (row.fiveHour) {
+			lines.push({
+				key: "5h",
+				cadenceLabel: secondaryWin ? t("quotas.value.cadence.fiveHour") : null,
+				sampleCount: row.fiveHour.sampleCount,
+				pureCount: row.fiveHour.pureSampleCount,
+			});
+		}
+		if (row.secondary && secondaryWin) {
+			lines.push({
+				key: "secondary",
+				cadenceLabel: hasFiveHour ? secondaryBadgeLabel : null,
+				sampleCount: row.secondary.sampleCount,
+				pureCount: row.secondary.pureSampleCount,
+			});
+		}
+		if (lines.length === 0) {
+			return <span className="text-[12px] text-muted-foreground">—</span>;
+		}
+		return (
+			<div className="space-y-1 text-right tabular">
+				{lines.map((line) => (
+					<div
+						key={line.key}
+						className="flex items-center justify-end gap-1.5 text-[11.5px]"
+					>
+						{line.cadenceLabel ? (
+							<span className="text-[10.5px] text-muted-foreground">
+								{line.cadenceLabel}
+							</span>
+						) : null}
+						<span className="font-medium text-foreground">
+							{line.sampleCount}
+						</span>
+						{line.pureCount > 0 ? (
+							<span className="text-[10.5px] text-muted-foreground">
+								{t("quotas.value.pureSampleCount", { count: line.pureCount })}
+							</span>
+						) : null}
+					</div>
+				))}
+			</div>
+		);
+	};
+
+	return (
+		<div className="space-y-4">
+			{breakdown.rows.length > 0 ? (
+				<div className="overflow-x-auto">
+					<table className="w-full border-collapse text-left">
+						<thead>
+							<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
+								<th className="px-3 py-2">{t("quotas.value.col.model")}</th>
+								{hasFiveHour ? (
+									<th className="px-3 py-2 text-right">
+										{t("quotas.value.col.fiveHourCapacity")}
+									</th>
+								) : null}
+								{secondaryWin ? (
+									<th className="px-3 py-2 text-right">
+										{secondaryHeaderLabel}
+									</th>
+								) : null}
+								<th className="px-3 py-2 text-right">
+									{t("quotas.value.col.tokensRequests")}
+								</th>
+								<th className="px-3 py-2 text-right">
+									{t("quotas.value.col.modelMultiplier")}
+								</th>
+								<th className="px-3 py-2 text-right">
+									{t("quotas.value.col.sampleCycles")}
+								</th>
+							</tr>
+						</thead>
+						<tbody className="divide-y divide-border-subtle/50">
+							{breakdown.rows.map((row) => (
+								<tr
+									key={row.model}
+									className="transition-colors hover:bg-hover/35"
+								>
+									<td className="px-3 py-2.5">
+										<div className="flex items-center gap-2">
+											<span
+												className="size-2 shrink-0 rounded-full"
+												style={{ background: modelSwatchColor(row.model) }}
+											/>
+											<span className="text-[12.5px] font-medium text-foreground">
+												{localizeQuotaModelName(t, row.model)}
+											</span>
+										</div>
+									</td>
+									{hasFiveHour ? (
+										<td className="px-3 py-2.5">
+											<ModelCapacityCell estimate={row.fiveHour} />
+										</td>
+									) : null}
+									{secondaryWin ? (
+										<td className="px-3 py-2.5">
+											<ModelCapacityCell estimate={row.secondary} />
+										</td>
+									) : null}
+									<td className="px-3 py-2.5">
+										{renderTokensRequestsCell(row)}
+									</td>
+									<td className="px-3 py-2.5 text-right text-[12.5px] font-medium text-foreground tabular">
+										{formatQuotaMultiplier(row.singleModelMultiplier)}
+									</td>
+									<td className="px-3 py-2.5">{renderSampleCyclesCell(row)}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			) : null}
+
+			{breakdown.explicitLimitWindows.length > 0 ? (
+				<ExplicitLimitWindowsTable windows={breakdown.explicitLimitWindows} />
+			) : null}
+
+			{breakdown.subWindows.length > 0 ? (
+				<div className="flex flex-wrap items-center gap-3 pt-1 text-[11.5px] text-muted-foreground tabular">
+					{breakdown.subWindows.map((win) => (
+						<div key={win.windowId} className="flex items-center gap-1.5">
+							<span>
+								{localizeQuotaWindowLabel(t, {
+									id: win.windowId,
+									label: win.windowLabel,
+									windowMinutes: win.windowMinutes,
+								})}
+							</span>
+							<span className="font-medium text-foreground">
+								{formatQuotaUsd(
+									win.effectiveCapacityUsd ?? win.estimatedCapacityUsd,
+								)}
+							</span>
+						</div>
+					))}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+function WeeklyTrendTooltip({
 	active,
 	payload,
-	metric,
-	cadence,
+	mode,
 	seriesMeta,
 	localeCode,
 }: {
 	active?: boolean;
-	payload?: Array<{ payload?: ValueTrendChartRow }>;
-	metric: ValueTrendChartMetric;
-	cadence: QuotaWindowCadence | null;
+	payload?: Array<{ payload?: WeeklyTrendChartRow }>;
+	mode: WeeklyTrendMode;
 	seriesMeta: ValueTrendSeriesMeta[];
 	localeCode: DateLocaleCode;
 }) {
+	const t = useT();
 	if (!active || !payload || payload.length === 0) return null;
 	const row = payload[0]?.payload;
 	if (!row) return null;
@@ -335,14 +628,14 @@ function ValueHistoryTooltip({
 	if (visible.length === 0) return null;
 
 	return (
-		<div className="min-w-44 max-w-72 rounded-xl border border-border/70 bg-popover/95 px-3 py-2 text-popover-foreground shadow-lg backdrop-blur-md">
+		<div className="min-w-48 max-w-80 rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-lg backdrop-blur-md">
 			<div className="text-[11px] font-semibold text-foreground tabular">
-				{formatValueHistoryTooltipDate(row.timestamp, cadence, localeCode)}
+				{formatValueHistoryTooltipDate(row.timestamp, "weekly", localeCode)}
 			</div>
-			<div className="mt-1.5 space-y-1.5">
+			<div className="mt-2 space-y-2">
 				{visible.map((meta) => {
 					const val = row[meta.key] as number;
-					const dominantModel = row.dominantModels?.[meta.key];
+					const pointMeta = row.meta?.[meta.key];
 					return (
 						<div key={meta.key} className="space-y-0.5 text-[11px]">
 							<div className="flex items-center justify-between gap-4">
@@ -354,14 +647,44 @@ function ValueHistoryTooltip({
 									<span className="truncate">{meta.label}</span>
 								</span>
 								<span className="shrink-0 font-medium text-foreground tabular">
-									{metric === "multiplier"
-										? formatMultiplier(val)
-										: formatUsd(val)}
+									{mode === "normalized"
+										? `${val.toFixed(2)}×`
+										: formatQuotaUsd(val)}
 								</span>
 							</div>
-							{dominantModel ? (
-								<div className="truncate pl-3.5 text-[10px] text-muted-foreground/85">
-									{dominantModel}
+							{mode === "normalized" && pointMeta ? (
+								<div className="space-y-0.5 pl-3.5 text-[10.5px] text-muted-foreground tabular">
+									{pointMeta.normalizedCapacityUsd !== undefined ? (
+										<div className="flex items-center justify-between gap-3">
+											<span>{t("quotas.value.normalizedUsdLabel")}</span>
+											<span>
+												{formatQuotaUsd(pointMeta.normalizedCapacityUsd)}
+											</span>
+										</div>
+									) : null}
+									{pointMeta.rawCapacityUsd !== undefined ? (
+										<div className="flex items-center justify-between gap-3">
+											<span>{t("quotas.value.rawCapacityLabel")}</span>
+											<span>{formatQuotaUsd(pointMeta.rawCapacityUsd)}</span>
+										</div>
+									) : null}
+									{pointMeta.dominantModel ? (
+										<div className="truncate">
+											{localizeQuotaModelName(t, pointMeta.dominantModel)}
+										</div>
+									) : null}
+								</div>
+							) : null}
+							{mode === "model" && pointMeta ? (
+								<div className="flex items-center justify-between gap-3 pl-3.5 text-[10.5px] text-muted-foreground tabular">
+									<span>
+										{t("quotas.value.sampleCount", {
+											count: pointMeta.sampleCount,
+										})}
+									</span>
+									{pointMeta.usageUsd !== undefined ? (
+										<span>{formatQuotaUsd(pointMeta.usageUsd)}</span>
+									) : null}
 								</div>
 							) : null}
 						</div>
@@ -372,51 +695,61 @@ function ValueHistoryTooltip({
 	);
 }
 
-function ProviderValueTrendChart({
+function PoolWeeklyTrendChart({
 	report,
-	metric,
-	onMetricChange,
+	poolKey,
 }: {
 	report: QuotaProviderValueReport;
-	metric: ValueTrendChartMetric;
-	onMetricChange: (metric: ValueTrendChartMetric) => void;
+	poolKey: string | null;
 }) {
 	const t = useT();
 	const dateLocale = useDateLocale();
 	const localeCode = dateLocale.code;
+	const [mode, setMode] = useState<WeeklyTrendMode>("normalized");
 	const [selectedCadence, setSelectedCadence] =
 		useState<QuotaWindowCadence | null>(null);
+	const [selectedModels, setSelectedModels] = useState<string[] | null>(null);
 
-	const {
-		effectiveMetric,
-		hasMultiplierPoints,
-		availableCadences,
-		effectiveCadence,
-		rows,
-		seriesMeta,
-		tickUnit,
-	} = useMemo(
+	const chartModel = useMemo(
 		() =>
-			buildValueTrendChartData({
+			buildWeeklyTrendChartData({
 				report,
-				metric,
+				poolKey,
+				mode,
 				selectedCadence,
+				selectedModels,
 				t,
 			}),
-		[report, metric, selectedCadence, t],
+		[report, poolKey, mode, selectedCadence, selectedModels, t],
 	);
 
+	function toggleModelPill(model: string) {
+		const current =
+			selectedModels === null ? chartModel.selectedModelKeys : selectedModels;
+		if (current.includes(model)) {
+			if (current.length <= 1) return;
+			setSelectedModels(current.filter((item) => item !== model));
+		} else {
+			setSelectedModels([...current, model]);
+		}
+	}
+
+	if (!chartModel.hasNormalizedData && !chartModel.hasModelData) {
+		return null;
+	}
+
 	return (
-		<div className="space-y-3">
+		<div className="space-y-3 pt-2">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<h4 className="text-[12.5px] font-medium text-foreground">
-					{t("quotas.value.historyTitle")}
+					{t("quotas.value.trendTitle")}
 				</h4>
 				<div className="flex flex-wrap items-center gap-2">
-					{availableCadences.length > 1 && effectiveCadence ? (
+					{chartModel.availableCadences.length > 1 &&
+					chartModel.effectiveCadence ? (
 						<ToggleGroup
 							type="single"
-							value={effectiveCadence}
+							value={chartModel.effectiveCadence}
 							onValueChange={(value) => {
 								if (value) {
 									setSelectedCadence(value as QuotaWindowCadence);
@@ -424,42 +757,74 @@ function ProviderValueTrendChart({
 							}}
 							size="sm"
 						>
-							{availableCadences.map((cadence) => (
+							{chartModel.availableCadences.map((cadence) => (
 								<ToggleGroupItem
 									key={cadence}
 									value={cadence}
 									className="text-[11px]"
 								>
-									{t(cadenceLabelKey(cadence))}
+									{t(quotaCadenceLabelKey(cadence))}
 								</ToggleGroupItem>
 							))}
 						</ToggleGroup>
 					) : null}
 					<ToggleGroup
 						type="single"
-						value={effectiveMetric}
+						value={chartModel.effectiveMode}
 						onValueChange={(value) => {
-							if (value === "capacity" || value === "multiplier") {
-								onMetricChange(value);
+							if (value === "normalized" || value === "model") {
+								setMode(value);
 							}
 						}}
 						size="sm"
 					>
-						<ToggleGroupItem value="capacity" className="text-[11px]">
-							{t("quotas.value.metricCapacity")}
+						<ToggleGroupItem value="normalized" className="text-[11px]">
+							{t("quotas.value.trendNormalized")}
 						</ToggleGroupItem>
 						<ToggleGroupItem
-							value="multiplier"
-							disabled={!hasMultiplierPoints}
+							value="model"
+							disabled={!chartModel.hasModelData}
 							className="text-[11px]"
 						>
-							{t("quotas.value.metricMultiplier")}
+							{t("quotas.value.trendByModel")}
 						</ToggleGroupItem>
 					</ToggleGroup>
 				</div>
 			</div>
 
-			{rows.length < 2 ? (
+			{chartModel.effectiveMode === "model" &&
+			chartModel.availableModels.length > 0 ? (
+				<div className="flex flex-wrap items-center gap-1.5">
+					{chartModel.availableModels.map((opt) => {
+						const active = chartModel.selectedModelKeys.includes(opt.model);
+						return (
+							<button
+								key={opt.model}
+								type="button"
+								onClick={() => toggleModelPill(opt.model)}
+								aria-pressed={active}
+								className={cn(
+									"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+									active
+										? "border-border bg-surface text-foreground"
+										: "border-border-subtle/70 bg-transparent text-muted-foreground hover:bg-hover/50 hover:text-foreground",
+								)}
+							>
+								<span
+									className="size-2 shrink-0 rounded-full"
+									style={{
+										background: opt.color,
+										opacity: active ? 1 : 0.45,
+									}}
+								/>
+								<span>{opt.label}</span>
+							</button>
+						);
+					})}
+				</div>
+			) : null}
+
+			{chartModel.rows.length < 2 ? (
 				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-6 text-center text-[12px] text-muted-foreground">
 					{t("quotas.value.historyPending")}
 				</div>
@@ -468,7 +833,7 @@ function ProviderValueTrendChart({
 					<div className="h-52 w-full">
 						<ResponsiveContainer width="100%" height="100%">
 							<LineChart
-								data={rows}
+								data={chartModel.rows}
 								margin={{ top: 8, right: 12, left: 0, bottom: 4 }}
 							>
 								<CartesianGrid
@@ -476,13 +841,24 @@ function ProviderValueTrendChart({
 									strokeDasharray="3 3"
 									vertical={false}
 								/>
+								{chartModel.effectiveMode === "normalized" ? (
+									<ReferenceLine
+										y={1}
+										stroke="var(--border)"
+										strokeDasharray="4 4"
+									/>
+								) : null}
 								<XAxis
 									dataKey="timestamp"
 									type="number"
 									domain={["dataMin", "dataMax"]}
-									tickCount={Math.min(5, Math.max(2, rows.length))}
+									tickCount={Math.min(6, Math.max(2, chartModel.rows.length))}
 									tickFormatter={(ts: number) =>
-										formatBucketLabelFor(ts, tickUnit, localeCode)
+										formatBucketLabelFor(
+											utcBucketToLocalMidnight(ts),
+											chartModel.tickUnit,
+											localeCode,
+										)
 									}
 									tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 									axisLine={false}
@@ -491,8 +867,8 @@ function ProviderValueTrendChart({
 								/>
 								<YAxis
 									tickFormatter={(v: number) =>
-										effectiveMetric === "multiplier"
-											? `${Number.isInteger(v) ? v : Number(v.toFixed(1))}×`
+										chartModel.effectiveMode === "normalized"
+											? `${Number(v.toFixed(2))}×`
 											: formatCostAxis(v)
 									}
 									tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
@@ -502,15 +878,14 @@ function ProviderValueTrendChart({
 								/>
 								<RechartsTooltip
 									content={
-										<ValueHistoryTooltip
-											metric={effectiveMetric}
-											cadence={effectiveCadence}
-											seriesMeta={seriesMeta}
+										<WeeklyTrendTooltip
+											mode={chartModel.effectiveMode}
+											seriesMeta={chartModel.seriesMeta}
 											localeCode={localeCode}
 										/>
 									}
 								/>
-								{seriesMeta.map((series) => (
+								{chartModel.seriesMeta.map((series) => (
 									<Line
 										key={series.key}
 										type="monotone"
@@ -529,7 +904,7 @@ function ProviderValueTrendChart({
 					</div>
 
 					<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-						{seriesMeta.map((series) => (
+						{chartModel.seriesMeta.map((series) => (
 							<span
 								key={series.key}
 								className="inline-flex items-center gap-1.5"
@@ -548,94 +923,642 @@ function ProviderValueTrendChart({
 	);
 }
 
-function WindowCapacityTable({
-	windows,
+function CycleSessionsExpansion({
+	cycle,
+	modelFilter,
 }: {
-	windows: readonly QuotaWindowCapacityEstimate[];
+	cycle: QuotaValueCycleRow;
+	modelFilter: string;
 }) {
 	const t = useT();
-	if (windows.length === 0) {
+	const activeModel = modelFilter === "all" ? null : modelFilter;
+
+	const query = useQuery({
+		queryKey: [
+			"quotaValueCycleSessions",
+			cycle.providerId,
+			cycle.poolKey,
+			cycle.cycleStartMs,
+			cycle.cycleEndMs,
+			activeModel,
+		],
+		queryFn: ({ signal }) =>
+			api.quotaValueCycleSessions(
+				{
+					providerId: cycle.providerId,
+					poolKey: cycle.poolKey,
+					startMs: cycle.cycleStartMs,
+					endMs: cycle.cycleEndMs,
+					model: activeModel,
+				},
+				{ signal },
+			),
+	});
+
+	if (query.isLoading) {
 		return (
-			<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-muted-foreground">
-				{t("quotas.value.noObservations")}
+			<div className="space-y-2 py-1">
+				<Skeleton className="h-8 w-full rounded-lg" />
+				<Skeleton className="h-8 w-full rounded-lg" />
+			</div>
+		);
+	}
+
+	if (query.isError) {
+		return (
+			<div className="py-2 text-[12px] text-destructive">
+				{t("quotas.value.cycleSessionsLoadFailed")}
+			</div>
+		);
+	}
+
+	const sessions = query.data?.sessions ?? [];
+	if (sessions.length === 0) {
+		return (
+			<div className="py-2 text-[12px] text-muted-foreground">
+				{t("quotas.value.noCycleSessions")}
 			</div>
 		);
 	}
 
 	return (
-		<div className="overflow-x-auto">
-			<table className="w-full border-collapse text-left">
-				<thead>
-					<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
-						<th className="px-3.5 py-2.5">{t("quotas.value.col.window")}</th>
-						<th className="px-3.5 py-2.5 text-right">
-							{t("quotas.value.col.apiUsd")}
-						</th>
-						<th className="px-3.5 py-2.5 text-right">
-							{t("quotas.value.col.tokens")}
-						</th>
-						<th className="px-3.5 py-2.5 text-right">
-							{t("quotas.value.col.requests")}
-						</th>
-						<th className="px-3.5 py-2.5 text-right">
-							{t("quotas.value.col.sessions")}
-						</th>
-					</tr>
-				</thead>
-				<tbody className="divide-y divide-border-subtle/50">
-					{windows.map((win) => (
-						<tr
-							key={win.windowId}
-							className="transition-colors hover:bg-hover/35"
+		<div className="divide-y divide-border-subtle/40">
+			{sessions.map((session) => {
+				const sessionTo = `/sessions/${session.harness}/${encodeURIComponent(session.sessionId)}`;
+				const topModels = [...session.models]
+					.sort((a, b) => b.usageUsd - a.usageUsd || b.tokens - a.tokens)
+					.slice(0, 3);
+				return (
+					<Link
+						key={session.key}
+						to={sessionTo}
+						className="group flex flex-wrap items-center justify-between gap-3 py-2 text-[12px] transition-colors hover:text-foreground"
+					>
+						<div className="min-w-0 flex-1 space-y-0.5">
+							<div className="flex items-center gap-1.5 font-medium text-foreground group-hover:text-primary">
+								<span className="truncate">
+									{session.title || session.sessionId}
+								</span>
+								<ArrowUpRight className="size-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" />
+							</div>
+							{topModels.length > 0 ? (
+								<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+									{topModels.map((m) => (
+										<span
+											key={m.model}
+											className="inline-flex items-center gap-1"
+										>
+											<span
+												className="size-1.5 rounded-full"
+												style={{ background: modelSwatchColor(m.model) }}
+											/>
+											<span>{localizeQuotaModelName(t, m.model)}</span>
+										</span>
+									))}
+								</div>
+							) : null}
+						</div>
+
+						<div className="flex items-center gap-4 text-[11.5px] tabular">
+							<span className="text-muted-foreground">
+								{formatTokens(session.tokens)}
+							</span>
+							<span className="min-w-16 text-right font-medium text-foreground">
+								{formatQuotaUsd(session.usageUsd)}
+							</span>
+						</div>
+					</Link>
+				);
+			})}
+		</div>
+	);
+}
+
+function CycleModelMixCell({
+	models,
+	totalUsageUsd,
+	totalTokens,
+	pricedRecordRatio,
+}: {
+	models: readonly QuotaCycleModelUsage[];
+	totalUsageUsd: number;
+	totalTokens: number;
+	pricedRecordRatio: number;
+}) {
+	const t = useT();
+	const sorted = useMemo(
+		() =>
+			[...models].sort(
+				(a, b) => b.usageUsd - a.usageUsd || b.tokens - a.tokens,
+			),
+		[models],
+	);
+	const top = sorted.slice(0, 3);
+	const extraCount = Math.max(0, sorted.length - top.length);
+	const hasUnpriced =
+		Number.isFinite(pricedRecordRatio) && pricedRecordRatio < 0.999;
+	const unpricedPercent = Math.max(
+		1,
+		Math.round((1 - pricedRecordRatio) * 100),
+	);
+
+	return (
+		<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+			{top.map((m) => {
+				const share =
+					totalUsageUsd > 0
+						? Math.round((m.usageUsd / totalUsageUsd) * 100)
+						: totalTokens > 0
+							? Math.round((m.tokens / totalTokens) * 100)
+							: 0;
+				return (
+					<span
+						key={m.model}
+						className="inline-flex items-center gap-1 text-[11.5px] text-foreground tabular"
+					>
+						<span
+							className="size-1.5 shrink-0 rounded-full"
+							style={{ background: modelSwatchColor(m.model) }}
+						/>
+						<span>{localizeQuotaModelName(t, m.model)}</span>
+						{share > 0 ? (
+							<span className="text-[10.5px] text-muted-foreground">
+								{share}%
+							</span>
+						) : null}
+					</span>
+				);
+			})}
+			{extraCount > 0 ? (
+				<span className="text-[11px] text-muted-foreground tabular">
+					+{extraCount}
+				</span>
+			) : null}
+			{hasUnpriced ? (
+				<Badge variant="warning">
+					{t("quotas.value.unpricedShare", { percent: unpricedPercent })}
+				</Badge>
+			) : null}
+			{top.length === 0 && !hasUnpriced ? (
+				<span className="text-[11.5px] text-muted-foreground">—</span>
+			) : null}
+		</div>
+	);
+}
+
+function CycleLedgerSection({
+	report,
+	pools,
+}: {
+	report: QuotaProviderValueReport;
+	pools: readonly QuotaPoolValueSummary[];
+}) {
+	const t = useT();
+	const dateLocale = useDateLocale();
+	const localeCode = dateLocale.code;
+
+	const [poolFilter, setPoolFilter] = useState<string>("all");
+	const [cadenceFilter, setCadenceFilter] = useState<string>("all");
+	const [modelFilter, setModelFilter] = useState<string>("all");
+	const [offset, setOffset] = useState<number>(0);
+	const [expandedKey, setExpandedKey] = useState<string | null>(null);
+
+	const activeAccountKey = report.accountKey;
+	const accountScope = `${report.providerId}:${activeAccountKey}`;
+	const [prevAccountScope, setPrevAccountScope] = useState(accountScope);
+	if (prevAccountScope !== accountScope) {
+		setPrevAccountScope(accountScope);
+		setPoolFilter("all");
+		setCadenceFilter("all");
+		setModelFilter("all");
+		setOffset(0);
+		setExpandedKey(null);
+	}
+
+	const availableModels = useMemo(() => {
+		const seen = new Map<string, number>();
+		for (const win of report.windows) {
+			for (const m of win.models ?? []) {
+				if (m.model === "__OTHER__") continue;
+				seen.set(m.model, Math.max(seen.get(m.model) ?? 0, m.totalUsageUsd));
+			}
+		}
+		for (const pt of report.weeklyModelSeries ?? []) {
+			if (pt.model === "__OTHER__") continue;
+			seen.set(pt.model, Math.max(seen.get(pt.model) ?? 0, pt.usageUsd));
+		}
+		return Array.from(seen.entries())
+			.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+			.map(([model]) => model);
+	}, [report]);
+
+	const availableCadences = useMemo(() => {
+		const order: QuotaWindowCadence[] = [
+			"five_hour",
+			"weekly",
+			"daily",
+			"monthly",
+		];
+		const present = new Set(report.windows.map((w) => w.cadence));
+		const ordered = order.filter((c) => present.has(c));
+		return ordered.length > 0 ? ordered : (["five_hour", "weekly"] as const);
+	}, [report.windows]);
+
+	const query = useQuery({
+		queryKey: [
+			"quotaValueCycles",
+			report.providerId,
+			activeAccountKey,
+			poolFilter,
+			cadenceFilter,
+			modelFilter,
+			offset,
+		],
+		queryFn: ({ signal }) =>
+			api.quotaValueCycles(
+				{
+					providerId: report.providerId,
+					accountKey: activeAccountKey || undefined,
+					pool: poolFilter === "all" ? undefined : poolFilter,
+					windowType: cadenceFilter === "all" ? undefined : cadenceFilter,
+					model: modelFilter === "all" ? undefined : modelFilter,
+					historyDays: 90,
+					limit: CYCLE_PAGE_SIZE,
+					offset,
+				},
+				{ signal },
+			),
+	});
+
+	const cycles = query.data?.cycles ?? [];
+	const total = query.data?.total ?? 0;
+	const showPoolLabel = pools.length > 1;
+	const colSpan = 5;
+
+	return (
+		<div className="space-y-3 pt-2">
+			<div className="flex flex-wrap items-center justify-between gap-2.5">
+				<h4 className="text-[12.5px] font-medium text-foreground">
+					{t("quotas.value.ledgerTitle")}
+				</h4>
+				<div className="flex flex-wrap items-center gap-2">
+					{pools.length > 1 ? (
+						<Select
+							value={poolFilter}
+							onValueChange={(value) => {
+								setPoolFilter(value);
+								setOffset(0);
+								setExpandedKey(null);
+							}}
 						>
-							<td className="px-3.5 py-2.5">
-								<div className="text-[12.5px] font-medium text-foreground">
-									{localizeQuotaWindowLabel(t, {
-										id: win.windowId,
-										label: win.windowLabel,
-										windowMinutes: win.windowMinutes,
-									})}
-								</div>
-								<div className="mt-0.5 text-[10.5px] text-muted-foreground tabular">
-									{t("quotas.value.sampleCount", { count: win.sampleCount })}
-								</div>
-							</td>
-							<td className="px-3.5 py-2.5">
-								<DistributionCell
-									primary={formatUsd(win.estimatedCapacityUsd)}
-									dist={win.usdDistribution}
-									formatValue={formatUsd}
-								/>
-							</td>
-							<td className="px-3.5 py-2.5">
-								<DistributionCell
-									primary={formatTokens(win.tokensDistribution.median)}
-									dist={win.tokensDistribution}
-									formatValue={formatTokens}
-								/>
-							</td>
-							<td className="px-3.5 py-2.5">
-								<DistributionCell
-									primary={formatCompact(
-										Math.round(win.requestsDistribution.median),
-									)}
-									dist={win.requestsDistribution}
-									formatValue={(v) => formatCompact(Math.round(v))}
-								/>
-							</td>
-							<td className="px-3.5 py-2.5">
-								<DistributionCell
-									primary={formatNumber(
-										Math.round(win.sessionsDistribution.median),
-									)}
-									dist={win.sessionsDistribution}
-									formatValue={(v) => formatNumber(Math.round(v))}
-								/>
-							</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
+							<SelectTrigger size="sm" className="h-7 text-[11.5px]">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="all">
+									{t("quotas.value.filter.allPools")}
+								</SelectItem>
+								{pools.map((pool) => (
+									<SelectItem key={pool.poolKey} value={pool.poolKey}>
+										{localizePoolLabel(t, pool.poolKey, pool.poolLabel)}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					) : null}
+
+					<ToggleGroup
+						type="single"
+						value={cadenceFilter}
+						onValueChange={(value) => {
+							if (value) {
+								setCadenceFilter(value);
+								setOffset(0);
+								setExpandedKey(null);
+							}
+						}}
+						size="sm"
+					>
+						<ToggleGroupItem value="all" className="text-[11px]">
+							{t("quotas.value.filter.allCadences")}
+						</ToggleGroupItem>
+						{availableCadences.map((cadence) => (
+							<ToggleGroupItem
+								key={cadence}
+								value={cadence}
+								className="text-[11px]"
+							>
+								{t(quotaCadenceLabelKey(cadence))}
+							</ToggleGroupItem>
+						))}
+					</ToggleGroup>
+
+					{availableModels.length > 0 ? (
+						<Select
+							value={modelFilter}
+							onValueChange={(value) => {
+								setModelFilter(value);
+								setOffset(0);
+								setExpandedKey(null);
+							}}
+						>
+							<SelectTrigger size="sm" className="h-7 max-w-48 text-[11.5px]">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="all">
+									{t("quotas.value.filter.allModels")}
+								</SelectItem>
+								{availableModels.map((model) => (
+									<SelectItem key={model} value={model}>
+										{model}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					) : null}
+				</div>
+			</div>
+
+			{query.isLoading && !query.data ? (
+				<div className="space-y-2">
+					<Skeleton className="h-10 w-full rounded-lg" />
+					<Skeleton className="h-10 w-full rounded-lg" />
+					<Skeleton className="h-10 w-full rounded-lg" />
+				</div>
+			) : query.isError ? (
+				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-destructive">
+					{t("quotas.value.cyclesLoadFailed")}
+				</div>
+			) : cycles.length === 0 ? (
+				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-muted-foreground">
+					{t("quotas.value.noCycles")}
+				</div>
+			) : (
+				<div className="space-y-2.5">
+					<div className="overflow-x-auto">
+						<table className="w-full border-collapse text-left">
+							<thead>
+								<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
+									<th className="px-3 py-2">
+										{t("quotas.value.col.timeRange")}
+									</th>
+									<th className="px-3 py-2 text-right">
+										{t("quotas.value.col.quotaChange")}
+									</th>
+									<th className="px-3 py-2 text-right">
+										{t("quotas.value.col.matchedUsage")}
+									</th>
+									<th className="px-3 py-2">
+										{t("quotas.value.col.modelMix")}
+									</th>
+									<th className="px-3 py-2 text-right">
+										{t("quotas.value.col.impliedCapacity")}
+									</th>
+								</tr>
+							</thead>
+							<tbody className="divide-y divide-border-subtle/50">
+								{cycles.map((cycle) => {
+									const rowKey = `${cycle.accountKey}:${cycle.windowId}:${cycle.cycleStartMs}:${cycle.cycleEndMs}`;
+									const isExpanded = expandedKey === rowKey;
+									return (
+										<Fragment key={rowKey}>
+											<tr
+												onClick={() =>
+													setExpandedKey(isExpanded ? null : rowKey)
+												}
+												className={cn(
+													"cursor-pointer transition-colors hover:bg-hover/35",
+													isExpanded && "bg-surface/35",
+												)}
+											>
+												<td className="px-3 py-2.5 align-top">
+													<button
+														type="button"
+														aria-expanded={isExpanded}
+														onClick={(e) => {
+															e.stopPropagation();
+															setExpandedKey(isExpanded ? null : rowKey);
+														}}
+														className="flex items-start gap-2 text-left"
+													>
+														<span className="mt-0.5 text-muted-foreground">
+															{isExpanded ? (
+																<ChevronDown className="size-3.5" />
+															) : (
+																<ChevronRight className="size-3.5" />
+															)}
+														</span>
+														<div className="space-y-1">
+															<div className="text-[12px] font-medium text-foreground tabular">
+																{formatCycleTimeRange(
+																	cycle.cycleStartMs,
+																	cycle.cycleEndMs,
+																	localeCode,
+																)}
+															</div>
+															<div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+																<span>
+																	{localizeQuotaWindowLabel(t, {
+																		id: cycle.windowId,
+																		label: cycle.windowLabel,
+																		windowMinutes: cycle.windowMinutes,
+																	})}
+																</span>
+																{showPoolLabel ? (
+																	<Badge variant="subtle">
+																		{localizePoolLabel(
+																			t,
+																			cycle.poolKey,
+																			cycle.poolLabel,
+																		)}
+																	</Badge>
+																) : null}
+																{!cycle.isClean ? (
+																	<Badge variant="warning">
+																		{t("quotas.value.cycleNonClean")}
+																	</Badge>
+																) : null}
+															</div>
+														</div>
+													</button>
+												</td>
+												<td className="px-3 py-2.5 text-right align-top tabular">
+													<div className="text-[12px] font-medium text-foreground">
+														{formatCyclePercent(cycle.startPercent)} →{" "}
+														{formatCyclePercent(cycle.endPercent)}
+													</div>
+													<div className="mt-0.5 text-[10.5px] text-muted-foreground">
+														Δ{formatCyclePercent(cycle.deltaPercent)}
+													</div>
+												</td>
+												<td className="px-3 py-2.5 text-right align-top tabular">
+													<div className="text-[12px] font-medium text-foreground">
+														{formatQuotaUsd(cycle.usageUsd)}
+													</div>
+													<div className="mt-0.5 flex items-center justify-end gap-2 text-[10.5px] text-muted-foreground">
+														<span>{formatTokens(cycle.tokens)}</span>
+														<span>
+															{t("quotas.value.requestsCount", {
+																count: formatCompact(cycle.requests),
+															})}
+														</span>
+													</div>
+												</td>
+												<td className="px-3 py-2.5 align-top">
+													<CycleModelMixCell
+														models={cycle.models}
+														totalUsageUsd={cycle.usageUsd}
+														totalTokens={cycle.tokens}
+														pricedRecordRatio={cycle.pricedRecordRatio}
+													/>
+												</td>
+												<td className="px-3 py-2.5 text-right align-top text-[12.5px] font-medium text-foreground tabular">
+													{cycle.impliedCapacityUsd > 0
+														? formatQuotaUsd(cycle.impliedCapacityUsd)
+														: "—"}
+												</td>
+											</tr>
+											{isExpanded ? (
+												<tr className="bg-surface/20">
+													<td colSpan={colSpan} className="px-8 py-2.5">
+														<CycleSessionsExpansion
+															cycle={cycle}
+															modelFilter={modelFilter}
+														/>
+													</td>
+												</tr>
+											) : null}
+										</Fragment>
+									);
+								})}
+							</tbody>
+						</table>
+					</div>
+
+					{total > CYCLE_PAGE_SIZE ? (
+						<div className="flex items-center justify-between gap-2 pt-1 text-[11.5px] text-muted-foreground tabular">
+							<span>
+								{t("quotas.value.cyclesShowing", {
+									from: offset + 1,
+									to: Math.min(offset + cycles.length, total),
+									total,
+								})}
+							</span>
+							<div className="flex items-center gap-1.5">
+								<Button
+									type="button"
+									variant="ghost"
+									size="xs"
+									disabled={offset <= 0}
+									onClick={() => {
+										setOffset(Math.max(0, offset - CYCLE_PAGE_SIZE));
+										setExpandedKey(null);
+									}}
+								>
+									{t("quotas.value.prevPage")}
+								</Button>
+								<Button
+									type="button"
+									variant="ghost"
+									size="xs"
+									disabled={offset + cycles.length >= total}
+									onClick={() => {
+										setOffset(offset + CYCLE_PAGE_SIZE);
+										setExpandedKey(null);
+									}}
+								>
+									{t("quotas.value.nextPage")}
+								</Button>
+							</div>
+						</div>
+					) : null}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function ProviderValueDetail({ report }: { report: QuotaProviderValueReport }) {
+	const t = useT();
+	const pools = useMemo(() => resolveProviderPools(report), [report]);
+	const [selectedPoolKey, setSelectedPoolKey] = useState<string | null>(
+		() => pools[0]?.poolKey ?? null,
+	);
+
+	const activePool = useMemo(() => {
+		if (pools.length === 0) return null;
+		if (selectedPoolKey) {
+			const matched = pools.find((p) => p.poolKey === selectedPoolKey);
+			if (matched) return matched;
+		}
+		return pools[0] ?? null;
+	}, [pools, selectedPoolKey]);
+
+	return (
+		<div className="space-y-6 pt-2">
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex items-center gap-2">
+					<QuotaBrandMark
+						providerId={report.providerId}
+						harnessId={report.harnessId}
+					/>
+					<h3 className="text-[13.5px] font-semibold text-foreground">
+						{report.displayName}
+					</h3>
+				</div>
+				<div className="flex flex-wrap items-center gap-4 text-[11.5px] text-muted-foreground tabular">
+					<span>
+						{t("quotas.value.actualTokens", {
+							tokens: formatTokens(report.actualTokens),
+						})}
+					</span>
+					<span>
+						{t("quotas.value.actualRequests", {
+							count: formatCompact(report.actualRequests),
+						})}
+					</span>
+				</div>
+			</div>
+
+			{pools.length > 1 && activePool ? (
+				<Tabs
+					value={activePool.poolKey}
+					onValueChange={(value) => setSelectedPoolKey(value)}
+				>
+					<TabsList>
+						{pools.map((pool) => (
+							<TabsTrigger key={pool.poolKey} value={pool.poolKey}>
+								{localizePoolLabel(t, pool.poolKey, pool.poolLabel)}
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
+			) : null}
+
+			{activePool ? (
+				<>
+					<PoolModelCapacityTable
+						pool={activePool}
+						monthlyPriceUsd={report.monthlyPriceUsd}
+					/>
+					<PoolWeeklyTrendChart
+						key={activePool.poolKey}
+						report={report}
+						poolKey={activePool.poolKey}
+					/>
+				</>
+			) : (
+				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-muted-foreground">
+					{t("quotas.value.noObservations")}
+				</div>
+			)}
+
+			<CycleLedgerSection
+				key={`${report.providerId}:${report.accountKey}`}
+				report={report}
+				pools={pools}
+			/>
 		</div>
 	);
 }
@@ -644,8 +1567,6 @@ export function QuotaValueSection() {
 	const t = useT();
 	const [periodDays, setPeriodDays] = useState<number>(30);
 	const [selectedKey, setSelectedKey] = useState<string | null>(null);
-	const [chartMetric, setChartMetric] =
-		useState<ValueTrendChartMetric>("capacity");
 
 	const query = useQuotaValue({ periodDays, historyDays: 90 });
 	const providers = query.data?.providers ?? [];
@@ -768,107 +1689,47 @@ export function QuotaValueSection() {
 							>
 								<div className="space-y-0.5">
 									<div className="text-[11px] text-muted-foreground">
-										{t("quotas.value.planMultiplier")}
+										{t("quotas.value.realizedMultiplier")}
 									</div>
 									<div className="text-[20px] font-semibold tracking-tight text-foreground tabular">
-										{formatMultiplier(report.planMultiplier)}
+										{formatQuotaMultiplier(report.realizedMultiplier)}
 									</div>
 									<div className="text-[11px] text-muted-foreground tabular">
-										{report.estimatedMonthlyCapacityUsd !== null
-											? t("quotas.value.monthlyEquivalent", {
-													amount: formatUsd(report.estimatedMonthlyCapacityUsd),
-												})
-											: t("quotas.value.awaitingQuotaDelta")}
+										{t("quotas.value.actualUsageShort", {
+											amount: formatQuotaUsd(report.actualUsageUsd),
+											days: report.actualPeriodDays,
+										})}
 									</div>
 								</div>
 
 								<div className="space-y-0.5">
 									<div className="text-[11px] text-muted-foreground">
-										{t("quotas.value.realizedMultiplier")}
+										{t("quotas.value.planMultiplier")}
 									</div>
 									<div className="text-[20px] font-semibold tracking-tight text-foreground tabular">
-										{formatMultiplier(report.realizedMultiplier)}
+										{formatQuotaMultiplier(report.planMultiplier)}
 									</div>
 									<div className="text-[11px] text-muted-foreground tabular">
-										{t("quotas.value.actualUsageShort", {
-											amount: formatUsd(report.actualUsageUsd),
-											days: report.actualPeriodDays,
-										})}
+										{report.estimatedMonthlyCapacityUsd !== null
+											? t("quotas.value.monthlyEquivalent", {
+													amount: formatQuotaUsd(
+														report.estimatedMonthlyCapacityUsd,
+													),
+												})
+											: t("quotas.value.awaitingQuotaDelta")}
 									</div>
 								</div>
 							</button>
-
-							{report.utilizationRatio !== null ||
-							report.totalObservations > 0 ? (
-								<div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular">
-									{report.utilizationRatio !== null ? (
-										<span>
-											{t("quotas.value.utilization", {
-												percent: formatUtilization(report.utilizationRatio),
-											})}
-										</span>
-									) : (
-										<span />
-									)}
-									{report.totalObservations > 0 ? (
-										<span>
-											{t("quotas.value.sampleCount", {
-												count: report.totalObservations,
-											})}
-										</span>
-									) : null}
-								</div>
-							) : null}
 						</article>
 					);
 				})}
 			</div>
 
 			{activeReport ? (
-				<div className="space-y-6 pt-2">
-					<div className="flex flex-wrap items-center justify-between gap-3">
-						<div className="flex items-center gap-2">
-							<QuotaBrandMark
-								providerId={activeReport.providerId}
-								harnessId={activeReport.harnessId}
-							/>
-							<h3 className="text-[13.5px] font-semibold text-foreground">
-								{activeReport.displayName}
-							</h3>
-						</div>
-						<div className="flex flex-wrap items-center gap-4 text-[11.5px] text-muted-foreground tabular">
-							<span>
-								{t("quotas.value.actualTokens", {
-									tokens: formatTokens(activeReport.actualTokens),
-								})}
-							</span>
-							<span>
-								{t("quotas.value.actualRequests", {
-									count: formatCompact(activeReport.actualRequests),
-								})}
-							</span>
-							<span>
-								{t("quotas.value.actualSessions", {
-									count: formatNumber(activeReport.actualSessions),
-								})}
-							</span>
-						</div>
-					</div>
-
-					<div className="space-y-2.5">
-						<h4 className="text-[12.5px] font-medium text-foreground">
-							{t("quotas.value.capacityTitle")}
-						</h4>
-						<WindowCapacityTable windows={activeReport.windows} />
-					</div>
-
-					<ProviderValueTrendChart
-						key={`${activeReport.providerId}:${activeReport.accountKey}`}
-						report={activeReport}
-						metric={chartMetric}
-						onMetricChange={setChartMetric}
-					/>
-				</div>
+				<ProviderValueDetail
+					key={`${activeReport.providerId}:${activeReport.accountKey}`}
+					report={activeReport}
+				/>
 			) : null}
 		</section>
 	);

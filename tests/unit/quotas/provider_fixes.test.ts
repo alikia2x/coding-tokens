@@ -264,6 +264,19 @@ describe("Quota Provider CodexBar Parity & Live Fixes", () => {
 		expect(snap.windows.map((w) => w.windowMinutes)).toEqual([
 			300, 10_080, 300, 10_080,
 		]);
+		expect(snap.windows.map((w) => w.poolKey)).toEqual([
+			"gemini",
+			"gemini",
+			"3p",
+			"3p",
+		]);
+		expect(snap.windows.map((w) => w.poolLabel)).toEqual([
+			"Gemini",
+			"Gemini",
+			"Claude/GPT",
+			"Claude/GPT",
+		]);
+		expect(snap.windows.every((w) => w.isSubWindow === false)).toBe(true);
 		expect(snap.windows[0]?.isPrimary).toBe(true);
 		expect(snap.windows[0]?.usedPercent).toBe(30);
 		expect(snap.windows[2]?.usedPercent).toBe(5);

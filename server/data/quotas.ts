@@ -10,6 +10,8 @@ import {
 	type QuotaProviderSettingEntry,
 	type QuotaProviderSnapshot,
 	type QuotaStatusPayload,
+	type QuotaValueCycleSessionsPayload,
+	type QuotaValueCyclesPayload,
 	type QuotaValuePayload,
 	type StoreStreamEvent,
 } from "@shared/types";
@@ -36,7 +38,11 @@ import {
 	readLatestQuotaSnapshots,
 	readQuotaHistory,
 } from "./quota-db";
-import { computeQuotaValuePayload } from "./quota-value";
+import {
+	computeQuotaValuePayload,
+	queryQuotaCycleSessions,
+	queryQuotaValueCycles,
+} from "./quota-value";
 
 const STALE_AFTER_MS = 15 * 60_000;
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
@@ -808,5 +814,40 @@ export class QuotaService {
 			historyDays: options.historyDays,
 			nowMs: this.nowFn(),
 		});
+	}
+
+	valueCycles(
+		options: {
+			providerId?: QuotaProviderId;
+			providerIds?: readonly QuotaProviderId[];
+			accountKey?: string;
+			pool?: string;
+			windowType?: string;
+			model?: string;
+			cleanOnly?: boolean;
+			historyDays?: number;
+			limit?: number;
+			offset?: number;
+		} = {},
+	): QuotaValueCyclesPayload {
+		this.hydrateFromDb();
+		const db = this.getDb();
+		const configs = this.getPublicConfigs();
+		const snapshots = Array.from(this.snapshots.values());
+		return queryQuotaValueCycles(db, snapshots, configs, {
+			...options,
+			nowMs: this.nowFn(),
+		});
+	}
+
+	valueCycleSessions(options: {
+		providerId: QuotaProviderId;
+		poolKey?: string | null;
+		startMs: number;
+		endMs: number;
+		model?: string | null;
+	}): QuotaValueCycleSessionsPayload {
+		const db = this.getDb();
+		return queryQuotaCycleSessions(db, options);
 	}
 }

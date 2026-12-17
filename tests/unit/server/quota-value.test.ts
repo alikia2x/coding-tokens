@@ -12,6 +12,8 @@ import {
 	computeQuotaValuePayload,
 	QUOTA_VALUE_LOGIC_VERSION,
 	QUOTA_VALUE_LOGIC_VERSION_KEY,
+	queryQuotaCycleSessions,
+	queryQuotaValueCycles,
 } from "../../../server/data/quota-value";
 import {
 	openSqliteDatabase,
@@ -457,7 +459,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				const version = migrated
 					.query<{ user_version: number }, []>("PRAGMA user_version")
 					.get()?.user_version;
-				expect(version).toBe(13);
+				expect(version).toBe(14);
 
 				const cols = new Set(
 					migrated
@@ -468,6 +470,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 						.map((r) => r.name),
 				);
 				expect(cols.has("dominant_model")).toBe(true);
+				expect(cols.has("models_json")).toBe(true);
 
 				const obsCount = migrated
 					.query<{ c: number }, []>(
@@ -535,7 +538,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				const version = migrated
 					.query<{ user_version: number }, []>("PRAGMA user_version")
 					.get()?.user_version;
-				expect(version).toBe(13);
+				expect(version).toBe(14);
 
 				const cols = new Set(
 					migrated
@@ -546,6 +549,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 						.map((r) => r.name),
 				);
 				expect(cols.has("dominant_model")).toBe(true);
+				expect(cols.has("models_json")).toBe(true);
 
 				const obsCount = migrated
 					.query<{ c: number }, []>(
@@ -758,6 +762,412 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 			expect(() =>
 				computeQuotaValuePayload(closedDb, [], [], { nowMs }),
 			).toThrow();
+		} finally {
+			rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	test("persists models_json and queries cycles and cycle sessions joined with session_catalog", () => {
+		const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ct-qv-cycles-"));
+		try {
+			const dbPath = path.join(tmpDir, "cycles.sqlite");
+			const db = openStoreDatabase(dbPath);
+			try {
+				const nowMs = Date.UTC(2026, 9, 10, 12, 0, 0);
+				const cycleStart = nowMs - 6 * HOUR_MS;
+				const resetsAt = cycleStart + 5 * HOUR_MS;
+
+				db.query(
+					`INSERT INTO session_catalog (harness, session_id, title, cwd, started_at, is_subagent, is_review, has_transcript)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				).run(
+					"codex",
+					"sess-alpha",
+					"Implement Ridge solver",
+					"/repo/coding-tokens",
+					cycleStart,
+					0,
+					0,
+					1,
+				);
+
+				const insertUsage = db.prepare(
+					`INSERT INTO usage_records (harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				);
+				insertUsage.run(
+					"codex",
+					"sess-alpha",
+					"m1",
+					"GPT-6.1 Sol",
+					cycleStart + 30 * 60_000,
+					400_000,
+					100_000,
+					8,
+				);
+				insertUsage.run(
+					"codex",
+					"sess-beta",
+					"m2",
+					"GPT-6.3 Astra",
+					cycleStart + 90 * 60_000,
+					300_000,
+					50_000,
+					4,
+				);
+
+				const snap0: QuotaProviderSnapshot = {
+					providerId: "codex",
+					accountKey: "acct-1",
+					displayName: "Codex",
+					harnessId: "codex",
+					credentialStatus: "valid",
+					fetchStatus: "ok",
+					authSource: "credential_file",
+					planName: "plus",
+					accountLabel: null,
+					windows: [
+						{
+							id: "primary",
+							label: "5-hour session",
+							poolKey: "default",
+							poolLabel: "Codex",
+							isSubWindow: false,
+							usedPercent: 0,
+							remainingPercent: 100,
+							windowMinutes: 300,
+							resetsAt,
+							resetDescription: null,
+							usedAmount: null,
+							limitAmount: null,
+							unit: null,
+							isPrimary: true,
+							paceExpectedPercent: null,
+						},
+					],
+					extraUsage: null,
+					resetCreditsCount: null,
+					errorCode: null,
+					errorMessage: null,
+					fetchedAt: cycleStart + 5 * 60_000,
+					lastValidAt: cycleStart + 5 * 60_000,
+					stale: false,
+				};
+				const win0 = snap0.windows[0];
+				if (!win0) throw new Error("Expected window");
+				const snap1: QuotaProviderSnapshot = {
+					...snap0,
+					windows: [{ ...win0, usedPercent: 60, remainingPercent: 40 }],
+					fetchedAt: cycleStart + 2 * HOUR_MS,
+					lastValidAt: cycleStart + 2 * HOUR_MS,
+				};
+				insertQuotaSnapshots(db, [snap0, snap1]);
+
+				const cycles = queryQuotaValueCycles(db, [snap1], [], {
+					providerId: "codex",
+					pool: "default",
+					windowType: "five_hour",
+					model: "GPT-6.3 Astra",
+					nowMs,
+				});
+				expect(cycles.total).toBe(1);
+				expect(cycles.cycles[0]?.models).toHaveLength(2);
+				expect(cycles.cycles[0]?.isClean).toBe(true);
+
+				// Prune snapshots; persisted models_json must still allow cycle queries!
+				pruneQuotaSnapshots(db, nowMs + HOUR_MS);
+				const cyclesAfterPrune = queryQuotaValueCycles(db, [snap1], [], {
+					providerId: "codex",
+					nowMs,
+				});
+				expect(cyclesAfterPrune.total).toBe(1);
+				expect(cyclesAfterPrune.cycles[0]?.models[0]?.model).toBe(
+					"GPT-6.1 Sol",
+				);
+
+				const c0 = cyclesAfterPrune.cycles[0];
+				if (!c0) throw new Error("Expected cycle");
+				const sessPayload = queryQuotaCycleSessions(db, {
+					providerId: "codex",
+					poolKey: c0.poolKey,
+					startMs: c0.cycleStartMs,
+					endMs: c0.cycleEndMs,
+				});
+				expect(sessPayload.sessions).toHaveLength(2);
+				expect(sessPayload.sessions[0]?.sessionId).toBe("sess-alpha");
+				expect(sessPayload.sessions[0]?.title).toBe("Implement Ridge solver");
+				expect(sessPayload.sessions[0]?.hasTranscript).toBe(true);
+				expect(sessPayload.sessions[0]?.projectName).toBe("coding-tokens");
+				expect(sessPayload.sessions[1]?.sessionId).toBe("sess-beta");
+				expect(sessPayload.sessions[1]?.title).toBe("Untitled session");
+			} finally {
+				db.close();
+			}
+		} finally {
+			rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	test("supports accountKey filtering, multi-provider providerIds without 500 truncation, explicit disabled providerId, and trimmed session models", () => {
+		const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ct-qv-filters-"));
+		try {
+			const dbPath = path.join(tmpDir, "filters.sqlite");
+			const db = openStoreDatabase(dbPath);
+			try {
+				const nowMs = Date.UTC(2026, 9, 20, 12, 0, 0);
+				const cycleStart = nowMs - 4 * HOUR_MS;
+				const resetsAt = cycleStart + 5 * HOUR_MS;
+
+				const insertUsage = db.prepare(
+					`INSERT INTO usage_records (harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				);
+				insertUsage.run(
+					"codex",
+					"sess-trim",
+					"m1",
+					"  GPT-6.1 Sol  ",
+					cycleStart + 30 * 60_000,
+					200_000,
+					50_000,
+					5,
+				);
+				insertUsage.run(
+					"antigravity",
+					"sess-ag",
+					"m2",
+					"Gemini 4 Hydrogen",
+					cycleStart + 45 * 60_000,
+					200_000,
+					50_000,
+					10,
+				);
+
+				const makeSnap = (
+					providerId: "codex" | "antigravity" | "claude",
+					harnessId: "codex" | "antigravity" | "claude",
+					accountKey: string,
+					windowId: string,
+					fetchedAt: number,
+					usedPercent: number,
+					winReset = resetsAt,
+				): QuotaProviderSnapshot => ({
+					providerId,
+					accountKey,
+					displayName: providerId,
+					harnessId,
+					credentialStatus: "valid",
+					fetchStatus: "ok",
+					authSource: "credential_file",
+					planName: null,
+					accountLabel: null,
+					windows: [
+						{
+							id: windowId,
+							label: windowId,
+							usedPercent,
+							remainingPercent: 100 - usedPercent,
+							windowMinutes: 300,
+							resetsAt: winReset,
+							resetDescription: null,
+							usedAmount: null,
+							limitAmount: null,
+							unit: null,
+							isPrimary: true,
+							paceExpectedPercent: null,
+						},
+					],
+					extraUsage: null,
+					resetCreditsCount: null,
+					errorCode: null,
+					errorMessage: null,
+					fetchedAt,
+					lastValidAt: fetchedAt,
+					stale: false,
+				});
+
+				const codexAcct1Start = makeSnap(
+					"codex",
+					"codex",
+					"acct-1",
+					"primary",
+					cycleStart + 5 * 60_000,
+					0,
+				);
+				const codexAcct1End = makeSnap(
+					"codex",
+					"codex",
+					"acct-1",
+					"primary",
+					cycleStart + 2 * HOUR_MS,
+					50,
+				);
+				const codexAcct2Start = makeSnap(
+					"codex",
+					"codex",
+					"acct-2",
+					"primary",
+					cycleStart + 5 * 60_000,
+					0,
+				);
+				const codexAcct2End = makeSnap(
+					"codex",
+					"codex",
+					"acct-2",
+					"primary",
+					cycleStart + 2 * HOUR_MS,
+					25,
+				);
+				const agStart = makeSnap(
+					"antigravity",
+					"antigravity",
+					"ag-1",
+					"antigravity-quota-summary-gemini-5h",
+					cycleStart + 5 * 60_000,
+					0,
+				);
+				const agEnd = makeSnap(
+					"antigravity",
+					"antigravity",
+					"ag-1",
+					"antigravity-quota-summary-gemini-5h",
+					cycleStart + 2 * HOUR_MS,
+					20,
+				);
+
+				insertQuotaSnapshots(db, [
+					codexAcct1Start,
+					codexAcct1End,
+					codexAcct2Start,
+					codexAcct2End,
+					agStart,
+					agEnd,
+				]);
+
+				// Ensure quota_capacity_observations table exists before seeding >500 claude observations.
+				const claudeSnap = makeSnap(
+					"claude",
+					"claude",
+					"default",
+					"five_hour",
+					nowMs,
+					10,
+				);
+				computeQuotaValuePayload(
+					db,
+					[codexAcct1End, codexAcct2End, agEnd],
+					[],
+					{ nowMs },
+				);
+				db.query(
+					"INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+				).run(QUOTA_VALUE_LOGIC_VERSION_KEY, String(QUOTA_VALUE_LOGIC_VERSION));
+
+				const insertObs = db.prepare(
+					`INSERT INTO quota_capacity_observations (
+						provider_id, account_key, window_id, resets_at_bucket, resets_at,
+						window_label, window_minutes, pool_key, cycle_start_ms, cycle_end_ms,
+						start_percent, end_percent, delta_percent, usage_usd, tokens, requests, sessions,
+						priced_record_ratio, dominant_model, models_json,
+						implied_capacity_usd, implied_capacity_tokens, implied_capacity_requests, implied_capacity_sessions, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				);
+				for (let i = 0; i < 520; i++) {
+					const endMs = nowMs - (i + 1) * 60_000;
+					const resetMs = endMs + 5 * HOUR_MS;
+					const bucket = Math.round(resetMs / 300_000) + i * 10;
+					insertObs.run(
+						"claude",
+						"default",
+						"five_hour",
+						bucket,
+						resetMs,
+						"5-hour",
+						300,
+						"default",
+						endMs - HOUR_MS,
+						endMs,
+						0,
+						20,
+						20,
+						10,
+						100_000,
+						5,
+						1,
+						1,
+						"Claude Sonnet 5.5",
+						"[]",
+						50,
+						500_000,
+						25,
+						5,
+						nowMs,
+					);
+				}
+
+				const allSnaps = [codexAcct1End, codexAcct2End, agEnd, claudeSnap];
+
+				// 1. accountKey filtering isolates acct-1 vs acct-2
+				const acct2Only = queryQuotaValueCycles(db, allSnaps, [], {
+					providerId: "codex",
+					accountKey: "acct-2",
+					nowMs,
+				});
+				expect(acct2Only.total).toBe(1);
+				expect(acct2Only.cycles[0]?.accountKey).toBe("acct-2");
+
+				// 2. providerIds filters before limit, avoiding 500-row claude truncation
+				const multiProvider = queryQuotaValueCycles(db, allSnaps, [], {
+					providerIds: ["codex", "antigravity"],
+					limit: 10,
+					nowMs,
+				});
+				expect(multiProvider.total).toBe(3);
+				expect(
+					multiProvider.cycles.every(
+						(c) => c.providerId === "codex" || c.providerId === "antigravity",
+					),
+				).toBe(true);
+
+				// 3. computeQuotaValuePayload honors explicit providerId even when config enabled=false
+				const disabledConfigs: QuotaProviderConfig[] = [
+					{
+						providerId: "codex",
+						enabled: false,
+						hasManualKey: false,
+						monthlyPriceUsd: null,
+					},
+				];
+				const disabledAll = computeQuotaValuePayload(
+					db,
+					[codexAcct1End],
+					disabledConfigs,
+					{ nowMs },
+				);
+				expect(disabledAll.providers).toHaveLength(0);
+
+				const explicitDisabled = computeQuotaValuePayload(
+					db,
+					[codexAcct1End],
+					disabledConfigs,
+					{ providerId: "codex", nowMs },
+				);
+				expect(explicitDisabled.providers).toHaveLength(1);
+				expect(explicitDisabled.providers[0]?.providerId).toBe("codex");
+
+				// 4. queryQuotaCycleSessions trims row.model cleanly
+				const sessTrimmed = queryQuotaCycleSessions(db, {
+					providerId: "codex",
+					poolKey: "default",
+					startMs: cycleStart,
+					endMs: cycleStart + 2 * HOUR_MS,
+					model: "GPT-6.1 Sol",
+				});
+				expect(sessTrimmed.sessions).toHaveLength(1);
+				expect(sessTrimmed.sessions[0]?.models[0]?.model).toBe("GPT-6.1 Sol");
+			} finally {
+				db.close();
+			}
 		} finally {
 			rmSync(tmpDir, { recursive: true, force: true });
 		}

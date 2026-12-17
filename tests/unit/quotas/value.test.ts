@@ -7,10 +7,13 @@ import type { QuotaHistorySeries, QuotaWindow } from "@shared/types";
 import {
 	buildProviderValueReport,
 	buildValueHistory,
+	classifyWindowPool,
 	computeImpliedMonthlyUsd,
 	computeMetricDistribution,
 	extractWindowObservations,
+	isoWeekStartMs,
 	mergeCapacityObservations,
+	solveNonNegativeRidge,
 	type UsageCorrelationRecord,
 } from "../../../src/quotas/value";
 
@@ -464,7 +467,7 @@ describe("quota capacity and multiplier estimation", () => {
 		expect(report.history[0]?.impliedPlanMultiplier).toBeNull();
 	});
 
-	test("filters <10% deltas and unpriced-heavy cycles while handling zero-slide anchors and micro-jitter", () => {
+	test("filters <5% deltas and unpriced-heavy cycles while handling zero-slide anchors and micro-jitter", () => {
 		const t0 = Date.UTC(2026, 5, 1, 0, 0, 0);
 		const cycle1Start = t0 + 2 * HOUR_MS;
 		const cycle1Reset = cycle1Start + 5 * HOUR_MS;
@@ -506,11 +509,11 @@ describe("quota capacity and multiplier estimation", () => {
 					resetsAt: cycle1Reset,
 					planName: "plus",
 				},
-				// Cycle 2: small 8% delta (< 10%) -> should be ignored
+				// Cycle 2: small 3% delta (< 5%) -> should be ignored
 				{
 					capturedAt: cycle2Start + 30 * 60_000,
 					windowId: "primary",
-					usedPercent: 8,
+					usedPercent: 3,
 					resetsAt: cycle2Reset,
 					planName: "plus",
 				},
@@ -648,159 +651,119 @@ describe("quota capacity and multiplier estimation", () => {
 		expect(jitterObs[0]?.impliedCapacityUsd).toBeCloseTo(130, 4);
 	});
 
-	test("uses weighted log-MAD to drop low remote-usage junk while keeping full cycles even for n < 4", () => {
+	test("retains zero-usage independent pools and filters saturated >=99% or low-spend <=0.1 cycles cleanly", () => {
 		const t0 = Date.UTC(2026, 5, 1, 0, 0, 0);
 		const makeObs = (
 			idx: number,
 			deltaPercent: number,
 			impliedCap: number,
+			endPercent = deltaPercent,
 		) => ({
-			windowId: "secondary",
-			windowLabel: "Weekly",
+			windowId: "antigravity-quota-summary-gemini-weekly",
+			windowLabel: "Gemini weekly",
 			windowMinutes: 10_080,
-			poolKey: "default",
+			poolKey: "gemini",
+			poolLabel: "Gemini",
+			isSubWindow: false,
 			cycleStartMs: t0 + idx * 7 * DAY_MS,
 			cycleEndMs: t0 + idx * 7 * DAY_MS + 2 * DAY_MS,
 			resetsAt: t0 + (idx + 1) * 7 * DAY_MS,
 			startPercent: 0,
-			endPercent: deltaPercent,
+			endPercent,
 			deltaPercent,
 			usageUsd: impliedCap * (deltaPercent / 100),
 			tokens: 1_000_000,
 			requests: 100,
 			sessions: 2,
 			pricedRecordRatio: 1,
+			dominantModel: "Gemini 4 Hydrogen",
 			impliedCapacityUsd: impliedCap,
-			impliedCapacityTokens: 1_000_000,
-			impliedCapacityRequests: 100,
-			impliedCapacitySessions: 2,
+			impliedCapacityTokens: 1_000_000 * (100 / deltaPercent),
+			impliedCapacityRequests: 100 * (100 / deltaPercent),
+			impliedCapacitySessions: 2 * (100 / deltaPercent),
 		});
 
-		// Low junk ($1.50, $2.40, $12) must be rejected while keeping clean $104.73 cycle
-		const manyReport = buildProviderValueReport({
-			providerId: "codex",
-			accountKey: "acc",
-			displayName: "Codex",
-			harnessId: "codex",
-			planName: "plus",
-			userMonthlyPriceUsd: null,
-			currentWindows: [],
-			observations: [
-				makeObs(0, 12, 1.5),
-				makeObs(1, 15, 2.4),
-				makeObs(2, 12, 12),
-				makeObs(3, 60, 50),
-				makeObs(4, 70, 55),
-				makeObs(5, 80, 52),
-				makeObs(6, 71, 104.73),
-			],
-			actualPeriodDays: 30,
-			actualUsageUsd: 100,
-			actualTokens: 5_000_000,
-			actualRequests: 500,
-			actualSessions: 10,
-		});
-		const weeklyCap = manyReport.windows[0]?.estimatedCapacityUsd ?? 0;
-		expect(weeklyCap).toBeGreaterThan(55);
-		expect(weeklyCap).toBeLessThan(75);
+		const currentWindows: QuotaWindow[] = [
+			{
+				id: "antigravity-quota-summary-gemini-weekly",
+				label: "Gemini weekly",
+				poolKey: "gemini",
+				poolLabel: "Gemini",
+				isSubWindow: false,
+				usedPercent: 25,
+				remainingPercent: 75,
+				windowMinutes: 10_080,
+				resetsAt: t0 + 7 * DAY_MS,
+				resetDescription: null,
+				usedAmount: null,
+				limitAmount: null,
+				unit: null,
+				isPrimary: true,
+				paceExpectedPercent: null,
+			},
+			{
+				id: "antigravity-quota-summary-3p-weekly",
+				label: "Claude/GPT weekly",
+				poolKey: "3p",
+				poolLabel: "Claude/GPT",
+				isSubWindow: false,
+				usedPercent: 0,
+				remainingPercent: 100,
+				windowMinutes: 10_080,
+				resetsAt: t0 + 7 * DAY_MS,
+				resetDescription: null,
+				usedAmount: null,
+				limitAmount: null,
+				unit: null,
+				isPrimary: false,
+				paceExpectedPercent: null,
+			},
+		];
 
-		// n = 3 outlier rejection (e.g. $505 spike alongside $71 and $100)
-		const smallNReport = buildProviderValueReport({
-			providerId: "opencode-go",
+		const report = buildProviderValueReport({
+			providerId: "antigravity",
 			accountKey: "default",
-			displayName: "OpenCode Go",
-			harnessId: "opencode",
-			planName: "Go",
-			userMonthlyPriceUsd: null,
-			currentWindows: [],
+			displayName: "Antigravity",
+			harnessId: "antigravity",
+			planName: "pro",
+			userMonthlyPriceUsd: 20,
+			currentWindows,
 			observations: [
-				{ ...makeObs(0, 44, 71), windowId: "monthly", windowMinutes: 43_200 },
-				{ ...makeObs(1, 24, 100), windowId: "monthly", windowMinutes: 43_200 },
-				{ ...makeObs(2, 10, 505), windowId: "monthly", windowMinutes: 43_200 },
+				// Low spend <= $0.10 and saturated endPercent >= 99 must be excluded from clean sample set
+				makeObs(0, 5, 1.5, 5), // usageUsd = 0.075 <= 0.1 -> excluded
+				makeObs(1, 100, 10, 100), // endPercent >= 99 -> excluded
+				makeObs(2, 50, 100, 50), // clean ($50 / 50% = $100)
+				makeObs(3, 60, 120, 60), // clean ($72 / 60% = $120)
 			],
 			actualPeriodDays: 30,
-			actualUsageUsd: 50,
-			actualTokens: 1_000_000,
-			actualRequests: 100,
-			actualSessions: 5,
+			actualUsageUsd: 122,
+			actualTokens: 2_000_000,
+			actualRequests: 200,
+			actualSessions: 4,
 		});
-		// Recency weighting gives the newer cycle (t0 + 7d, $100, 24%) slightly more weight than t0 ($71, 44%)
-		const decay = 0.5 ** (7 / 21);
-		expect(smallNReport.estimatedMonthlyCapacityUsd).toBeCloseTo(
-			(71 * 0.44 * decay + 100 * 0.24) / (0.44 * decay + 0.24),
-			2,
+
+		const threeP = report.windows.find(
+			(w) => w.windowId === "antigravity-quota-summary-3p-weekly",
 		);
+		expect(threeP).toBeDefined();
+		expect(threeP?.poolKey).toBe("3p");
+		expect(threeP?.hasUsageData).toBe(false);
+		expect(threeP?.sampleCount).toBe(0);
+		expect(threeP?.estimatedCapacityUsd).toBe(0);
 
-		// n = 2 equal-weight [100, 500] at equal recency must treat both symmetrically via weighted median
-		// instead of dropping $100 and keeping the $500 spike.
-		const equalTwoReport = buildProviderValueReport({
-			providerId: "opencode-go",
-			accountKey: "default",
-			displayName: "OpenCode Go",
-			harnessId: "opencode",
-			planName: "Go",
-			userMonthlyPriceUsd: null,
-			currentWindows: [],
-			observations: [
-				{ ...makeObs(0, 50, 100), windowId: "monthly", windowMinutes: 43_200 },
-				{
-					...makeObs(0, 50, 500),
-					resetsAt: t0 + 14 * DAY_MS,
-					windowId: "monthly",
-					windowMinutes: 43_200,
-				},
-			],
-			actualPeriodDays: 30,
-			actualUsageUsd: 50,
-			actualTokens: 1_000_000,
-			actualRequests: 100,
-			actualSessions: 5,
-		});
-		expect(equalTwoReport.estimatedMonthlyCapacityUsd).toBeCloseTo(
-			Math.sqrt(100 * 500),
-			4,
+		const gemini = report.windows.find(
+			(w) => w.windowId === "antigravity-quota-summary-gemini-weekly",
 		);
-
-		// Unequal-weight n = 2 still drops minor-weight outlier in either direction.
-		const highWeightBase = buildProviderValueReport({
-			providerId: "opencode-go",
-			accountKey: "default",
-			displayName: "OpenCode Go",
-			harnessId: "opencode",
-			planName: "Go",
-			userMonthlyPriceUsd: null,
-			currentWindows: [],
-			observations: [
-				{ ...makeObs(0, 80, 100), windowId: "monthly", windowMinutes: 43_200 },
-				{ ...makeObs(1, 20, 500), windowId: "monthly", windowMinutes: 43_200 },
-			],
-			actualPeriodDays: 30,
-			actualUsageUsd: 50,
-			actualTokens: 1_000_000,
-			actualRequests: 100,
-			actualSessions: 5,
-		});
-		expect(highWeightBase.estimatedMonthlyCapacityUsd).toBeCloseTo(100, 4);
-
-		const lowOutlierDropped = buildProviderValueReport({
-			providerId: "opencode-go",
-			accountKey: "default",
-			displayName: "OpenCode Go",
-			harnessId: "opencode",
-			planName: "Go",
-			userMonthlyPriceUsd: null,
-			currentWindows: [],
-			observations: [
-				{ ...makeObs(0, 20, 10), windowId: "monthly", windowMinutes: 43_200 },
-				{ ...makeObs(1, 80, 100), windowId: "monthly", windowMinutes: 43_200 },
-			],
-			actualPeriodDays: 30,
-			actualUsageUsd: 50,
-			actualTokens: 1_000_000,
-			actualRequests: 100,
-			actualSessions: 5,
-		});
-		expect(lowOutlierDropped.estimatedMonthlyCapacityUsd).toBeCloseTo(100, 4);
+		expect(gemini?.hasUsageData).toBe(true);
+		expect(gemini?.sampleCount).toBe(2);
+		expect(gemini?.totalSampleCount).toBe(4);
+		// Exact OLS/Ridge solution for 2 observations of same model: (50*0.5 + 72*0.6)/(50^2+72^2)
+		const expectedCap = (50 ** 2 + 72 ** 2) / (50 * 0.5 + 72 * 0.6);
+		expect(gemini?.estimatedCapacityUsd).toBeCloseTo(expectedCap, 2);
+		expect(report.pools).toHaveLength(2);
+		expect(report.pools?.find((p) => p.poolKey === "3p")?.hasUsageData).toBe(
+			false,
+		);
 	});
 
 	test("uses explicit unit=USD limitAmount from currentWindows even with zero cycle observations", () => {
@@ -951,7 +914,7 @@ describe("quota capacity and multiplier estimation", () => {
 		expect(obs[0]?.impliedCapacityUsd).toBeCloseTo(100, 4);
 	});
 
-	test("aggregates daily, weekly, and monthly history by calendar bucket while keeping five_hour per-cycle", () => {
+	test("aggregates all cadences including five_hour by ISO calendar week without raw cycle spikes", () => {
 		const w1Mon = Date.UTC(2026, 9, 5, 0, 0, 0); // 2026-10-05 (Monday)
 		const w2Mon = Date.UTC(2026, 9, 12, 0, 0, 0); // 2026-10-12 (Monday)
 		const makeWeekly = (
@@ -991,7 +954,7 @@ describe("quota capacity and multiplier estimation", () => {
 				makeWeekly(w1Mon + 1 * DAY_MS + 13 * HOUR_MS, 15, 6.87, "GPT-6.1 Sol"),
 				// Separate ISO week (W42)
 				makeWeekly(w2Mon + 2 * DAY_MS, 50, 25, "GPT-6.1 Sol"),
-				// Two 5-hour cycles on the same day must stay per-cycle
+				// Two 5-hour cycles in the same ISO week (W41) aggregate to 1 weekly bucket
 				{
 					...makeWeekly(w1Mon + 10 * HOUR_MS, 40, 8, "GPT-6 Sol"),
 					windowId: "primary",
@@ -999,12 +962,17 @@ describe("quota capacity and multiplier estimation", () => {
 					windowMinutes: 300,
 				},
 				{
-					...makeWeekly(w1Mon + 16 * HOUR_MS, 60, 12, "GPT-6.1 Sol"),
+					...makeWeekly(
+						w1Mon + 2 * DAY_MS + 16 * HOUR_MS,
+						60,
+						12,
+						"GPT-6.1 Sol",
+					),
 					windowId: "primary",
 					windowLabel: "5-hour session",
 					windowMinutes: 300,
 				},
-				// Two daily cycles on the same UTC day collapse into 1 day bucket
+				// Two daily cycles in the same ISO week (W41) aggregate to 1 weekly bucket
 				{
 					...makeWeekly(w1Mon + 8 * HOUR_MS, 20, 4, "GPT-6 Sol"),
 					windowId: "daily",
@@ -1012,28 +980,15 @@ describe("quota capacity and multiplier estimation", () => {
 					windowMinutes: 1_440,
 				},
 				{
-					...makeWeekly(w1Mon + 18 * HOUR_MS, 30, 9, "GPT-6.3 Astra"),
+					...makeWeekly(
+						w1Mon + 3 * DAY_MS + 18 * HOUR_MS,
+						30,
+						9,
+						"GPT-6.3 Astra",
+					),
 					windowId: "daily",
 					windowLabel: "Daily",
 					windowMinutes: 1_440,
-				},
-				// Two monthly cycles in October collapse into 1 month bucket
-				{
-					...makeWeekly(Date.UTC(2026, 9, 3, 12, 0, 0), 40, 20, "GPT-6 Sol"),
-					windowId: "monthly",
-					windowLabel: "Monthly",
-					windowMinutes: 43_200,
-				},
-				{
-					...makeWeekly(
-						Date.UTC(2026, 9, 20, 12, 0, 0),
-						60,
-						40,
-						"GPT-6.3 Astra",
-					),
-					windowId: "monthly",
-					windowLabel: "Monthly",
-					windowMinutes: 43_200,
 				},
 			],
 		});
@@ -1050,67 +1005,336 @@ describe("quota capacity and multiplier estimation", () => {
 		expect(weeklyPts[1]?.timestamp).toBe(w2Mon);
 
 		const fiveHourPts = history.filter((pt) => pt.windowId === "primary");
-		expect(fiveHourPts).toHaveLength(2);
+		expect(fiveHourPts).toHaveLength(1);
+		expect(fiveHourPts[0]?.timestamp).toBe(w1Mon);
+		expect(fiveHourPts[0]?.impliedCapacityUsd).toBeCloseTo(20, 4);
+		expect(fiveHourPts[0]?.sampleCount).toBe(2);
 
 		const dailyPts = history.filter((pt) => pt.windowId === "daily");
 		expect(dailyPts).toHaveLength(1);
 		expect(dailyPts[0]?.timestamp).toBe(w1Mon);
 		expect(dailyPts[0]?.impliedCapacityUsd).toBeCloseTo(13 / 0.5, 4);
 		expect(dailyPts[0]?.dominantModel).toBe("GPT-6.3 Astra");
-
-		const monthlyPts = history.filter((pt) => pt.windowId === "monthly");
-		expect(monthlyPts).toHaveLength(1);
-		expect(monthlyPts[0]?.timestamp).toBe(Date.UTC(2026, 9, 1, 0, 0, 0));
-		expect(monthlyPts[0]?.impliedCapacityUsd).toBeCloseTo(60, 4);
-		expect(monthlyPts[0]?.dominantModel).toBe("GPT-6.3 Astra");
 	});
 
-	test("anchors on >=2x recent substantial regime shifts and computes honest contemporaneous utilization", () => {
+	test("solves per-model capacities via non-negative Ridge, computes pure-cycle IQR, 30d mix effective capacity, and weekly normalized index", () => {
+		const t0 = Date.UTC(2026, 9, 5, 10, 0, 0); // Monday ISO week 41
+		const makeMixedCycle = (
+			dayOffset: number,
+			usdA: number,
+			usdB: number,
+			capA = 100,
+			capB = 20,
+			tailUsd = 0,
+		) => {
+			// Exact linear model: delta = 100 * (usdA/capA + usdB/capB + tailUsd/50)
+			const deltaPercent = 100 * (usdA / capA + usdB / capB + tailUsd / 50);
+			const usageUsd = usdA + usdB + tailUsd;
+			const tokensA = usdA * 100_000;
+			const tokensB = usdB * 100_000;
+			const tailTok = tailUsd * 100_000;
+			const totalTokens = tokensA + tokensB + tailTok;
+			const models = [];
+			if (usdA > 0) {
+				models.push({
+					model: "Model-A",
+					usageUsd: usdA,
+					tokens: tokensA,
+					requests: Math.max(1, Math.round(usdA * 2)),
+				});
+			}
+			if (usdB > 0) {
+				models.push({
+					model: "Model-B",
+					usageUsd: usdB,
+					tokens: tokensB,
+					requests: Math.max(1, Math.round(usdB * 2)),
+				});
+			}
+			if (tailUsd > 0) {
+				models.push({
+					model: "Tail-Model",
+					usageUsd: tailUsd,
+					tokens: tailTok,
+					requests: 1,
+				});
+			}
+			return {
+				windowId: "secondary",
+				windowLabel: "Weekly",
+				windowMinutes: 10_080,
+				poolKey: "default",
+				cycleStartMs: t0 + dayOffset * DAY_MS,
+				cycleEndMs: t0 + dayOffset * DAY_MS + 6 * HOUR_MS,
+				resetsAt: t0 + (dayOffset + 7) * DAY_MS,
+				startPercent: 0,
+				endPercent: deltaPercent,
+				deltaPercent,
+				usageUsd,
+				tokens: totalTokens,
+				requests: models.reduce((s, m) => s + m.requests, 0),
+				sessions: 2,
+				pricedRecordRatio: 1,
+				dominantModel: usdA >= usdB ? "Model-A" : "Model-B",
+				models,
+				impliedCapacityUsd: usageUsd * (100 / deltaPercent),
+				impliedCapacityTokens: totalTokens * (100 / deltaPercent),
+				impliedCapacityRequests:
+					models.reduce((s, m) => s + m.requests, 0) * (100 / deltaPercent),
+				impliedCapacitySessions: 2 * (100 / deltaPercent),
+			};
+		};
+
+		// Direct check of deterministic non-negative Ridge solver
+		const wDirect = solveNonNegativeRidge(
+			[
+				[40, 4],
+				[20, 10],
+				[60, 2],
+				[10, 12],
+			],
+			[0.6, 0.7, 0.7, 0.7],
+			[0.02, 0.02],
+			1e-6,
+		);
+		expect(1 / (wDirect[0] ?? 1)).toBeCloseTo(100, 1);
+		expect(1 / (wDirect[1] ?? 1)).toBeCloseTo(20, 1);
+
+		const obs = [
+			makeMixedCycle(0, 40, 8), // W41: 80% mixed (83% token share < 90%)
+			makeMixedCycle(2, 20, 10), // W41: 70% mixed
+			makeMixedCycle(7, 60, 10), // W42: mixed (85.7% token share < 90%)
+			makeMixedCycle(9, 10, 12), // W42: 70% mixed
+			makeMixedCycle(14, 70, 0), // W43: pure Model-A (70%)
+			makeMixedCycle(16, 80, 0), // W43: pure Model-A (80%)
+			makeMixedCycle(21, 0, 14), // W44: pure Model-B (70%)
+			makeMixedCycle(23, 25, 5, 100, 20, 2), // W44: includes 1-cycle Tail-Model -> __OTHER__
+		];
+		const nowMs = t0 + 25 * DAY_MS;
+
+		// Current 30d mix: 50% USD on Model-A ($100 cap), 50% USD on Model-B ($20 cap)
+		// Effective capacity = 1 / (0.5/100 + 0.5/20) = 1 / 0.03 = $33.33/wk
+		const periodUsage: UsageCorrelationRecord[] = [
+			{
+				timestamp: nowMs - 2 * DAY_MS,
+				model: "Model-A",
+				sessionId: "s-mix-a",
+				costUsd: 50,
+				hasPrice: true,
+				tokens: 5_000_000,
+			},
+			{
+				timestamp: nowMs - 1 * DAY_MS,
+				model: "Model-B",
+				sessionId: "s-mix-b",
+				costUsd: 50,
+				hasPrice: true,
+				tokens: 5_000_000,
+			},
+		];
+
+		const report = buildProviderValueReport({
+			providerId: "codex",
+			accountKey: "acc",
+			displayName: "Codex",
+			harnessId: "codex",
+			planName: "plus",
+			userMonthlyPriceUsd: 20,
+			currentWindows: [],
+			observations: obs,
+			periodUsage,
+			actualPeriodDays: 30,
+			actualUsageUsd: 100,
+			actualTokens: 10_000_000,
+			actualRequests: 200,
+			actualSessions: 10,
+			nowMs,
+		});
+
+		const win = report.windows[0];
+		expect(win).toBeDefined();
+		expect(win?.diagnostics?.r2 ?? 0).toBeGreaterThan(0.95);
+		expect(win?.diagnostics?.cvRmsePercent ?? 99).toBeLessThan(5);
+
+		const modelA = win?.models?.find((m) => m.model === "Model-A");
+		const modelB = win?.models?.find((m) => m.model === "Model-B");
+		const other = win?.models?.find((m) => m.isOther);
+		expect(modelA?.estimatedCapacityUsd ?? 0).toBeCloseTo(100, 0);
+		expect(modelA?.pureSampleCount).toBe(2);
+		expect(modelA?.pureMedianUsd ?? 0).toBeCloseTo(100, 1);
+		expect(modelB?.estimatedCapacityUsd ?? 0).toBeCloseTo(20, 0);
+		expect(modelB?.pureSampleCount).toBe(1);
+		expect(modelB?.pureMedianUsd ?? 0).toBeCloseTo(20, 1);
+		expect(other?.model).toBe("__OTHER__");
+
+		expect(win?.effectiveCapacityUsd ?? 0).toBeCloseTo(33.33, 0);
+		const expectedMonthly = (win?.effectiveCapacityUsd ?? 0) * (30 / 7);
+		expect(report.estimatedMonthlyCapacityUsd ?? 0).toBeCloseTo(
+			expectedMonthly,
+			1,
+		);
+		// Consistent primary metrics with zero recency/regime overrides
+		expect(report.utilizationRatio ?? 0).toBeCloseTo(100 / expectedMonthly, 4);
+		expect(report.realizedMultiplier ?? 0).toBeCloseTo(100 / 20, 4);
+
+		// ISO week normalized capacity index stays ~1.0 across model-mix shifts
+		expect(report.weeklyNormalizedHistory).toHaveLength(4);
+		for (const pt of report.weeklyNormalizedHistory ?? []) {
+			expect(pt.weekStartMs).toBe(isoWeekStartMs(pt.weekStartMs));
+			expect(pt.normalizedCapacityIndex).toBeGreaterThan(0.85);
+			expect(pt.normalizedCapacityIndex).toBeLessThan(1.15);
+		}
+		expect((report.weeklyModelSeries ?? []).length).toBeGreaterThanOrEqual(4);
+	});
+
+	test("keeps primary metrics strictly consistent without regime overrides and classifies multi-pool legacy windows", () => {
+		expect(
+			classifyWindowPool("antigravity", "3p_weekly", "Claude/GPT").poolKey,
+		).toBe("3p");
+		expect(
+			classifyWindowPool("codex", "codex-spark", "Codex Spark").poolKey,
+		).toBe("codex-spark");
+		expect(
+			classifyWindowPool("claude", "seven_day_opus", "Weekly Opus").isSubWindow,
+		).toBe(true);
+		expect(
+			classifyWindowPool("gemini", "gemini_pro", "Gemini Pro").poolKey,
+		).toBe("pro");
+		expect(
+			classifyWindowPool("factory", "core_weekly", "Core weekly").poolKey,
+		).toBe("core");
+		expect(classifyWindowPool("copilot", "premium", "Premium").poolKey).toBe(
+			"premium",
+		);
+		expect(
+			classifyWindowPool("windsurf", "flow_credits", "Flow credits").poolKey,
+		).toBe("flow_credits");
+		expect(classifyWindowPool("zai", "mcp", "MCP tools").poolKey).toBe("mcp");
+
 		const t0 = Date.UTC(2026, 10, 12, 0, 0, 0);
 		const makeWeeklyObs = (
 			dayOffset: number,
 			deltaPercent: number,
 			capUsd: number,
 		) => ({
-			windowId: "antigravity-quota-summary-gemini-weekly",
-			windowLabel: "Gemini weekly",
+			windowId: "secondary",
+			windowLabel: "Weekly",
 			windowMinutes: 10_080,
-			poolKey: "gemini",
-			cycleStartMs: t0 + (dayOffset - 2) * DAY_MS,
-			cycleEndMs: t0 + dayOffset * DAY_MS,
-			resetsAt: t0 + (dayOffset + 3) * DAY_MS,
+			poolKey: "default",
+			cycleStartMs: t0 + dayOffset * DAY_MS,
+			cycleEndMs: t0 + dayOffset * DAY_MS + 2 * DAY_MS,
+			resetsAt: t0 + (dayOffset + 7) * DAY_MS,
 			startPercent: 0,
 			endPercent: deltaPercent,
 			deltaPercent,
 			usageUsd: capUsd * (deltaPercent / 100),
-			tokens: 10_000_000,
-			requests: 500,
-			sessions: 5,
+			tokens: 1_000_000,
+			requests: 100,
+			sessions: 2,
 			pricedRecordRatio: 1,
-			dominantModel: "Gemini 4 Neon",
+			dominantModel: "gpt-5",
 			impliedCapacityUsd: capUsd,
-			impliedCapacityTokens: 10_000_000 * (100 / deltaPercent),
-			impliedCapacityRequests: 500 * (100 / deltaPercent),
-			impliedCapacitySessions: 5 * (100 / deltaPercent),
+			impliedCapacityTokens: 1_000_000 * (100 / deltaPercent),
+			impliedCapacityRequests: 100 * (100 / deltaPercent),
+			impliedCapacitySessions: 2 * (100 / deltaPercent),
 		});
 
-		// Mirrors Antigravity: $90/wk -> $530/wk (7 cycles over 24d) -> $2,311/wk (44% delta)
-		const obs = [
-			makeWeeklyObs(0, 99, 87),
-			makeWeeklyObs(3, 78, 91),
-			makeWeeklyObs(5, 43, 530),
-			makeWeeklyObs(9, 46, 550),
-			makeWeeklyObs(11, 25, 533),
-			makeWeeklyObs(14, 32, 566),
-			makeWeeklyObs(18, 94, 510),
-			makeWeeklyObs(22, 99, 514),
-			makeWeeklyObs(29, 97, 539),
-			makeWeeklyObs(32, 44, 2311),
+		const report = buildProviderValueReport({
+			providerId: "codex",
+			accountKey: "acc",
+			displayName: "Codex",
+			harnessId: "codex",
+			planName: "plus",
+			userMonthlyPriceUsd: 20,
+			currentWindows: [],
+			observations: [
+				makeWeeklyObs(0, 50, 50),
+				makeWeeklyObs(7, 50, 50),
+				makeWeeklyObs(14, 50, 150),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 125,
+			actualTokens: 3_000_000,
+			actualRequests: 300,
+			actualSessions: 6,
+			nowMs: t0 + 20 * DAY_MS,
+		});
+
+		// No regime override to $150; capacity reflects the full clean sample set and matches utilizationRatio identically.
+		const cap = report.windows[0]?.estimatedCapacityUsd ?? 0;
+		expect(cap).toBeGreaterThan(75);
+		expect(cap).toBeLessThan(115);
+		const expectedMonthly = cap * (30 / 7);
+		expect(report.estimatedMonthlyCapacityUsd).toBeCloseTo(expectedMonthly, 2);
+		expect(report.utilizationRatio).toBeCloseTo(125 / expectedMonthly, 4);
+		expect(report.realizedMultiplier).toBeCloseTo(125 / 20, 4);
+	});
+
+	test("stabilizes collinear/sparse Ridge fits without null collapse or capacity explosion and keeps pure models bounded", () => {
+		const t0 = Date.UTC(2026, 10, 1, 0, 0, 0);
+		const makeMixedObs = (
+			dayOffset: number,
+			deltaPercent: number,
+			items: Array<{ model: string; usd: number; tokens: number }>,
+		) => {
+			const usageUsd = items.reduce((s, i) => s + i.usd, 0);
+			const totalTokens = items.reduce((s, i) => s + i.tokens, 0);
+			return {
+				windowId: "antigravity-quota-summary-gemini-weekly",
+				windowLabel: "Gemini weekly",
+				windowMinutes: 10_080,
+				poolKey: "gemini",
+				poolLabel: "Gemini",
+				isSubWindow: false,
+				cycleStartMs: t0 + dayOffset * DAY_MS,
+				cycleEndMs: t0 + dayOffset * DAY_MS + 2 * DAY_MS,
+				resetsAt: t0 + (dayOffset + 7) * DAY_MS,
+				startPercent: 0,
+				endPercent: deltaPercent,
+				deltaPercent,
+				usageUsd,
+				tokens: totalTokens,
+				requests: items.length * 10,
+				sessions: 2,
+				pricedRecordRatio: 1,
+				dominantModel: items[0]?.model ?? null,
+				models: items.map((i) => ({
+					model: i.model,
+					usageUsd: i.usd,
+					tokens: i.tokens,
+					requests: 10,
+				})),
+				impliedCapacityUsd: usageUsd * (100 / deltaPercent),
+				impliedCapacityTokens: totalTokens * (100 / deltaPercent),
+				impliedCapacityRequests: items.length * 10 * (100 / deltaPercent),
+				impliedCapacitySessions: 2 * (100 / deltaPercent),
+			};
+		};
+
+		// Mimics collinear/outlier weekly cycles where one sparse/high-spend model could otherwise
+		// explode or push co-occurring small models to w=0 (null).
+		const observations = [
+			makeMixedObs(0, 80, [
+				{ model: "Gemini 4 Hydrogen", usd: 240, tokens: 950_000 },
+				{ model: "Gemini 3.8 Flash", usd: 20, tokens: 50_000 },
+			]),
+			makeMixedObs(7, 90, [
+				{ model: "Gemini 4 Hydrogen", usd: 270, tokens: 950_000 },
+				{ model: "Gemini 3.8 Flash", usd: 30, tokens: 50_000 },
+			]),
+			makeMixedObs(14, 50, [
+				{ model: "Gemini 4 Hydrogen", usd: 200, tokens: 960_000 },
+				{ model: "Gemini 4 Neon", usd: 100, tokens: 40_000 },
+			]),
+			makeMixedObs(21, 60, [
+				{ model: "Gemini 4 Hydrogen", usd: 220, tokens: 700_000 },
+				{ model: "Gemini 4 Neon", usd: 120, tokens: 300_000 },
+			]),
+			makeMixedObs(28, 65, [
+				{ model: "Gemini 4 Hydrogen", usd: 250, tokens: 270_000 },
+				{ model: "Gemini 4 Neon", usd: 1150, tokens: 730_000 },
+			]),
 		];
-		const nowMs = t0 + 32 * DAY_MS;
-		const actual30d = obs
-			.filter((o) => o.cycleEndMs >= nowMs - 30 * DAY_MS)
-			.reduce((s, o) => s + o.usageUsd, 0);
 
 		const report = buildProviderValueReport({
 			providerId: "antigravity",
@@ -1120,47 +1344,333 @@ describe("quota capacity and multiplier estimation", () => {
 			planName: null,
 			userMonthlyPriceUsd: null,
 			currentWindows: [],
-			observations: obs,
+			observations,
 			actualPeriodDays: 30,
-			actualUsageUsd: actual30d,
-			actualTokens: 100_000_000,
-			actualRequests: 5000,
-			actualSessions: 50,
-			nowMs,
+			actualUsageUsd: 2600,
+			actualTokens: 5_000_000,
+			actualRequests: 100,
+			actualSessions: 10,
+			nowMs: t0 + 35 * DAY_MS,
 		});
 
-		// Anchors on $2,311/wk instead of discarding it as a 90d log-MAD outlier
-		expect(report.windows[0]?.estimatedCapacityUsd).toBeCloseTo(2311, 2);
-		expect(report.estimatedMonthlyCapacityUsd).toBeCloseTo(2311 * (30 / 7), 1);
-		// Contemporaneous capacity across the 9 cycles in 30d prevents fabricated >100% utilization
-		expect(report.utilizationRatio).not.toBeNull();
-		expect(report.utilizationRatio ?? 0).toBeGreaterThan(0.5);
-		expect(report.utilizationRatio ?? 0).toBeLessThan(0.65);
+		const win = report.windows[0];
+		expect(win).toBeDefined();
+		const priorCap = win?.diagnostics?.priorCapacityUsd ?? 0;
+		expect(priorCap).toBeGreaterThan(0);
 
-		// A single small-delta (<25%) 2x cycle must NOT hijack the baseline
-		const smallDeltaSpike = buildProviderValueReport({
+		for (const m of win?.models ?? []) {
+			// No model with cycles collapses to null / 0
+			expect(m.estimatedCapacityUsd).not.toBeNull();
+			expect(m.estimatedCapacityUsd ?? 0).toBeGreaterThan(0);
+			// No model explodes past 4x pool prior without pure-cycle proof
+			expect(m.estimatedCapacityUsd ?? 0).toBeLessThanOrEqual(priorCap * 3.5);
+			// Pure-cycle models stay bounded near their pure P25-P75 range
+			if (m.pureSampleCount >= 2 && m.pureP75Usd !== null) {
+				expect(m.estimatedCapacityUsd ?? 0).toBeLessThanOrEqual(
+					m.pureP75Usd * 1.1,
+				);
+			}
+		}
+	});
+
+	test("prevents double-counting overlapping pools while summing disjoint pools and fixes periodMixShare with unseen period models", () => {
+		const t0 = Date.UTC(2026, 6, 1, 0, 0, 0);
+		const makeMonthlyObs = (
+			windowId: string,
+			windowLabel: string,
+			poolKey: string,
+			capUsd: number,
+			model: string,
+		) => ({
+			windowId,
+			windowLabel,
+			windowMinutes: 43_200,
+			poolKey,
+			cycleStartMs: t0,
+			cycleEndMs: t0 + 5 * DAY_MS,
+			resetsAt: t0 + 30 * DAY_MS,
+			startPercent: 0,
+			endPercent: 50,
+			deltaPercent: 50,
+			usageUsd: capUsd * 0.5,
+			tokens: 1_000_000,
+			requests: 50,
+			sessions: 2,
+			pricedRecordRatio: 1,
+			dominantModel: model,
+			impliedCapacityUsd: capUsd,
+			impliedCapacityTokens: 2_000_000,
+			impliedCapacityRequests: 100,
+			impliedCapacitySessions: 4,
+		});
+
+		// Windsurf prompt_credits ($100) + flow_credits ($60) match the same underlying usage => min($100, $60) = $60
+		const windsurfReport = buildProviderValueReport({
+			providerId: "windsurf",
+			accountKey: "default",
+			displayName: "Windsurf",
+			harnessId: "windsurf",
+			planName: null,
+			userMonthlyPriceUsd: 15,
+			currentWindows: [],
+			observations: [
+				makeMonthlyObs(
+					"prompt_credits",
+					"Prompt credits",
+					"prompt_credits",
+					100,
+					"windsurf-swe",
+				),
+				makeMonthlyObs(
+					"flow_credits",
+					"Flow credits",
+					"flow_credits",
+					60,
+					"windsurf-swe",
+				),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 50,
+			actualTokens: 1_000_000,
+			actualRequests: 50,
+			actualSessions: 2,
+		});
+		expect(windsurfReport.estimatedMonthlyCapacityUsd).toBeCloseTo(60, 4);
+
+		// Factory standard ($150) + core ($90) + premium ($120) overlap => min = $90
+		const factoryReport = buildProviderValueReport({
+			providerId: "factory",
+			accountKey: "default",
+			displayName: "Factory",
+			harnessId: "factory",
+			planName: null,
+			userMonthlyPriceUsd: 20,
+			currentWindows: [],
+			observations: [
+				makeMonthlyObs("standard", "Standard", "standard", 150, "droid-1"),
+				makeMonthlyObs("core", "Core", "core", 90, "droid-1"),
+				makeMonthlyObs("premium", "Premium", "premium", 120, "droid-1"),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 40,
+			actualTokens: 1_000_000,
+			actualRequests: 50,
+			actualSessions: 2,
+		});
+		expect(factoryReport.estimatedMonthlyCapacityUsd).toBeCloseTo(90, 4);
+
+		// Copilot premium ($80) + chat ($200) overlap => min = $80
+		const copilotReport = buildProviderValueReport({
+			providerId: "copilot",
+			accountKey: "default",
+			displayName: "Copilot",
+			harnessId: "copilot",
+			planName: null,
+			userMonthlyPriceUsd: 10,
+			currentWindows: [],
+			observations: [
+				makeMonthlyObs("premium", "Premium", "premium", 80, "gpt-5"),
+				makeMonthlyObs("chat", "Chat", "chat", 200, "gpt-5"),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 30,
+			actualTokens: 1_000_000,
+			actualRequests: 50,
+			actualSessions: 2,
+		});
+		expect(copilotReport.estimatedMonthlyCapacityUsd).toBeCloseTo(80, 4);
+
+		// Gemini pro ($100) + flash ($50) + flash_lite ($20) are mutually disjoint => sum = $170
+		const geminiReport = buildProviderValueReport({
+			providerId: "gemini",
+			accountKey: "default",
+			displayName: "Gemini",
+			harnessId: "gemini",
+			planName: null,
+			userMonthlyPriceUsd: 20,
+			currentWindows: [],
+			observations: [
+				makeMonthlyObs("pro", "Gemini Pro", "pro", 100, "gemini-2.5-pro"),
+				makeMonthlyObs(
+					"flash",
+					"Gemini Flash",
+					"flash",
+					50,
+					"gemini-2.5-flash",
+				),
+				makeMonthlyObs(
+					"flash_lite",
+					"Gemini Flash Lite",
+					"flash_lite",
+					20,
+					"gemini-2.5-flash-lite",
+				),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 60,
+			actualTokens: 1_000_000,
+			actualRequests: 50,
+			actualSessions: 2,
+		});
+		expect(geminiReport.estimatedMonthlyCapacityUsd).toBeCloseTo(170, 4);
+
+		// periodMixShare when hasOtherColumn === false and periodUsage contains unseen models:
+		// 1) Mixed seen + unseen => shares across win.models still sum to 1.0
+		const mixedShareReport = buildProviderValueReport({
 			providerId: "codex",
-			accountKey: "acc",
+			accountKey: "default",
 			displayName: "Codex",
 			harnessId: "codex",
 			planName: "plus",
-			userMonthlyPriceUsd: null,
+			userMonthlyPriceUsd: 20,
 			currentWindows: [],
 			observations: [
-				makeWeeklyObs(0, 60, 50),
-				makeWeeklyObs(7, 70, 52),
-				makeWeeklyObs(14, 80, 49),
-				makeWeeklyObs(21, 15, 106),
+				makeMonthlyObs("monthly", "Monthly", "default", 100, "GPT-6.1 Sol"),
+			],
+			periodUsage: [
+				{
+					timestamp: t0 + 10 * DAY_MS,
+					model: "GPT-6.1 Sol",
+					sessionId: "s1",
+					costUsd: 40,
+					hasPrice: true,
+					tokens: 400_000,
+				},
+				{
+					timestamp: t0 + 11 * DAY_MS,
+					model: "BrandNewUnseenModel",
+					sessionId: "s2",
+					costUsd: 60,
+					hasPrice: true,
+					tokens: 600_000,
+				},
 			],
 			actualPeriodDays: 30,
-			actualUsageUsd: 120,
+			actualUsageUsd: 100,
 			actualTokens: 1_000_000,
-			actualRequests: 100,
-			actualSessions: 5,
-			nowMs: t0 + 21 * DAY_MS,
+			actualRequests: 2,
+			actualSessions: 2,
 		});
-		expect(smallDeltaSpike.windows[0]?.estimatedCapacityUsd ?? 0).toBeLessThan(
-			75,
+		const shareSum = (mixedShareReport.windows[0]?.models ?? []).reduce(
+			(s, m) => s + m.periodMixShare,
+			0,
 		);
+		expect(shareSum).toBeCloseTo(1, 6);
+
+		// 2) Only unseen models in periodUsage => falls back cleanly to cleanObs shares (sum = 1.0)
+		const unseenOnlyReport = buildProviderValueReport({
+			providerId: "codex",
+			accountKey: "default",
+			displayName: "Codex",
+			harnessId: "codex",
+			planName: "plus",
+			userMonthlyPriceUsd: 20,
+			currentWindows: [],
+			observations: [
+				makeMonthlyObs("monthly", "Monthly", "default", 100, "GPT-6.1 Sol"),
+			],
+			periodUsage: [
+				{
+					timestamp: t0 + 11 * DAY_MS,
+					model: "BrandNewUnseenModel",
+					sessionId: "s2",
+					costUsd: 60,
+					hasPrice: true,
+					tokens: 600_000,
+				},
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 60,
+			actualTokens: 600_000,
+			actualRequests: 1,
+			actualSessions: 1,
+		});
+		const fallbackShareSum = (unseenOnlyReport.windows[0]?.models ?? []).reduce(
+			(s, m) => s + m.periodMixShare,
+			0,
+		);
+		expect(fallbackShareSum).toBeCloseTo(1, 6);
+	});
+
+	test("excludes sub-windows such as Claude seven_day_opus from weeklyModelSeries and weeklyNormalizedHistory", () => {
+		const w1Mon = Date.UTC(2026, 9, 5, 0, 0, 0);
+		const makeClaudeObs = (
+			windowId: string,
+			windowLabel: string,
+			isSubWindow: boolean,
+			model: string,
+			usd: number,
+		) => ({
+			windowId,
+			windowLabel,
+			windowMinutes: 10_080,
+			poolKey: "default",
+			poolLabel: "Claude",
+			isSubWindow,
+			cycleStartMs: w1Mon,
+			cycleEndMs: w1Mon + 2 * DAY_MS,
+			resetsAt: w1Mon + 7 * DAY_MS,
+			startPercent: 0,
+			endPercent: 50,
+			deltaPercent: 50,
+			usageUsd: usd,
+			tokens: 1_000_000,
+			requests: 50,
+			sessions: 2,
+			pricedRecordRatio: 1,
+			dominantModel: model,
+			models: [{ model, usageUsd: usd, tokens: 1_000_000, requests: 50 }],
+			impliedCapacityUsd: usd * 2,
+			impliedCapacityTokens: 2_000_000,
+			impliedCapacityRequests: 100,
+			impliedCapacitySessions: 4,
+		});
+
+		const report = buildProviderValueReport({
+			providerId: "claude",
+			accountKey: "default",
+			displayName: "Claude",
+			harnessId: "claude",
+			planName: "max_5x",
+			userMonthlyPriceUsd: 100,
+			currentWindows: [],
+			observations: [
+				makeClaudeObs("seven_day", "Weekly", false, "Claude Sonnet 5.5", 60),
+				makeClaudeObs(
+					"seven_day_opus",
+					"Weekly Opus",
+					true,
+					"Claude Opus 5.5",
+					40,
+				),
+				makeClaudeObs(
+					"seven_day_sonnet",
+					"Weekly Sonnet",
+					true,
+					"Claude Sonnet 5.5",
+					30,
+				),
+			],
+			actualPeriodDays: 30,
+			actualUsageUsd: 60,
+			actualTokens: 1_000_000,
+			actualRequests: 50,
+			actualSessions: 2,
+		});
+
+		expect(report.weeklyModelSeries).toBeDefined();
+		expect(
+			report.weeklyModelSeries?.every((pt) => pt.windowId === "seven_day"),
+		).toBe(true);
+		expect(
+			report.weeklyModelSeries?.some(
+				(pt) =>
+					pt.windowId === "seven_day_opus" ||
+					pt.windowId === "seven_day_sonnet",
+			),
+		).toBe(false);
+
+		expect(report.weeklyNormalizedHistory).toHaveLength(1);
+		expect(report.weeklyNormalizedHistory?.[0]?.windowId).toBe("seven_day");
 	});
 });

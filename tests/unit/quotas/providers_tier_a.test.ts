@@ -153,6 +153,16 @@ describe("Tier A Quota Providers", () => {
 			"seven_day",
 			"seven_day_sonnet",
 		]);
+		expect(snap.windows.map((w) => w.poolKey)).toEqual([
+			"default",
+			"default",
+			"default",
+		]);
+		expect(snap.windows.map((w) => w.isSubWindow)).toEqual([
+			false,
+			false,
+			true,
+		]);
 		expect(snap.extraUsage?.usedAmount).toBe(12.5);
 		expect(snap.extraUsage?.limitAmount).toBe(50);
 
@@ -220,7 +230,9 @@ describe("Tier A Quota Providers", () => {
 		expect(snap.fetchStatus).toBe("ok");
 		expect(snap.planName).toBe("pro");
 		expect(snap.windows[0]?.resetsAt).toBe(1_750_010_000_000);
+		expect(snap.windows[0]?.poolKey).toBe("default");
 		expect(snap.windows[1]?.usedPercent).toBe(35);
+		expect(snap.windows[1]?.poolKey).toBe("default");
 		expect(snap.extraUsage?.remainingAmount).toBe(14.5);
 		expect(snap.resetCreditsCount).toBe(1);
 	});
@@ -289,6 +301,7 @@ describe("Tier A Quota Providers", () => {
 			"gemini_pro",
 			"gemini_flash_lite",
 		]);
+		expect(okSnap.windows.map((w) => w.poolKey)).toEqual(["pro", "flash_lite"]);
 		expect(okSnap.windows[0]?.usedPercent).toBe(40);
 	});
 
@@ -322,7 +335,9 @@ describe("Tier A Quota Providers", () => {
 		);
 		expect(snap.fetchStatus).toBe("ok");
 		expect(snap.windows[0]?.usedAmount).toBe(60);
+		expect(snap.windows[0]?.poolKey).toBe("premium");
 		expect(snap.windows[1]?.unit).toBe("unlimited");
+		expect(snap.windows[1]?.poolKey).toBe("chat");
 	});
 
 	test("cursor reads state.vscdb and skips encrypted safe storage without crashing", async () => {
@@ -556,6 +571,7 @@ describe("Tier A Quota Providers", () => {
 			}),
 		);
 		expect(zaiSnap.windows[0]?.usedPercent).toBe(20);
+		expect(zaiSnap.windows[0]?.poolKey).toBe("default");
 
 		// MiniMax
 		const mmSnap = await minimaxAdapter.probe(
@@ -667,6 +683,7 @@ describe("Tier A Quota Providers", () => {
 			}),
 		);
 		expect(facSnap.windows[0]?.usedPercent).toBe(30);
+		expect(facSnap.windows[0]?.poolKey).toBe("standard");
 		expect(facSnap.extraUsage?.remainingAmount).toBe(15);
 
 		// Devin (separate from Windsurf)
@@ -722,6 +739,7 @@ describe("Tier A Quota Providers", () => {
 		const wsSnap = await windsurfAdapter.probe(makeCtx({ platformPaths }));
 		expect(wsSnap.fetchStatus).toBe("ok");
 		expect(wsSnap.windows[0]?.usedPercent).toBe(15);
+		expect(wsSnap.windows[0]?.poolKey).toBe("default");
 
 		// JetBrains XML + 100,000 topUp scaling
 		const jbOptDir = join(

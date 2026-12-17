@@ -1,22 +1,33 @@
+import { QUOTA_PROVIDER_CATALOG } from "@shared/quota-providers";
 import type {
 	HarnessName,
 	QuotaCapacityObservation,
+	QuotaCycleModelUsage,
+	QuotaCycleSessionRow,
 	QuotaProviderConfig,
 	QuotaProviderId,
 	QuotaProviderSnapshot,
 	QuotaProviderValueReport,
+	QuotaValueCycleRow,
+	QuotaValueCycleSessionsPayload,
+	QuotaValueCyclesPayload,
 	QuotaValuePayload,
 } from "@shared/types";
 import {
 	buildProviderValueReport,
+	classifyWindowCadence,
+	classifyWindowPool,
 	extractProviderObservations,
+	isCleanCapacityObservation,
 	mergeCapacityObservations,
+	poolModelMatcher,
 	QUOTA_VALUE_LOGIC_VERSION,
 	type UsageCorrelationRecord,
 } from "../../src/quotas/value";
 import { ensureCodexBarImportLogicVersion } from "./codexbar";
 import type { StoreDatabase } from "./database";
 import { readQuotaHistory } from "./quota-db";
+import { projectName } from "./totals";
 
 export { QUOTA_VALUE_LOGIC_VERSION };
 export const QUOTA_VALUE_LOGIC_VERSION_KEY = "quota_value_logic_version";
@@ -109,7 +120,10 @@ function ensureQuotaCapacityTable(db: StoreDatabase): void {
 					.all()
 					.map((row) => row.name),
 			);
-			if (existingCols.has("dominant_model")) {
+			if (
+				existingCols.has("dominant_model") &&
+				existingCols.has("models_json")
+			) {
 				ensuredCapacityTable.add(db);
 				return;
 			}
@@ -135,6 +149,7 @@ function ensureQuotaCapacityTable(db: StoreDatabase): void {
 				sessions INTEGER NOT NULL,
 				priced_record_ratio REAL NOT NULL,
 				dominant_model TEXT,
+				models_json TEXT,
 				implied_capacity_usd REAL NOT NULL,
 				implied_capacity_tokens REAL NOT NULL,
 				implied_capacity_requests REAL NOT NULL,
@@ -158,6 +173,11 @@ function ensureQuotaCapacityTable(db: StoreDatabase): void {
 				"ALTER TABLE quota_capacity_observations ADD COLUMN dominant_model TEXT;",
 			);
 		}
+		if (!cols.has("models_json")) {
+			db.exec(
+				"ALTER TABLE quota_capacity_observations ADD COLUMN models_json TEXT;",
+			);
+		}
 		ensuredCapacityTable.add(db);
 	} catch (error) {
 		if (isReadOnlySqliteError(error, db)) {
@@ -165,6 +185,39 @@ function ensureQuotaCapacityTable(db: StoreDatabase): void {
 		}
 		console.error("Failed to ensure quota_capacity_observations table:", error);
 		throw error;
+	}
+}
+
+function parseModelsJson(
+	raw: string | null | undefined,
+): QuotaCycleModelUsage[] {
+	if (!raw) return [];
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const out: QuotaCycleModelUsage[] = [];
+		for (const item of parsed) {
+			if (!item || typeof item !== "object") continue;
+			const obj = item as Record<string, unknown>;
+			const model = typeof obj.model === "string" ? obj.model.trim() : "";
+			if (!model) continue;
+			const usageUsd =
+				typeof obj.usageUsd === "number" && Number.isFinite(obj.usageUsd)
+					? obj.usageUsd
+					: 0;
+			const tokens =
+				typeof obj.tokens === "number" && Number.isFinite(obj.tokens)
+					? obj.tokens
+					: 0;
+			const requests =
+				typeof obj.requests === "number" && Number.isFinite(obj.requests)
+					? obj.requests
+					: 0;
+			out.push({ model, usageUsd, tokens, requests });
+		}
+		return out;
+	} catch {
+		return [];
 	}
 }
 
@@ -185,6 +238,7 @@ interface PersistedObservationRow {
 	sessions: number;
 	priced_record_ratio: number;
 	dominant_model?: string | null;
+	models_json?: string | null;
 	implied_capacity_usd: number;
 	implied_capacity_tokens: number;
 	implied_capacity_requests: number;
@@ -213,13 +267,16 @@ function readPersistedObservations(
 		const dominantExpr = cols.has("dominant_model")
 			? "dominant_model"
 			: "NULL AS dominant_model";
+		const modelsExpr = cols.has("models_json")
+			? "models_json"
+			: "NULL AS models_json";
 		const rows = db
 			.query<PersistedObservationRow, [string, string, number]>(
 				`SELECT window_id, window_label, window_minutes, pool_key,
 					cycle_start_ms, cycle_end_ms, resets_at,
 					start_percent, end_percent, delta_percent,
 					usage_usd, tokens, requests, sessions, priced_record_ratio,
-					${dominantExpr},
+					${dominantExpr}, ${modelsExpr},
 					implied_capacity_usd, implied_capacity_tokens,
 					implied_capacity_requests, implied_capacity_sessions
 				FROM quota_capacity_observations
@@ -227,28 +284,38 @@ function readPersistedObservations(
 				ORDER BY cycle_end_ms ASC`,
 			)
 			.all(providerId, accountKey, fromMs);
-		return rows.map((row) => ({
-			windowId: row.window_id,
-			windowLabel: row.window_label,
-			windowMinutes: row.window_minutes,
-			poolKey: row.pool_key,
-			cycleStartMs: row.cycle_start_ms,
-			cycleEndMs: row.cycle_end_ms,
-			resetsAt: row.resets_at,
-			startPercent: row.start_percent,
-			endPercent: row.end_percent,
-			deltaPercent: row.delta_percent,
-			usageUsd: row.usage_usd,
-			tokens: row.tokens,
-			requests: row.requests,
-			sessions: row.sessions,
-			pricedRecordRatio: row.priced_record_ratio,
-			dominantModel: row.dominant_model ?? null,
-			impliedCapacityUsd: row.implied_capacity_usd,
-			impliedCapacityTokens: row.implied_capacity_tokens,
-			impliedCapacityRequests: row.implied_capacity_requests,
-			impliedCapacitySessions: row.implied_capacity_sessions,
-		}));
+		return rows.map((row) => {
+			const pool = classifyWindowPool(
+				providerId,
+				row.window_id,
+				row.window_label,
+			);
+			return {
+				windowId: row.window_id,
+				windowLabel: row.window_label,
+				windowMinutes: row.window_minutes,
+				poolKey: row.pool_key || pool.poolKey,
+				poolLabel: pool.poolLabel,
+				isSubWindow: pool.isSubWindow,
+				cycleStartMs: row.cycle_start_ms,
+				cycleEndMs: row.cycle_end_ms,
+				resetsAt: row.resets_at,
+				startPercent: row.start_percent,
+				endPercent: row.end_percent,
+				deltaPercent: row.delta_percent,
+				usageUsd: row.usage_usd,
+				tokens: row.tokens,
+				requests: row.requests,
+				sessions: row.sessions,
+				pricedRecordRatio: row.priced_record_ratio,
+				dominantModel: row.dominant_model ?? null,
+				models: parseModelsJson(row.models_json),
+				impliedCapacityUsd: row.implied_capacity_usd,
+				impliedCapacityTokens: row.implied_capacity_tokens,
+				impliedCapacityRequests: row.implied_capacity_requests,
+				impliedCapacitySessions: row.implied_capacity_sessions,
+			};
+		});
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
 		if (/no such table/i.test(msg)) {
@@ -268,16 +335,28 @@ function persistObservations(
 ): void {
 	if (observations.length === 0) return;
 	if (!tableExists(db, "quota_capacity_observations")) return;
+	const cols = new Set(
+		db
+			.query<{ name: string }, []>(
+				"PRAGMA table_info(quota_capacity_observations)",
+			)
+			.all()
+			.map((row) => row.name),
+	);
+	if (!cols.has("dominant_model") || !cols.has("models_json")) {
+		// Legacy schema on a read-only database cannot be migrated in place; skip persistence.
+		return;
+	}
 	try {
 		const upsert = db.prepare(
 			`INSERT INTO quota_capacity_observations (
 				provider_id, account_key, window_id, resets_at_bucket, resets_at,
 				window_label, window_minutes, pool_key,
 				cycle_start_ms, cycle_end_ms, start_percent, end_percent, delta_percent,
-				usage_usd, tokens, requests, sessions, priced_record_ratio, dominant_model,
+				usage_usd, tokens, requests, sessions, priced_record_ratio, dominant_model, models_json,
 				implied_capacity_usd, implied_capacity_tokens,
 				implied_capacity_requests, implied_capacity_sessions, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (provider_id, account_key, window_id, resets_at_bucket)
 			DO UPDATE SET
 				resets_at = excluded.resets_at,
@@ -295,6 +374,7 @@ function persistObservations(
 				sessions = excluded.sessions,
 				priced_record_ratio = excluded.priced_record_ratio,
 				dominant_model = excluded.dominant_model,
+				models_json = excluded.models_json,
 				implied_capacity_usd = excluded.implied_capacity_usd,
 				implied_capacity_tokens = excluded.implied_capacity_tokens,
 				implied_capacity_requests = excluded.implied_capacity_requests,
@@ -326,6 +406,7 @@ function persistObservations(
 					obs.sessions,
 					obs.pricedRecordRatio,
 					obs.dominantModel ?? null,
+					JSON.stringify(obs.models ?? []),
 					obs.impliedCapacityUsd,
 					obs.impliedCapacityTokens,
 					obs.impliedCapacityRequests,
@@ -378,38 +459,47 @@ function getUsageTableColumns(db: StoreDatabase): UsageTableColumns {
 	return resolved;
 }
 
-function buildAttributionModelExpr(cols: UsageTableColumns): string {
+function buildAttributionModelExpr(
+	cols: UsageTableColumns,
+	alias?: string,
+): string {
+	const prefix = alias ? `${alias}.` : "";
 	const candidates: string[] = [];
 	if (cols.hasPricingModel) {
-		candidates.push("NULLIF(pricing_model, '')");
+		candidates.push(`NULLIF(${prefix}pricing_model, '')`);
 	}
 	if (cols.hasRawModel) {
-		candidates.push("NULLIF(raw_model, '')");
+		candidates.push(`NULLIF(${prefix}raw_model, '')`);
 	}
-	candidates.push("model");
+	candidates.push(`${prefix}model`);
 	const expr =
-		candidates.length > 1 ? `COALESCE(${candidates.join(", ")})` : "model";
+		candidates.length > 1
+			? `COALESCE(${candidates.join(", ")})`
+			: `${prefix}model`;
 	return `LOWER(${expr})`;
 }
 
-function readProviderUsageRecords(
+function buildProviderUsageFilter(
 	db: StoreDatabase,
 	providerId: QuotaProviderId,
 	harnessId: HarnessName,
 	fromMs: number,
 	untilMs: number,
-): UsageCorrelationRecord[] {
+	alias?: string,
+): { whereClause: string; params: Array<string | number> } {
 	const cols = getUsageTableColumns(db);
-	const modelExpr = buildAttributionModelExpr(cols);
+	const modelExpr = buildAttributionModelExpr(cols, alias);
+	const harnessCol = alias ? `${alias}.harness` : "harness";
+	const tsCol = alias ? `${alias}.timestamp` : "timestamp";
 
-	let whereClause: string;
+	let scopeClause: string;
 	let params: Array<string | number>;
 
 	if (providerId === "opencode-go") {
-		whereClause = `(${modelExpr} LIKE ? OR ${modelExpr} LIKE ?)`;
+		scopeClause = `(${modelExpr} LIKE ? OR ${modelExpr} LIKE ?)`;
 		params = ["opencode-go/%", "opencodego/%", fromMs, untilMs];
 	} else if (providerId === "commandcode") {
-		whereClause = `(harness = ? OR ${modelExpr} LIKE ? OR ${modelExpr} LIKE ? OR ${modelExpr} LIKE ?)`;
+		scopeClause = `(${harnessCol} = ? OR ${modelExpr} LIKE ? OR ${modelExpr} LIKE ? OR ${modelExpr} LIKE ?)`;
 		params = [
 			"commandcode",
 			"commandcode/%",
@@ -419,16 +509,37 @@ function readProviderUsageRecords(
 			untilMs,
 		];
 	} else {
-		whereClause = "harness = ?";
+		scopeClause = `${harnessCol} = ?`;
 		params = [harnessId, fromMs, untilMs];
 	}
+
+	return {
+		whereClause: `${scopeClause} AND ${tsCol} IS NOT NULL AND ${tsCol} >= ? AND ${tsCol} <= ?`,
+		params,
+	};
+}
+
+function readProviderUsageRecords(
+	db: StoreDatabase,
+	providerId: QuotaProviderId,
+	harnessId: HarnessName,
+	fromMs: number,
+	untilMs: number,
+): UsageCorrelationRecord[] {
+	const { whereClause, params } = buildProviderUsageFilter(
+		db,
+		providerId,
+		harnessId,
+		fromMs,
+		untilMs,
+	);
 
 	const rows = db
 		.query<UsageRow, Array<string | number>>(
 			`SELECT timestamp, model, session_id, cost_usd,
 				input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
 			FROM usage_records
-			WHERE ${whereClause} AND timestamp IS NOT NULL AND timestamp >= ? AND timestamp <= ?
+			WHERE ${whereClause}
 			ORDER BY timestamp ASC`,
 		)
 		.all(...params);
@@ -515,7 +626,7 @@ export function computeQuotaValuePayload(
 			continue;
 		}
 		const cfg = configMap.get(snap.providerId);
-		if (cfg?.enabled === false) {
+		if (!options.providerId && cfg?.enabled === false) {
 			continue;
 		}
 		if (!snap.harnessId) {
@@ -534,18 +645,183 @@ export function computeQuotaValuePayload(
 			usageCache.set(snap.providerId, sortedUsage);
 		}
 
-		// Compute trailing periodDays actual usage.
+		// Compute trailing periodDays actual usage and slice periodUsage for model-mix weighting.
 		let actualUsageUsd = 0;
 		let actualTokens = 0;
 		let actualRequests = 0;
 		const actualSessions = new Set<string>();
+		let periodStartIdx = sortedUsage.length;
 		for (let i = sortedUsage.length - 1; i >= 0; i--) {
 			const rec = sortedUsage[i];
 			if (!rec || rec.timestamp < periodFromMs) break;
+			periodStartIdx = i;
 			actualUsageUsd += rec.costUsd;
 			actualTokens += rec.tokens;
 			actualRequests += 1;
 			if (rec.sessionId) actualSessions.add(rec.sessionId);
+		}
+		const periodUsage = sortedUsage.slice(periodStartIdx);
+
+		const historySeries = readQuotaHistory(db, {
+			includeImports: true,
+			providerId: snap.providerId,
+			accountKey: snap.accountKey || undefined,
+			from: historyFromMs,
+			until: nowMs + 60_000,
+		});
+
+		const computedObs = extractProviderObservations({
+			snapshot: snap,
+			seriesList: historySeries,
+			sortedUsage,
+		});
+
+		const persistedObs = canReadPersisted
+			? readPersistedObservations(
+					db,
+					snap.providerId,
+					snap.accountKey,
+					historyFromMs,
+				)
+			: [];
+		const mergedObs = mergeCapacityObservations(persistedObs, computedObs);
+
+		if (computedObs.length > 0) {
+			persistObservations(
+				db,
+				snap.providerId,
+				snap.accountKey,
+				computedObs,
+				nowMs,
+			);
+		}
+
+		const hasActivity =
+			snap.windows.length > 0 || mergedObs.length > 0 || actualRequests > 0;
+		if (!hasActivity) {
+			continue;
+		}
+
+		const resolvedPlanName = resolveFallbackPlanName(
+			snap.planName,
+			historySeries,
+		);
+
+		reports.push(
+			buildProviderValueReport({
+				providerId: snap.providerId,
+				accountKey: snap.accountKey,
+				displayName: snap.displayName,
+				harnessId: snap.harnessId,
+				planName: resolvedPlanName,
+				userMonthlyPriceUsd: cfg?.monthlyPriceUsd,
+				currentWindows: snap.windows,
+				observations: mergedObs,
+				periodUsage,
+				actualPeriodDays: periodDays,
+				actualUsageUsd,
+				actualTokens,
+				actualRequests,
+				actualSessions: actualSessions.size,
+				nowMs,
+			}),
+		);
+	}
+
+	reports.sort((a, b) => {
+		const aScore =
+			(a.totalObservations > 0 ? 2 : 0) + (a.planMultiplier !== null ? 1 : 0);
+		const bScore =
+			(b.totalObservations > 0 ? 2 : 0) + (b.planMultiplier !== null ? 1 : 0);
+		if (aScore !== bScore) return bScore - aScore;
+		if (a.actualUsageUsd !== b.actualUsageUsd) {
+			return b.actualUsageUsd - a.actualUsageUsd;
+		}
+		return a.displayName.localeCompare(b.displayName);
+	});
+
+	return {
+		generatedAt: nowMs,
+		periodDays,
+		historyDays,
+		providers: reports,
+	};
+}
+
+export interface QueryQuotaValueCyclesOptions {
+	providerId?: QuotaProviderId;
+	providerIds?: readonly QuotaProviderId[];
+	accountKey?: string;
+	pool?: string;
+	windowType?: string;
+	model?: string;
+	cleanOnly?: boolean;
+	historyDays?: number;
+	limit?: number;
+	offset?: number;
+	nowMs?: number;
+}
+
+export function queryQuotaValueCycles(
+	db: StoreDatabase,
+	snapshots: readonly QuotaProviderSnapshot[],
+	configs: readonly QuotaProviderConfig[],
+	options: QueryQuotaValueCyclesOptions = {},
+): QuotaValueCyclesPayload {
+	const nowMs = options.nowMs ?? Date.now();
+	const historyDays = Math.max(
+		1,
+		Math.min(365, Math.round(options.historyDays ?? DEFAULT_HISTORY_DAYS)),
+	);
+	const historyFromMs = nowMs - historyDays * DAY_MS;
+	const limit = Math.max(1, Math.min(500, Math.round(options.limit ?? 50)));
+	const offset = Math.max(0, Math.round(options.offset ?? 0));
+
+	ensureQuotaCapacityTable(db);
+	ensureCodexBarImportLogicVersion(db);
+	const canReadPersisted = ensureQuotaValueLogicVersion(db);
+
+	const configMap = new Map(configs.map((cfg) => [cfg.providerId, cfg]));
+	const usageCache = new Map<QuotaProviderId, UsageCorrelationRecord[]>();
+
+	const poolFilter = options.pool?.trim().toLowerCase() || null;
+	const windowTypeFilter = options.windowType?.trim().toLowerCase() || null;
+	const modelFilter = options.model?.trim().toLowerCase() || null;
+	const accountKeyFilter = options.accountKey?.trim() || null;
+	const providerFilterSet =
+		options.providerIds && options.providerIds.length > 0
+			? new Set(options.providerIds)
+			: options.providerId
+				? new Set<QuotaProviderId>([options.providerId])
+				: null;
+
+	const allRows: QuotaValueCycleRow[] = [];
+
+	for (const snap of snapshots) {
+		if (providerFilterSet && !providerFilterSet.has(snap.providerId)) {
+			continue;
+		}
+		if (accountKeyFilter && snap.accountKey !== accountKeyFilter) {
+			continue;
+		}
+		const cfg = configMap.get(snap.providerId);
+		if (!providerFilterSet && cfg?.enabled === false) {
+			continue;
+		}
+		if (!snap.harnessId) {
+			continue;
+		}
+
+		let sortedUsage = usageCache.get(snap.providerId);
+		if (!sortedUsage) {
+			sortedUsage = readProviderUsageRecords(
+				db,
+				snap.providerId,
+				snap.harnessId,
+				historyFromMs,
+				nowMs,
+			);
+			usageCache.set(snap.providerId, sortedUsage);
 		}
 
 		const historySeries = readQuotaHistory(db, {
@@ -582,54 +858,291 @@ export function computeQuotaValuePayload(
 			);
 		}
 
-		// Skip completely undetected providers with neither windows, observations, nor recent usage.
-		const hasActivity =
-			snap.windows.length > 0 || mergedObs.length > 0 || actualRequests > 0;
-		if (!hasActivity) {
-			continue;
-		}
+		const windowMetaById = new Map(snap.windows.map((win) => [win.id, win]));
 
-		const resolvedPlanName = resolveFallbackPlanName(
-			snap.planName,
-			historySeries,
-		);
+		for (const obs of mergedObs) {
+			const meta = windowMetaById.get(obs.windowId);
+			const windowLabel = meta?.label || obs.windowLabel || obs.windowId;
+			const windowType = classifyWindowCadence(
+				obs.windowMinutes,
+				obs.windowId,
+				windowLabel,
+			);
+			const pool = classifyWindowPool(
+				snap.providerId,
+				obs.windowId,
+				windowLabel,
+				meta,
+			);
+			const poolKey = obs.poolKey || pool.poolKey;
+			const poolLabel = obs.poolLabel || pool.poolLabel;
+			const isSubWindow = obs.isSubWindow ?? pool.isSubWindow;
+			const isClean = isCleanCapacityObservation(obs);
 
-		reports.push(
-			buildProviderValueReport({
+			if (options.cleanOnly && !isClean) continue;
+			if (poolFilter && poolKey.toLowerCase() !== poolFilter) continue;
+			if (
+				windowTypeFilter &&
+				windowType.toLowerCase() !== windowTypeFilter &&
+				obs.windowId.toLowerCase() !== windowTypeFilter
+			) {
+				continue;
+			}
+			const models = obs.models ?? [];
+			if (modelFilter) {
+				const matchesModel =
+					models.some(
+						(m) =>
+							m.model.toLowerCase() === modelFilter &&
+							(m.usageUsd > 0 || m.tokens > 0),
+					) || obs.dominantModel?.toLowerCase() === modelFilter;
+				if (!matchesModel) continue;
+			}
+
+			allRows.push({
 				providerId: snap.providerId,
-				accountKey: snap.accountKey,
 				displayName: snap.displayName,
 				harnessId: snap.harnessId,
-				planName: resolvedPlanName,
-				userMonthlyPriceUsd: cfg?.monthlyPriceUsd,
-				currentWindows: snap.windows,
-				observations: mergedObs,
-				actualPeriodDays: periodDays,
-				actualUsageUsd,
-				actualTokens,
-				actualRequests,
-				actualSessions: actualSessions.size,
-				nowMs,
-			}),
-		);
+				accountKey: snap.accountKey,
+				windowId: obs.windowId,
+				windowLabel,
+				windowMinutes: obs.windowMinutes,
+				windowType,
+				poolKey,
+				poolLabel,
+				isSubWindow,
+				cycleStartMs: obs.cycleStartMs,
+				cycleEndMs: obs.cycleEndMs,
+				resetsAt: obs.resetsAt,
+				startPercent: obs.startPercent,
+				endPercent: obs.endPercent,
+				deltaPercent: obs.deltaPercent,
+				usageUsd: obs.usageUsd,
+				tokens: obs.tokens,
+				requests: obs.requests,
+				sessions: obs.sessions,
+				pricedRecordRatio: obs.pricedRecordRatio,
+				dominantModel: obs.dominantModel ?? null,
+				impliedCapacityUsd: obs.impliedCapacityUsd,
+				impliedCapacityTokens: obs.impliedCapacityTokens,
+				impliedCapacityRequests: obs.impliedCapacityRequests,
+				impliedCapacitySessions: obs.impliedCapacitySessions,
+				isClean,
+				models,
+			});
+		}
 	}
 
-	reports.sort((a, b) => {
-		const aScore =
-			(a.totalObservations > 0 ? 2 : 0) + (a.planMultiplier !== null ? 1 : 0);
-		const bScore =
-			(b.totalObservations > 0 ? 2 : 0) + (b.planMultiplier !== null ? 1 : 0);
-		if (aScore !== bScore) return bScore - aScore;
-		if (a.actualUsageUsd !== b.actualUsageUsd) {
-			return b.actualUsageUsd - a.actualUsageUsd;
+	allRows.sort((a, b) => {
+		if (a.cycleEndMs !== b.cycleEndMs) return b.cycleEndMs - a.cycleEndMs;
+		if (a.providerId !== b.providerId) {
+			return a.providerId.localeCompare(b.providerId);
 		}
-		return a.displayName.localeCompare(b.displayName);
+		return a.windowId.localeCompare(b.windowId);
 	});
 
 	return {
-		generatedAt: nowMs,
-		periodDays,
-		historyDays,
-		providers: reports,
+		total: allRows.length,
+		limit,
+		offset,
+		cycles: allRows.slice(offset, offset + limit),
+	};
+}
+
+export interface QueryQuotaCycleSessionsOptions {
+	providerId: QuotaProviderId;
+	poolKey?: string | null;
+	startMs: number;
+	endMs: number;
+	model?: string | null;
+}
+
+interface CycleSessionRecordRow {
+	harness: HarnessName;
+	session_id: string;
+	model: string;
+	timestamp: number;
+	cost_usd: number | null;
+	input_tokens: number;
+	output_tokens: number;
+	cache_read_tokens: number;
+	cache_write_tokens: number;
+	title: string | null;
+	cwd: string | null;
+	is_subagent: number | null;
+	is_review: number | null;
+	has_transcript: number | null;
+}
+
+export function queryQuotaCycleSessions(
+	db: StoreDatabase,
+	options: QueryQuotaCycleSessionsOptions,
+): QuotaValueCycleSessionsPayload {
+	const meta = QUOTA_PROVIDER_CATALOG[options.providerId];
+	const harnessId = meta?.harnessId;
+	const poolKey = options.poolKey?.trim() || null;
+	if (!harnessId || options.endMs < options.startMs) {
+		return {
+			providerId: options.providerId,
+			poolKey,
+			startMs: options.startMs,
+			endMs: options.endMs,
+			sessions: [],
+		};
+	}
+
+	const hasCatalog = tableExists(db, "session_catalog");
+	const { whereClause, params } = buildProviderUsageFilter(
+		db,
+		options.providerId,
+		harnessId,
+		options.startMs,
+		options.endMs,
+		"ur",
+	);
+
+	const sql = hasCatalog
+		? `SELECT ur.harness, ur.session_id, ur.model, ur.timestamp, ur.cost_usd,
+				ur.input_tokens, ur.output_tokens, ur.cache_read_tokens, ur.cache_write_tokens,
+				sc.title, sc.cwd, sc.is_subagent, sc.is_review, sc.has_transcript
+			FROM usage_records ur
+			LEFT JOIN session_catalog sc
+				ON sc.harness = ur.harness AND sc.session_id = ur.session_id
+			WHERE ${whereClause}
+			ORDER BY ur.timestamp ASC`
+		: `SELECT ur.harness, ur.session_id, ur.model, ur.timestamp, ur.cost_usd,
+				ur.input_tokens, ur.output_tokens, ur.cache_read_tokens, ur.cache_write_tokens,
+				NULL AS title, ur.cwd AS cwd, ur.is_subagent AS is_subagent,
+				0 AS is_review, 0 AS has_transcript
+			FROM usage_records ur
+			WHERE ${whereClause}
+			ORDER BY ur.timestamp ASC`;
+
+	const rows = db
+		.query<CycleSessionRecordRow, Array<string | number>>(sql)
+		.all(...params);
+
+	const matcher = poolKey
+		? poolModelMatcher(options.providerId, poolKey)
+		: () => true;
+	const modelFilter = options.model?.trim().toLowerCase() || null;
+
+	const sessionMap = new Map<
+		string,
+		{
+			key: string;
+			harness: HarnessName;
+			sessionId: string;
+			title: string;
+			cwd: string | null;
+			projectName: string;
+			hasTranscript: boolean;
+			isSubagent: boolean;
+			isReview: boolean;
+			firstActivityAt: number;
+			lastActivityAt: number;
+			usageUsd: number;
+			tokens: number;
+			requests: number;
+			byModel: Map<string, QuotaCycleModelUsage>;
+		}
+	>();
+
+	for (const row of rows) {
+		const modelName = row.model?.trim() || "unknown";
+		if (!matcher(modelName)) continue;
+		if (modelFilter && modelName.toLowerCase() !== modelFilter) continue;
+
+		const key = `${row.harness}:${row.session_id}`;
+		const tokens =
+			(row.input_tokens || 0) +
+			(row.output_tokens || 0) +
+			(row.cache_read_tokens || 0) +
+			(row.cache_write_tokens || 0);
+		const cost =
+			typeof row.cost_usd === "number" &&
+			Number.isFinite(row.cost_usd) &&
+			row.cost_usd > 0
+				? row.cost_usd
+				: 0;
+
+		let entry = sessionMap.get(key);
+		if (!entry) {
+			entry = {
+				key,
+				harness: row.harness,
+				sessionId: row.session_id,
+				title: row.title?.trim() || "Untitled session",
+				cwd: row.cwd ?? null,
+				projectName: projectName(row.cwd ?? null),
+				hasTranscript: row.has_transcript === 1,
+				isSubagent: row.is_subagent === 1,
+				isReview: row.is_review === 1,
+				firstActivityAt: row.timestamp,
+				lastActivityAt: row.timestamp,
+				usageUsd: 0,
+				tokens: 0,
+				requests: 0,
+				byModel: new Map(),
+			};
+			sessionMap.set(key, entry);
+		} else {
+			if (row.timestamp < entry.firstActivityAt) {
+				entry.firstActivityAt = row.timestamp;
+			}
+			if (row.timestamp > entry.lastActivityAt) {
+				entry.lastActivityAt = row.timestamp;
+			}
+		}
+
+		entry.usageUsd += cost;
+		entry.tokens += tokens;
+		entry.requests += 1;
+
+		const m = entry.byModel.get(modelName) ?? {
+			model: modelName,
+			usageUsd: 0,
+			tokens: 0,
+			requests: 0,
+		};
+		m.usageUsd += cost;
+		m.tokens += tokens;
+		m.requests += 1;
+		entry.byModel.set(modelName, m);
+	}
+
+	const sessions: QuotaCycleSessionRow[] = Array.from(sessionMap.values())
+		.map((s) => ({
+			key: s.key,
+			harness: s.harness,
+			sessionId: s.sessionId,
+			title: s.title,
+			cwd: s.cwd,
+			projectName: s.projectName,
+			hasTranscript: s.hasTranscript,
+			isSubagent: s.isSubagent,
+			isReview: s.isReview,
+			firstActivityAt: s.firstActivityAt,
+			lastActivityAt: s.lastActivityAt,
+			usageUsd: s.usageUsd,
+			tokens: s.tokens,
+			requests: s.requests,
+			models: Array.from(s.byModel.values()).sort((a, b) => {
+				if (a.usageUsd !== b.usageUsd) return b.usageUsd - a.usageUsd;
+				return b.tokens - a.tokens;
+			}),
+		}))
+		.sort((a, b) => {
+			if (a.usageUsd !== b.usageUsd) return b.usageUsd - a.usageUsd;
+			if (a.tokens !== b.tokens) return b.tokens - a.tokens;
+			return b.lastActivityAt - a.lastActivityAt;
+		});
+
+	return {
+		providerId: options.providerId,
+		poolKey,
+		startMs: options.startMs,
+		endMs: options.endMs,
+		sessions,
 	};
 }

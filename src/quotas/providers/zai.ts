@@ -69,6 +69,8 @@ function buildZaiWindow(
 	entry: ZaiLimitEntry,
 	isPrimary: boolean,
 	nowMs: number,
+	poolKey: string,
+	poolLabel: string,
 ): QuotaWindow {
 	const total =
 		typeof entry.usage === "number" && entry.usage > 0 ? entry.usage : null;
@@ -91,6 +93,9 @@ function buildZaiWindow(
 	return buildQuotaWindow({
 		id,
 		label,
+		poolKey,
+		poolLabel,
+		isSubWindow: false,
 		usedPercent,
 		usedAmount,
 		limitAmount: total,
@@ -167,7 +172,15 @@ export const zaiAdapter: QuotaProviderAdapter = {
 		const session = pickByUnit(3);
 		if (session) {
 			windows.push(
-				buildZaiWindow("session", "5-hour session", session, true, ctx.nowMs),
+				buildZaiWindow(
+					"session",
+					"5-hour session",
+					session,
+					true,
+					ctx.nowMs,
+					"default",
+					"Coding Plan",
+				),
 			);
 		}
 		const weekly = pickByUnit(6);
@@ -179,6 +192,8 @@ export const zaiAdapter: QuotaProviderAdapter = {
 					weekly,
 					windows.length === 0,
 					ctx.nowMs,
+					"default",
+					"Coding Plan",
 				),
 			);
 		}
@@ -191,6 +206,8 @@ export const zaiAdapter: QuotaProviderAdapter = {
 					mcp,
 					windows.length === 0,
 					ctx.nowMs,
+					"mcp",
+					"MCP tools",
 				),
 			);
 		}

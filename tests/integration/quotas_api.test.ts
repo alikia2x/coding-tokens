@@ -8,10 +8,14 @@ import type {
 	QuotaHistoryPayload,
 	QuotaProviderConfig,
 	QuotaStatusPayload,
+	QuotaValueCycleSessionsPayload,
+	QuotaValueCyclesPayload,
 	StoreStreamEvent,
 } from "@shared/types";
 import { handleApi } from "../../server/api";
 import { CODEXBAR_IMPORT_LOGIC_VERSION } from "../../server/data/codexbar";
+import { openStoreDatabase } from "../../server/data/database";
+import { insertQuotaSnapshots } from "../../server/data/quota-db";
 import { store } from "../../server/data/store";
 import { runQuotasCommand } from "../../src/cli/commands/quotas";
 import { DefaultPlatformPathService } from "../../src/platform/paths";
@@ -526,5 +530,412 @@ describe("Quotas Server API & CLI Integration", () => {
 		expect(output).not.toContain("·");
 		expect(output).not.toContain(";");
 		expect(output).not.toContain("；");
+	});
+
+	test("exposes /api/quotas/value/cycles, /api/quotas/value/cycles/sessions, and CLI quotas value --cycles", async () => {
+		const { dbPath, platformPaths } = makeTempWorkspace();
+		const nowMs = Date.now();
+		const cycleStart = nowMs - 4 * 3_600_000;
+		const resetsAt = cycleStart + 5 * 3_600_000;
+
+		// Seed SQLite DB with usage_records, session_catalog, and two quota_snapshots
+		const seed = openStoreDatabase(dbPath);
+		seed
+			.query(
+				`INSERT INTO session_catalog (harness, session_id, title, cwd, started_at, is_subagent, is_review, has_transcript)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				"codex",
+				"sess-cli-1",
+				"Verify cycle API",
+				"/repo/app",
+				cycleStart,
+				0,
+				0,
+				1,
+			);
+		seed
+			.query(
+				`INSERT INTO usage_records (harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				"codex",
+				"sess-cli-1",
+				"msg-1",
+				"GPT-6.1 Sol",
+				cycleStart + 30 * 60_000,
+				200_000,
+				50_000,
+				4.5,
+			);
+		const makeSnap = (fetchedAt: number, usedPercent: number) => ({
+			providerId: "codex" as const,
+			accountKey: "acct-1",
+			displayName: "Codex",
+			harnessId: "codex" as const,
+			credentialStatus: "valid" as const,
+			fetchStatus: "ok" as const,
+			authSource: "credential_file" as const,
+			planName: "plus",
+			accountLabel: null,
+			windows: [
+				{
+					id: "primary",
+					label: "5-hour session",
+					poolKey: "default",
+					poolLabel: "Codex",
+					isSubWindow: false,
+					usedPercent,
+					remainingPercent: 100 - usedPercent,
+					windowMinutes: 300,
+					resetsAt,
+					resetDescription: null,
+					usedAmount: null,
+					limitAmount: null,
+					unit: null,
+					isPrimary: true,
+					paceExpectedPercent: null,
+				},
+			],
+			extraUsage: null,
+			resetCreditsCount: null,
+			errorCode: null,
+			errorMessage: null,
+			fetchedAt,
+			lastValidAt: fetchedAt,
+			stale: false,
+		});
+		insertQuotaSnapshots(seed, [
+			makeSnap(cycleStart + 5 * 60_000, 0),
+			makeSnap(cycleStart + 2 * 3_600_000, 50),
+		]);
+		seed.close();
+
+		store.configure({
+			dbPath,
+			quotaPlatformPaths: platformPaths,
+			useIndexWorker: false,
+			skipAutoPricingRefresh: true,
+			skipAutoQuotaRefresh: true,
+			skipLiveProbes: true,
+		});
+
+		const cyclesRes = await handleApi(
+			apiRequest(
+				"/api/quotas/value/cycles?provider=codex&pool=default&windowType=five_hour&model=GPT-6.1%20Sol&limit=10&offset=0",
+			),
+			new URL(
+				"http://127.0.0.1:4190/api/quotas/value/cycles?provider=codex&pool=default&windowType=five_hour&model=GPT-6.1%20Sol&limit=10&offset=0",
+			),
+		);
+		expect(cyclesRes.status).toBe(200);
+		const cyclesBody = (await cyclesRes.json()) as QuotaValueCyclesPayload;
+		expect(cyclesBody.total).toBe(1);
+		const cycle = cyclesBody.cycles[0];
+		expect(cycle?.poolKey).toBe("default");
+		expect(cycle?.windowType).toBe("five_hour");
+		expect(cycle?.impliedCapacityUsd).toBeCloseTo(9, 4);
+
+		// Session lookup for that cycle
+		const sessUrl = `/api/quotas/value/cycles/sessions?provider=codex&pool=default&startMs=${cycle?.cycleStartMs}&endMs=${cycle?.cycleEndMs}`;
+		const sessRes = await handleApi(
+			apiRequest(sessUrl),
+			new URL(`http://127.0.0.1:4190${sessUrl}`),
+		);
+		expect(sessRes.status).toBe(200);
+		const sessBody = (await sessRes.json()) as QuotaValueCycleSessionsPayload;
+		expect(sessBody.sessions).toHaveLength(1);
+		expect(sessBody.sessions[0]?.title).toBe("Verify cycle API");
+		expect(sessBody.sessions[0]?.harness).toBe("codex");
+		expect(sessBody.sessions[0]?.sessionId).toBe("sess-cli-1");
+
+		// Validation checks
+		const badCycles = await handleApi(
+			apiRequest("/api/quotas/value/cycles?limit=0"),
+			new URL("http://127.0.0.1:4190/api/quotas/value/cycles?limit=0"),
+		);
+		expect(badCycles.status).toBe(400);
+		const badSess = await handleApi(
+			apiRequest(
+				"/api/quotas/value/cycles/sessions?provider=codex&startMs=200&endMs=100",
+			),
+			new URL(
+				"http://127.0.0.1:4190/api/quotas/value/cycles/sessions?provider=codex&startMs=200&endMs=100",
+			),
+		);
+		expect(badSess.status).toBe(400);
+
+		store.close();
+
+		const runCli = async (cliArgs: string[]) => {
+			const captured: string[] = [];
+			const origLog = console.log;
+			console.log = (...args: unknown[]) => {
+				captured.push(args.map((a) => String(a)).join(" "));
+			};
+			try {
+				await runQuotasCommand(cliArgs);
+			} finally {
+				console.log = origLog;
+			}
+			return captured.join("\n");
+		};
+
+		const cliValueTable = await runCli([
+			"value",
+			"--db",
+			dbPath,
+			"--provider",
+			"codex",
+			"--no-color",
+			"--quiet",
+		]);
+		expect(cliValueTable).toContain("GPT-6.1 Sol");
+		expect(cliValueTable).not.toContain("·");
+		expect(cliValueTable).not.toContain(";");
+		expect(cliValueTable).not.toContain("；");
+
+		const cliCyclesJson = await runCli([
+			"value",
+			"--cycles",
+			"--db",
+			dbPath,
+			"--provider",
+			"codex",
+			"--pool",
+			"default",
+			"--window",
+			"five_hour",
+			"--model",
+			"GPT-6.1 Sol",
+			"--limit",
+			"5",
+			"--format",
+			"json",
+			"--quiet",
+		]);
+		const parsedCycles = JSON.parse(cliCyclesJson) as QuotaValueCyclesPayload;
+		expect(parsedCycles.total).toBe(1);
+		expect(parsedCycles.cycles[0]?.dominantModel).toBe("GPT-6.1 Sol");
+
+		const cliCyclesTable = await runCli([
+			"value",
+			"--cycles",
+			"--db",
+			dbPath,
+			"--no-color",
+			"--quiet",
+		]);
+		expect(cliCyclesTable).toContain("GPT-6.1 Sol");
+		expect(cliCyclesTable).not.toContain("·");
+		expect(cliCyclesTable).not.toContain(";");
+		expect(cliCyclesTable).not.toContain("；");
+	});
+
+	test("validates periodDays/historyDays, empty provider params, accountKey cycles filter, and repeated --provider CLI flags", async () => {
+		const { dbPath, platformPaths } = makeTempWorkspace();
+		const nowMs = Date.now();
+		const cycleStart = nowMs - 4 * 3_600_000;
+		const resetsAt = cycleStart + 5 * 3_600_000;
+
+		const seed = openStoreDatabase(dbPath);
+		const insertUsage = seed.prepare(
+			`INSERT INTO usage_records (harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		);
+		insertUsage.run(
+			"codex",
+			"sess-a1",
+			"m1",
+			"GPT-6.1 Sol",
+			cycleStart + 30 * 60_000,
+			200_000,
+			50_000,
+			4,
+		);
+		insertUsage.run(
+			"antigravity",
+			"sess-ag",
+			"m2",
+			"Gemini 4 Hydrogen",
+			cycleStart + 45 * 60_000,
+			200_000,
+			50_000,
+			8,
+		);
+
+		const makeSnap = (
+			providerId: "codex" | "antigravity",
+			harnessId: "codex" | "antigravity",
+			accountKey: string,
+			windowId: string,
+			fetchedAt: number,
+			usedPercent: number,
+		) => ({
+			providerId,
+			accountKey,
+			displayName: providerId,
+			harnessId,
+			credentialStatus: "valid" as const,
+			fetchStatus: "ok" as const,
+			authSource: "credential_file" as const,
+			planName: null,
+			accountLabel: null,
+			windows: [
+				{
+					id: windowId,
+					label: windowId,
+					usedPercent,
+					remainingPercent: 100 - usedPercent,
+					windowMinutes: 300,
+					resetsAt,
+					resetDescription: null,
+					usedAmount: null,
+					limitAmount: null,
+					unit: null,
+					isPrimary: true,
+					paceExpectedPercent: null,
+				},
+			],
+			extraUsage: null,
+			resetCreditsCount: null,
+			errorCode: null,
+			errorMessage: null,
+			fetchedAt,
+			lastValidAt: fetchedAt,
+			stale: false,
+		});
+
+		insertQuotaSnapshots(seed, [
+			makeSnap("codex", "codex", "acct-1", "primary", cycleStart + 60_000, 0),
+			makeSnap(
+				"codex",
+				"codex",
+				"acct-1",
+				"primary",
+				cycleStart + 2 * 3_600_000,
+				40,
+			),
+			makeSnap("codex", "codex", "acct-2", "primary", cycleStart + 60_000, 0),
+			makeSnap(
+				"codex",
+				"codex",
+				"acct-2",
+				"primary",
+				cycleStart + 2 * 3_600_000,
+				20,
+			),
+			makeSnap(
+				"antigravity",
+				"antigravity",
+				"ag-acct",
+				"antigravity-quota-summary-gemini-5h",
+				cycleStart + 60_000,
+				0,
+			),
+			makeSnap(
+				"antigravity",
+				"antigravity",
+				"ag-acct",
+				"antigravity-quota-summary-gemini-5h",
+				cycleStart + 2 * 3_600_000,
+				25,
+			),
+		]);
+		seed.close();
+
+		store.configure({
+			dbPath,
+			quotaPlatformPaths: platformPaths,
+			useIndexWorker: false,
+			skipAutoPricingRefresh: true,
+			skipAutoQuotaRefresh: true,
+			skipLiveProbes: true,
+		});
+
+		// Invalid periodDays / historyDays -> 400
+		for (const badPath of [
+			"/api/quotas/value?periodDays=0",
+			"/api/quotas/value?periodDays=-5",
+			"/api/quotas/value?periodDays=1.5",
+			"/api/quotas/value?historyDays=0",
+			"/api/quotas/value?historyDays=3.2",
+			"/api/quotas/value/cycles?historyDays=0",
+			"/api/quotas/value/cycles?historyDays=-1",
+			"/api/quotas/value/cycles?historyDays=2.5",
+		]) {
+			const res = await handleApi(
+				apiRequest(badPath),
+				new URL(`http://127.0.0.1:4190${badPath}`),
+			);
+			expect(res.status).toBe(400);
+		}
+
+		// Empty ?provider= behaves as unset (200) and ?provider=&providerId=codex falls back to providerId
+		const emptyProviderValue = await handleApi(
+			apiRequest("/api/quotas/value?provider="),
+			new URL("http://127.0.0.1:4190/api/quotas/value?provider="),
+		);
+		expect(emptyProviderValue.status).toBe(200);
+
+		const emptyProviderCycles = await handleApi(
+			apiRequest("/api/quotas/value/cycles?provider=&providerId=codex"),
+			new URL(
+				"http://127.0.0.1:4190/api/quotas/value/cycles?provider=&providerId=codex",
+			),
+		);
+		expect(emptyProviderCycles.status).toBe(200);
+		const emptyCyclesJson =
+			(await emptyProviderCycles.json()) as QuotaValueCyclesPayload;
+		expect(emptyCyclesJson.cycles.every((c) => c.providerId === "codex")).toBe(
+			true,
+		);
+
+		// accountKey filter on /api/quotas/value/cycles
+		const acctCyclesRes = await handleApi(
+			apiRequest("/api/quotas/value/cycles?provider=codex&accountKey=acct-2"),
+			new URL(
+				"http://127.0.0.1:4190/api/quotas/value/cycles?provider=codex&accountKey=acct-2",
+			),
+		);
+		expect(acctCyclesRes.status).toBe(200);
+		const acctCyclesBody =
+			(await acctCyclesRes.json()) as QuotaValueCyclesPayload;
+		expect(acctCyclesBody.total).toBe(1);
+		expect(acctCyclesBody.cycles[0]?.accountKey).toBe("acct-2");
+
+		store.close();
+
+		// Repeated --provider flags on CLI `quotas value --cycles`
+		const captured: string[] = [];
+		const origLog = console.log;
+		console.log = (...args: unknown[]) => {
+			captured.push(args.map((a) => String(a)).join(" "));
+		};
+		try {
+			await runQuotasCommand([
+				"value",
+				"--cycles",
+				"--db",
+				dbPath,
+				"--provider",
+				"codex",
+				"--provider",
+				"antigravity",
+				"--format",
+				"json",
+				"--quiet",
+			]);
+		} finally {
+			console.log = origLog;
+		}
+		const cliMulti = JSON.parse(captured.join("\n")) as QuotaValueCyclesPayload;
+		expect(cliMulti.total).toBe(3);
+		expect(cliMulti.cycles.some((c) => c.providerId === "codex")).toBe(true);
+		expect(cliMulti.cycles.some((c) => c.providerId === "antigravity")).toBe(
+			true,
+		);
 	});
 });

@@ -25,6 +25,8 @@ import type {
 	QuotaProviderConfig,
 	QuotaProviderId,
 	QuotaStatusPayload,
+	QuotaValueCycleSessionsPayload,
+	QuotaValueCyclesPayload,
 	QuotaValuePayload,
 	SearchPayload,
 	SessionDetailLevel,
@@ -690,6 +692,54 @@ export const api = {
 				providerId: params.providerId,
 				periodDays: params.periodDays,
 				historyDays: params.historyDays,
+			})}`,
+			requestOptions,
+		),
+	quotaValueCycles: (
+		params: {
+			providerId?: QuotaProviderId;
+			accountKey?: string;
+			pool?: string;
+			windowType?: string;
+			model?: string;
+			cleanOnly?: boolean;
+			historyDays?: number;
+			limit?: number;
+			offset?: number;
+		} = {},
+		requestOptions?: RequestOptions,
+	) =>
+		getJson<QuotaValueCyclesPayload>(
+			`/api/quotas/value/cycles${queryString({
+				providerId: params.providerId,
+				accountKey: params.accountKey,
+				pool: params.pool,
+				windowType: params.windowType,
+				model: params.model,
+				cleanOnly: params.cleanOnly ? "true" : undefined,
+				historyDays: params.historyDays,
+				limit: params.limit,
+				offset: params.offset,
+			})}`,
+			requestOptions,
+		),
+	quotaValueCycleSessions: (
+		params: {
+			providerId: QuotaProviderId;
+			poolKey?: string | null;
+			startMs: number;
+			endMs: number;
+			model?: string | null;
+		},
+		requestOptions?: RequestOptions,
+	) =>
+		getJson<QuotaValueCycleSessionsPayload>(
+			`/api/quotas/value/cycles/sessions${queryString({
+				providerId: params.providerId,
+				pool: params.poolKey ?? undefined,
+				startMs: params.startMs,
+				endMs: params.endMs,
+				model: params.model ?? undefined,
 			})}`,
 			requestOptions,
 		),

@@ -438,10 +438,30 @@ function buildGeminiWindows(
 		key: "pro" | "flash" | "lite";
 		id: string;
 		label: string;
+		poolKey: string;
+		poolLabel: string;
 	}> = [
-		{ key: "pro", id: "gemini_pro", label: "Gemini Pro" },
-		{ key: "flash", id: "gemini_flash", label: "Gemini Flash" },
-		{ key: "lite", id: "gemini_flash_lite", label: "Gemini Flash Lite" },
+		{
+			key: "pro",
+			id: "gemini_pro",
+			label: "Gemini Pro",
+			poolKey: "pro",
+			poolLabel: "Gemini Pro",
+		},
+		{
+			key: "flash",
+			id: "gemini_flash",
+			label: "Gemini Flash",
+			poolKey: "flash",
+			poolLabel: "Gemini Flash",
+		},
+		{
+			key: "lite",
+			id: "gemini_flash_lite",
+			label: "Gemini Flash Lite",
+			poolKey: "flash_lite",
+			poolLabel: "Gemini Flash Lite",
+		},
 	];
 
 	const windows: QuotaWindow[] = [];
@@ -455,6 +475,9 @@ function buildGeminiWindows(
 			buildQuotaWindow({
 				id: def.id,
 				label: def.label,
+				poolKey: def.poolKey,
+				poolLabel: def.poolLabel,
+				isSubWindow: false,
 				remainingPercent,
 				windowMinutes: 1440,
 				resetsAt: entry.resetsAt,

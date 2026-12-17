@@ -66,6 +66,9 @@ function parseWindsurfPlanPayload(
 				buildQuotaWindow({
 					id: "daily",
 					label: "Daily",
+					poolKey: "default",
+					poolLabel: "Default",
+					isSubWindow: false,
 					remainingPercent: q.dailyRemainingPercent,
 					windowMinutes: 1440,
 					resetsAt: normalizeResetTime(q.dailyResetAtUnix, nowMs),
@@ -79,6 +82,9 @@ function parseWindsurfPlanPayload(
 				buildQuotaWindow({
 					id: "weekly",
 					label: "Weekly",
+					poolKey: "default",
+					poolLabel: "Default",
+					isSubWindow: false,
 					remainingPercent: q.weeklyRemainingPercent,
 					windowMinutes: 10_080,
 					resetsAt: normalizeResetTime(q.weeklyResetAtUnix, nowMs),
@@ -104,6 +110,9 @@ function parseWindsurfPlanPayload(
 				buildQuotaWindow({
 					id: "prompt_credits",
 					label: "Prompt credits",
+					poolKey: "prompt_credits",
+					poolLabel: "Prompt credits",
+					isSubWindow: false,
 					usedAmount: promptUsed,
 					limitAmount: promptLimit,
 					windowMinutes: 43_200,
@@ -121,6 +130,9 @@ function parseWindsurfPlanPayload(
 				buildQuotaWindow({
 					id: "flow_credits",
 					label: "Flow credits",
+					poolKey: "flow_credits",
+					poolLabel: "Flow credits",
+					isSubWindow: false,
 					usedAmount: flowUsed,
 					limitAmount: flowLimit,
 					windowMinutes: 43_200,
