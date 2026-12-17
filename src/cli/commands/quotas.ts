@@ -37,26 +37,94 @@ import {
 
 const QUOTA_SUBACTIONS = ["value", "config", "import-codexbar"] as const;
 
-const usdFormat = new Intl.NumberFormat("en-US", {
+const usdSmallFormat = new Intl.NumberFormat("en-US", {
 	style: "currency",
 	currency: "USD",
 	minimumFractionDigits: 2,
 	maximumFractionDigits: 2,
 });
 
+const usdMediumFormat = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	minimumFractionDigits: 0,
+	maximumFractionDigits: 1,
+});
+
+const usdLargeFormat = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	minimumFractionDigits: 0,
+	maximumFractionDigits: 0,
+});
+
 function formatUsdOrDash(value: number | null): string {
 	if (value === null || !Number.isFinite(value)) return "-";
-	return usdFormat.format(value);
+	const abs = Math.abs(value);
+	if (abs === 0) return "$0";
+	if (abs < 1) return usdSmallFormat.format(value);
+	if (abs < 10) return usdMediumFormat.format(value);
+	return usdLargeFormat.format(value);
+}
+
+function formatPriceOrDash(value: number | null): string {
+	if (value === null || !Number.isFinite(value)) return "-";
+	if (value === 0) return "$0";
+	return usdSmallFormat.format(value).replace(/\.00$/u, "");
 }
 
 function formatMultiplierOrDash(value: number | null): string {
 	if (value === null || !Number.isFinite(value)) return "-";
-	return `${value.toFixed(1)}x`;
+	if (Math.abs(value) >= 10) {
+		const rounded = Math.round(value);
+		return `${rounded === 0 ? 0 : rounded}x`;
+	}
+	const formatted = value.toFixed(1).replace(/\.0$/u, "");
+	return `${formatted === "-0" ? "0" : formatted}x`;
 }
 
-function formatUtilizationOrDash(ratio: number | null): string {
-	if (ratio === null || !Number.isFinite(ratio)) return "-";
-	return `${Math.round(ratio * 100)}%`;
+function formatWholePercentOrDash(percent: number | null | undefined): string {
+	if (percent === null || percent === undefined || !Number.isFinite(percent)) {
+		return "-";
+	}
+	const rounded = Math.round(percent);
+	return `${rounded === 0 ? 0 : rounded}%`;
+}
+
+function formatPercentOrDash(ratio: number | null | undefined): string {
+	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
+		return "-";
+	}
+	return formatWholePercentOrDash(ratio * 100);
+}
+
+function formatCompactUnit(scaled: number, suffix: string): string {
+	if (Math.abs(scaled) >= 10) {
+		const rounded = Math.round(scaled);
+		return `${rounded === 0 ? 0 : rounded}${suffix}`;
+	}
+	const formatted = scaled.toFixed(1).replace(/\.0$/u, "");
+	return `${formatted === "-0" ? "0" : formatted}${suffix}`;
+}
+
+function formatCompactCount(value: number): string {
+	if (!Number.isFinite(value)) return "-";
+	const abs = Math.abs(value);
+	if (abs >= 1_000_000_000) {
+		return formatCompactUnit(value / 1_000_000_000, "B");
+	}
+	if (abs >= 1_000_000) {
+		return formatCompactUnit(value / 1_000_000, "M");
+	}
+	if (abs >= 1_000) {
+		return formatCompactUnit(value / 1_000, "k");
+	}
+	if (abs >= 10) {
+		const rounded = Math.round(value);
+		return formatNumber(rounded === 0 ? 0 : rounded);
+	}
+	const formatted = value.toFixed(1).replace(/\.0$/u, "");
+	return formatted === "-0" ? "0" : formatted;
 }
 
 function resolveDbPath(dbPath: string | undefined): string {
@@ -177,13 +245,17 @@ function formatWindowCell(win: QuotaWindow | undefined): string {
 		return "Unlimited";
 	}
 	if (win.remainingPercent !== null) {
-		return `${Math.round(win.remainingPercent)}% left (${win.label})`;
+		return `${formatWholePercentOrDash(win.remainingPercent)} left (${win.label})`;
 	}
 	if (win.usedPercent !== null) {
-		return `${Math.round(win.usedPercent)}% used (${win.label})`;
+		return `${formatWholePercentOrDash(win.usedPercent)} used (${win.label})`;
 	}
 	if (win.usedAmount !== null && win.limitAmount !== null) {
-		return `${win.usedAmount}/${win.limitAmount} ${win.unit ?? ""}`.trim();
+		const unit = win.unit?.trim() ?? "";
+		if (unit.toUpperCase() === "USD") {
+			return `${formatUsdOrDash(win.usedAmount)}/${formatUsdOrDash(win.limitAmount)}`;
+		}
+		return `${formatCompactCount(win.usedAmount)}/${formatCompactCount(win.limitAmount)} ${unit}`.trim();
 	}
 	return win.label;
 }
@@ -260,13 +332,6 @@ function pickCadenceCapacity(
 		})),
 	);
 	return formatUsdOrDash(combined.capacityUsd);
-}
-
-function formatPercentOrDash(ratio: number | null | undefined): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
-		return "-";
-	}
-	return `${(ratio * 100).toFixed(0)}%`;
 }
 
 function formatShortIsoDate(ms: number): string {
@@ -399,8 +464,8 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 				window: c.windowLabel || c.windowId,
 				start: formatShortIsoDate(c.cycleStartMs),
 				end: formatShortIsoDate(c.cycleEndMs),
-				delta: `${c.deltaPercent.toFixed(1)}%`,
-				endPct: `${c.endPercent.toFixed(1)}%`,
+				delta: formatWholePercentOrDash(c.deltaPercent),
+				endPct: formatWholePercentOrDash(c.endPercent),
 				usd: formatUsdOrDash(c.usageUsd),
 				cap: formatUsdOrDash(c.impliedCapacityUsd),
 				model: c.dominantModel ?? "-",
@@ -481,10 +546,10 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 		const rows = providers.map((report) => ({
 			provider: report.displayName,
 			plan: report.planName ?? "-",
-			price: formatUsdOrDash(report.monthlyPriceUsd),
+			price: formatPriceOrDash(report.monthlyPriceUsd),
 			planMult: formatMultiplierOrDash(report.planMultiplier),
 			realized: formatMultiplierOrDash(report.realizedMultiplier),
-			util: formatUtilizationOrDash(report.utilizationRatio),
+			util: formatPercentOrDash(report.utilizationRatio),
 			fiveHour: pickCadenceCapacity(report, "five_hour"),
 			weekly: pickCadenceCapacity(report, "weekly"),
 			samples: formatNumber(report.totalObservations),
@@ -537,7 +602,9 @@ async function runQuotasValueCommand(args: string[]): Promise<void> {
 					win.diagnostics?.cvRmsePercent !== null &&
 					win.diagnostics?.cvRmsePercent !== undefined
 				) {
-					fitParts.push(`RMSE ${win.diagnostics.cvRmsePercent.toFixed(1)}%`);
+					fitParts.push(
+						`RMSE ${formatWholePercentOrDash(win.diagnostics.cvRmsePercent)}`,
+					);
 				}
 				const fitLabel = fitParts.length > 0 ? fitParts.join(", ") : "-";
 
@@ -658,7 +725,7 @@ function renderQuotaConfigsTable(
 	const rows = configs.map((cfg) => ({
 		provider: cfg.providerId,
 		enabled: cfg.enabled ? style.green("Yes") : style.dim("No"),
-		price: formatUsdOrDash(cfg.monthlyPriceUsd ?? null),
+		price: formatPriceOrDash(cfg.monthlyPriceUsd ?? null),
 		region: cfg.region ?? "-",
 		key: cfg.hasManualKey ? (cfg.maskedKey ?? "Configured") : "-",
 	}));

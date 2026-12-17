@@ -13,6 +13,7 @@ import type {
 } from "@shared/types";
 import {
 	buildPoolModelCapacityRows,
+	buildPoolSummaryItems,
 	buildValueTrendChartData,
 	buildWeeklyTrendChartData,
 	classifyQuotaPace,
@@ -20,6 +21,7 @@ import {
 	formatCyclePercent,
 	formatCycleTimeRange,
 	formatExtraUsageValueLocalized,
+	formatQuotaCompactNumber,
 	formatQuotaMultiplier,
 	formatQuotaPlanName,
 	formatQuotaUsd,
@@ -1394,17 +1396,43 @@ describe("quota-format helpers", () => {
 		const tEn = fixedT("en");
 		const tZh = fixedT("zh-CN");
 
-		expect(formatQuotaUsd(12)).toBe("$12.00");
-		expect(formatQuotaUsd(20, true)).toBe("$20");
+		expect(formatQuotaUsd(11.2)).toBe("$11");
+		expect(formatQuotaUsd(56.4)).toBe("$56");
+		expect(formatQuotaUsd(221.3)).toBe("$221");
+		expect(formatQuotaUsd(3280.4)).toBe("$3,280");
+		expect(formatQuotaUsd(8.34)).toBe("$8.3");
+		expect(formatQuotaUsd(5.02)).toBe("$5");
+		expect(formatQuotaUsd(9.96)).toBe("$10");
+		expect(formatQuotaUsd(0.45)).toBe("$0.45");
+		expect(formatQuotaUsd(0)).toBe("$0");
 		expect(formatQuotaUsd(0.0042)).toBe("$0.0042");
+		expect(formatQuotaUsd(20, true)).toBe("$20");
+		expect(formatQuotaUsd(19.99, true)).toBe("$19.99");
 		expect(formatQuotaUsd(null)).toBe("—");
 
-		expect(formatQuotaMultiplier(4.26)).toBe("4.3×");
+		expect(formatQuotaMultiplier(3.44)).toBe("3.4×");
+		expect(formatQuotaMultiplier(5.02)).toBe("5×");
+		expect(formatQuotaMultiplier(9.96)).toBe("10×");
+		expect(formatQuotaMultiplier(12.4)).toBe("12×");
+		expect(formatQuotaMultiplier(15.6)).toBe("16×");
 		expect(formatQuotaMultiplier(120.4)).toBe("120×");
 		expect(formatQuotaMultiplier(null)).toBe("—");
 
 		expect(formatCyclePercent(84)).toBe("84%");
-		expect(formatCyclePercent(12.34)).toBe("12.3%");
+		expect(formatCyclePercent(29.4)).toBe("29%");
+		expect(formatCyclePercent(90.6)).toBe("91%");
+		expect(formatCyclePercent(12.34)).toBe("12%");
+		expect(formatCyclePercent(null)).toBe("—");
+
+		expect(formatQuotaCompactNumber(48_320_000)).toBe("48M");
+		expect(formatQuotaCompactNumber(313_450_000)).toBe("313M");
+		expect(formatQuotaCompactNumber(3_520_000)).toBe("3.5M");
+		expect(formatQuotaCompactNumber(5_010_000)).toBe("5M");
+		expect(formatQuotaCompactNumber(2_240)).toBe("2.2k");
+		expect(formatQuotaCompactNumber(12_400)).toBe("12k");
+		expect(formatQuotaCompactNumber(313)).toBe("313");
+		expect(formatQuotaCompactNumber(0)).toBe("0");
+		expect(formatQuotaCompactNumber(null)).toBe("—");
 
 		expect(localizePoolLabel(tZh, "default", "Default")).toBe("默认额度池");
 		expect(localizePoolLabel(tEn, "3p", "Claude/GPT")).toBe("Claude/GPT");
@@ -1693,5 +1721,154 @@ describe("quota-format helpers", () => {
 
 		const secondUrl = new URL(requestedUrls[1] ?? "", "http://localhost");
 		expect(secondUrl.searchParams.has("accountKey")).toBe(false);
+	});
+
+	test("buildPoolSummaryItems and Quota Value progressive disclosure render calm summary by default", () => {
+		const makeDist = (median: number) => ({
+			sampleCount: 4,
+			mean: median,
+			median,
+			p25: median * 0.9,
+			p75: median * 1.1,
+			min: median * 0.8,
+			max: median * 1.2,
+		});
+		const emptyDist = {
+			sampleCount: 0,
+			mean: 0,
+			median: 0,
+			p25: 0,
+			p75: 0,
+			min: 0,
+			max: 0,
+		};
+		const makeModelEst = (
+			overrides: Partial<QuotaModelCapacityEstimate>,
+		): QuotaModelCapacityEstimate => ({
+			model: "claude-opus-4-6",
+			isOther: false,
+			sampleCount: 4,
+			pureSampleCount: 2,
+			totalUsageUsd: 30,
+			totalTokens: 20_000_000,
+			totalRequests: 1_100,
+			periodMixShare: 0.65,
+			estimatedCapacityUsd: 11.2,
+			estimatedCapacityTokens: 48_320_000,
+			estimatedCapacityRequests: 2_240,
+			pureMedianUsd: 11.2,
+			pureP25Usd: 10.1,
+			pureP75Usd: 12.4,
+			pureUsdDistribution: null,
+			...overrides,
+		});
+		const makeWindowEst = (
+			overrides: Partial<QuotaWindowCapacityEstimate>,
+		): QuotaWindowCapacityEstimate => ({
+			windowId: "five_hour",
+			windowLabel: "5-hour session",
+			windowMinutes: 300,
+			cadence: "five_hour",
+			poolKey: "default",
+			poolLabel: "Default",
+			isSubWindow: false,
+			hasUsageData: true,
+			hasExplicitLimit: false,
+			sampleCount: 5,
+			totalDeltaPercent: 250,
+			estimatedCapacityUsd: 11.2,
+			effectiveCapacityUsd: 11.2,
+			effectiveMultiplier: 12.4,
+			diagnostics: null,
+			models: [
+				makeModelEst({ model: "claude-opus-4-6" }),
+				makeModelEst({
+					model: "claude-sonnet-4-6",
+					periodMixShare: 0.35,
+					estimatedCapacityUsd: 14.8,
+				}),
+			],
+			usdDistribution: makeDist(11.2),
+			tokensDistribution: makeDist(48_320_000),
+			requestsDistribution: makeDist(2_240),
+			sessionsDistribution: makeDist(18),
+			latestObservationAt: 1_750_000_000_000,
+			impliedMonthlyUsd: null,
+			...overrides,
+		});
+
+		const pool: QuotaPoolValueSummary = {
+			poolKey: "default",
+			poolLabel: "Default",
+			hasUsageData: true,
+			sampleCount: 8,
+			bindingCadence: "weekly",
+			bindingWindowId: "weekly",
+			estimatedMonthlyCapacityUsd: 239.4,
+			planMultiplier: 11.97,
+			periodUsageUsd: 69.2,
+			periodTokens: 313_450_000,
+			periodRequests: 2_240,
+			windows: [
+				makeWindowEst({
+					windowId: "five_hour",
+					cadence: "five_hour",
+					estimatedCapacityUsd: 11.2,
+					effectiveCapacityUsd: 11.2,
+					tokensDistribution: makeDist(48_320_000),
+					requestsDistribution: makeDist(2_240),
+				}),
+				makeWindowEst({
+					windowId: "weekly",
+					windowLabel: "Weekly",
+					windowMinutes: 10_080,
+					cadence: "weekly",
+					estimatedCapacityUsd: 55.8,
+					effectiveCapacityUsd: 55.8,
+					impliedMonthlyUsd: 239.4,
+					tokensDistribution: makeDist(313_450_000),
+					requestsDistribution: makeDist(12_400),
+				}),
+			],
+		};
+
+		const breakdown = buildPoolModelCapacityRows(pool, 20);
+		const summaryItems = buildPoolSummaryItems(breakdown);
+		expect(summaryItems).toHaveLength(2);
+		expect(summaryItems[0]?.kind).toBe("five_hour");
+		expect(summaryItems[0]?.capacityUsd).toBe(11.2);
+		expect(summaryItems[1]?.kind).toBe("secondary");
+		expect(summaryItems[1]?.capacityUsd).toBe(55.8);
+
+		const explicitPool: QuotaPoolValueSummary = {
+			...pool,
+			hasUsageData: false,
+			windows: [
+				makeWindowEst({
+					windowId: "monthly_credits",
+					windowLabel: "Monthly credits",
+					cadence: "monthly",
+					windowMinutes: 43_200,
+					hasUsageData: false,
+					hasExplicitLimit: true,
+					estimatedCapacityUsd: 70,
+					effectiveCapacityUsd: 70,
+					impliedMonthlyUsd: 70,
+					effectiveMultiplier: 3.5,
+					models: [],
+					usdDistribution: emptyDist,
+					tokensDistribution: emptyDist,
+					requestsDistribution: emptyDist,
+					sessionsDistribution: emptyDist,
+				}),
+			],
+		};
+		const explicitSummary = buildPoolSummaryItems(
+			buildPoolModelCapacityRows(explicitPool, 20),
+		);
+		expect(explicitSummary).toHaveLength(1);
+		expect(explicitSummary[0]?.kind).toBe("explicit");
+		expect(explicitSummary[0]?.isExplicitLimit).toBe(true);
+		expect(explicitSummary[0]?.capacityUsd).toBe(70);
 	});
 });

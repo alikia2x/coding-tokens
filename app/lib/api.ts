@@ -193,6 +193,39 @@ function rangeQuery(range: { from: number | null; until: number | null }) {
 	};
 }
 
+export interface SingleSessionExportRequestOptions {
+	includeTimestamps?: boolean;
+	includeTokenStats?: boolean;
+	includeSubagents?: boolean;
+	turnStart?: number;
+	turnEnd?: number;
+}
+
+function buildSingleSessionExportBody(
+	level: SessionDetailLevel,
+	options?: SingleSessionExportRequestOptions,
+	extra?: { directory?: string; download?: boolean },
+) {
+	return {
+		level,
+		...(extra?.directory ? { directory: extra.directory } : {}),
+		...(extra?.download ? { download: true } : {}),
+		...(options?.includeTimestamps !== undefined
+			? { includeTimestamps: options.includeTimestamps }
+			: {}),
+		...(options?.includeTokenStats !== undefined
+			? { includeTokenStats: options.includeTokenStats }
+			: {}),
+		...(options?.includeSubagents !== undefined
+			? { includeSubagents: options.includeSubagents }
+			: {}),
+		...(options?.turnStart !== undefined
+			? { turnStart: options.turnStart }
+			: {}),
+		...(options?.turnEnd !== undefined ? { turnEnd: options.turnEnd } : {}),
+	};
+}
+
 export const api = {
 	resolveSession: (id: string, requestOptions?: RequestOptions) =>
 		getJson<{
@@ -415,40 +448,20 @@ export const api = {
 		sessionId: string,
 		level: SessionDetailLevel,
 		directory?: string,
-		options?: {
-			includeTimestamps?: boolean;
-			includeTokenStats?: boolean;
-			includeSubagents?: boolean;
-		},
+		options?: SingleSessionExportRequestOptions,
 	): Promise<SessionExportResult> =>
 		sendJson(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
 				sessionId,
 			)}/export`,
 			"POST",
-			{
-				level,
-				...(directory ? { directory } : {}),
-				...(options?.includeTimestamps !== undefined
-					? { includeTimestamps: options.includeTimestamps }
-					: {}),
-				...(options?.includeTokenStats !== undefined
-					? { includeTokenStats: options.includeTokenStats }
-					: {}),
-				...(options?.includeSubagents !== undefined
-					? { includeSubagents: options.includeSubagents }
-					: {}),
-			},
+			buildSingleSessionExportBody(level, options, { directory }),
 		),
 	downloadSessionMarkdown: async (
 		harness: string,
 		sessionId: string,
 		level: SessionDetailLevel,
-		options?: {
-			includeTimestamps?: boolean;
-			includeTokenStats?: boolean;
-			includeSubagents?: boolean;
-		},
+		options?: SingleSessionExportRequestOptions,
 	): Promise<string> => {
 		const response = await fetch(
 			`/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
@@ -457,19 +470,9 @@ export const api = {
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					level,
-					download: true,
-					...(options?.includeTimestamps !== undefined
-						? { includeTimestamps: options.includeTimestamps }
-						: {}),
-					...(options?.includeTokenStats !== undefined
-						? { includeTokenStats: options.includeTokenStats }
-						: {}),
-					...(options?.includeSubagents !== undefined
-						? { includeSubagents: options.includeSubagents }
-						: {}),
-				}),
+				body: JSON.stringify(
+					buildSingleSessionExportBody(level, options, { download: true }),
+				),
 			},
 		);
 		if (!response.ok) {

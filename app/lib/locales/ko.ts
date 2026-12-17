@@ -378,6 +378,17 @@ export const ko: Record<TranslationKey, string> = {
 	"sessions.empty": "빈 세션",
 	"sessions.expandAll": "모두 펼치기",
 	"sessions.exportDetailLevel": "상세 수준",
+	"sessions.exportRange": "범위",
+	"sessions.exportRangeCustom": "범위 지정",
+	"sessions.exportPresetUpToCurrent": "현재까지",
+	"sessions.exportPresetFromCurrent": "현재부터",
+	"sessions.exportPresetLast10": "최근 10턴",
+	"sessions.exportRangeStart": "시작",
+	"sessions.exportRangeEnd": "끝",
+	"sessions.exportSelectedTurns": "{{formatted}}턴 선택됨",
+	"sessions.exportSelectedTurns_one": "{{formatted}}턴 선택됨",
+	"sessions.exportSelectedTurns_other": "{{formatted}}턴 선택됨",
+	"sessions.exportSearchTurns": "턴 번호 또는 프롬프트 검색",
 	"sessions.exportFilteredCount":
 		"현재 필터링된 세션 {{formatted}}개를 Markdown 파일로 내보냅니다.",
 	"sessions.exportFilteredCount_one":
@@ -753,6 +764,10 @@ export const ko: Record<TranslationKey, string> = {
 	"quotas.value.poolNoUsage":
 		"{{pool}} 풀에 연결된 로컬 사용 기록이 아직 없습니다.",
 	"quotas.value.otherModels": "기타 모델",
+	"quotas.value.modelBreakdownTitle": "모델별 분석",
+	"quotas.value.modelCount": "모델 {{count}}개",
+	"quotas.value.modelCount_one": "모델 {{count}}개",
+	"quotas.value.modelCount_other": "모델 {{count}}개",
 	"quotas.value.col.model": "모델",
 	"quotas.value.col.fiveHourCapacity": "5시간 전체 용량",
 	"quotas.value.col.weeklyCapacity": "주간 전체 용량",

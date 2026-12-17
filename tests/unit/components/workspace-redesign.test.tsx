@@ -1466,6 +1466,149 @@ describe("Workspace Redesign UI Suite", () => {
 		}
 	});
 
+	test("TurnMinimap anchors hover/focus previews dynamically to target Y, updates on scroll, clamps bounds, and bridges group hover", async () => {
+		const entries = Array.from({ length: 60 }, (_, i) => ({
+			id: `e-${i}`,
+			index: i,
+			startedAt: 1_700_000_000_000 + i * 60_000,
+			promptText: `Prompt ${i}`,
+		}));
+
+		const origGetBCR = win.HTMLElement.prototype.getBoundingClientRect;
+		const makeRect = (top: number, height: number) =>
+			new win.DOMRect(0, top, 20, height);
+
+		let trackScrollTop = 0;
+		let popoverHeight = 100;
+		const navRect = makeRect(40, 500); // [40, 540]
+		const wrapperRect = makeRect(40, 500);
+
+		win.HTMLElement.prototype.getBoundingClientRect = function (
+			this: HTMLElement,
+		) {
+			if (this.tagName === "NAV") return navRect;
+			if (
+				this.tagName === "DIV" &&
+				this.parentElement?.tagName === "NAV" &&
+				this.classList.contains("relative")
+			) {
+				return wrapperRect;
+			}
+			if (this.tagName === "SECTION") {
+				return makeRect(0, popoverHeight);
+			}
+			const dotAttr = this.getAttribute("data-minimap-dot");
+			if (dotAttr !== null) {
+				const pos = Number(dotAttr);
+				// dot 0 sits near top edge (top: 42 -> center 47), later dots move down
+				return makeRect(42 + pos * 24 - trackScrollTop, 10);
+			}
+			const groupAttr = this.getAttribute("data-minimap-group");
+			if (groupAttr !== null) {
+				const idx = Number(groupAttr);
+				return makeRect(320 + idx * 36 - trackScrollTop, 16);
+			}
+			return origGetBCR.call(this);
+		} as typeof origGetBCR;
+
+		try {
+			root.render(
+				React.createElement(TurnMinimap, {
+					entries,
+					activeTurnIndex: 2,
+					onSelectTurn: () => {},
+				}),
+			);
+			await sleep(30);
+
+			const minimapNav = container.querySelector(
+				"nav[aria-label='Jump to turn']",
+			);
+			expect(minimapNav).not.toBeNull();
+
+			// 1. Hovering dot 4 (center = 42 + 4*24 + 5 = 143, relative to wrapper top 40 => 103px)
+			const dot4 = minimapNav?.querySelector("button[data-minimap-dot='4']");
+			expect(dot4).not.toBeNull();
+			dot4?.dispatchEvent(
+				new win.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+			);
+			await sleep(20);
+
+			let popover = minimapNav?.querySelector("section") as HTMLElement | null;
+			expect(popover).not.toBeNull();
+			expect(popover?.className).not.toContain("top-1/2");
+			expect(popover?.style.top).toBe("103px");
+
+			// 2. Focusing dot 10 moves preview to dot 10's Y (center = 42 + 240 + 5 = 287 => 247px)
+			const dot10 = minimapNav?.querySelector("button[data-minimap-dot='10']");
+			expect(dot10).not.toBeNull();
+			dot10?.dispatchEvent(
+				new win.FocusEvent("focusin", { bubbles: true }) as unknown as Event,
+			);
+			await sleep(20);
+
+			popover = minimapNav?.querySelector("section") as HTMLElement | null;
+			expect(popover?.style.top).toBe("247px");
+
+			// 3. Scrolling track by 60px shifts focused dot 10 up by 60px => 187px
+			const track = minimapNav?.querySelector(
+				"div.overflow-y-auto",
+			) as HTMLDivElement | null;
+			expect(track).not.toBeNull();
+			trackScrollTop = 60;
+			track?.dispatchEvent(new win.Event("scroll") as unknown as Event);
+			await sleep(20);
+
+			popover = minimapNav?.querySelector("section") as HTMLElement | null;
+			expect(popover?.style.top).toBe("187px");
+
+			// 4. Top dot clamping: dot 0 center = 47 (< nav.top 40 + halfHeight 50 = 90)
+			// Clamped center = 90 => 90 - 40 = 50px (so top edge stays at nav.top = 40)
+			trackScrollTop = 0;
+			const dot0 = minimapNav?.querySelector("button[data-minimap-dot='0']");
+			dot0?.dispatchEvent(
+				new win.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+			);
+			await sleep(20);
+
+			popover = minimapNav?.querySelector("section") as HTMLElement | null;
+			expect(popover?.style.top).toBe("50px");
+
+			// 5. Group capsule preview anchors dynamically, clamps at bottom, and keeps open via hover bridge
+			popoverHeight = 260;
+			const group4 = minimapNav?.querySelector(
+				"button[data-minimap-group='4']",
+			);
+			expect(group4).not.toBeNull();
+			// group 4 center = 320 + 4*36 + 8 = 472; nav.bottom 540 - halfHeight 130 = 410 => clamped 410 - 40 = 370px
+			group4?.dispatchEvent(
+				new win.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+			);
+			await sleep(20);
+
+			popover = minimapNav?.querySelector("section") as HTMLElement | null;
+			expect(popover).not.toBeNull();
+			expect(popover?.className).toContain("left-7");
+			expect(popover?.className).not.toContain("top-1/2");
+			expect(popover?.style.top).toBe("370px");
+
+			const bridge = popover?.querySelector("[data-minimap-bridge='true']");
+			expect(bridge).not.toBeNull();
+
+			// Leaving nav triggers 140ms close timer, cancelled immediately by entering the hover bridge
+			minimapNav?.dispatchEvent(
+				new win.MouseEvent("mouseout", { bubbles: true }) as unknown as Event,
+			);
+			bridge?.dispatchEvent(
+				new win.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+			);
+			await sleep(180);
+			expect(minimapNav?.querySelector("section")).not.toBeNull();
+		} finally {
+			win.HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+		}
+	});
+
 	test("SessionRoleBadge renders a single non-redundant badge and omits when title matches role", async () => {
 		root.render(
 			React.createElement(

@@ -621,6 +621,19 @@ function validateExportDirectory(raw: unknown): string | undefined {
 	return normalized;
 }
 
+function validateTurnBound(
+	raw: unknown,
+	field: "turnStart" | "turnEnd",
+): number | undefined {
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1) {
+		throw new ApiValidationError(
+			`${field} must be a positive integer greater than or equal to 1`,
+		);
+	}
+	return raw;
+}
+
 function validateRevealPath(raw: unknown): string {
 	if (typeof raw !== "string") {
 		throw new ApiValidationError("path is required");
@@ -1538,12 +1551,29 @@ export async function handleApi(
 					? body.includeTokenStats
 					: false;
 			const includeSubagents = body.includeSubagents === true;
+			const turnStart = validateTurnBound(body.turnStart, "turnStart");
+			const turnEnd = validateTurnBound(body.turnEnd, "turnEnd");
+			if (
+				turnStart !== undefined &&
+				turnEnd !== undefined &&
+				turnEnd < turnStart
+			) {
+				throw new ApiValidationError(
+					"turnEnd must be greater than or equal to turnStart",
+				);
+			}
 			const directory = validateExportDirectory(body.directory);
 			if (body.download === true) {
 				const rendered = await renderSingleSessionExport(
 					`${harness}:${sessionId}`,
 					level,
-					{ includeTimestamps, includeTokenStats, includeSubagents },
+					{
+						includeTimestamps,
+						includeTokenStats,
+						includeSubagents,
+						turnStart,
+						turnEnd,
+					},
 				);
 				if (rendered.subagents.length > 0) {
 					const zipBytes = createZipArchive([
@@ -1572,7 +1602,13 @@ export async function handleApi(
 				`${harness}:${sessionId}`,
 				level,
 				directory,
-				{ includeTimestamps, includeTokenStats, includeSubagents },
+				{
+					includeTimestamps,
+					includeTokenStats,
+					includeSubagents,
+					turnStart,
+					turnEnd,
+				},
 			);
 			return json(result);
 		}

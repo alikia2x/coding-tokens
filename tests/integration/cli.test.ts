@@ -10,6 +10,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { openStoreDatabase } from "../../server/data/database";
+import { insertQuotaSnapshots } from "../../server/data/quota-db";
 import { KNOWN_HARNESS_NAMES } from "../../shared/types";
 
 describe("CLI Integration Suite (Feature 1)", () => {
@@ -259,6 +261,146 @@ describe("CLI Integration Suite (Feature 1)", () => {
 				},
 			},
 		]);
+		writeCodexRollout("rollout-2026-03-17T11-00-00-codex-cli-turns.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-17T11:00:00.000Z",
+				payload: {
+					id: "codex-cli-turns",
+					timestamp: "2026-03-17T11:00:00.000Z",
+					cwd: "/workspace/sample-project",
+				},
+			},
+			{
+				type: "turn_context",
+				timestamp: "2026-03-17T11:00:00.500Z",
+				payload: { model: "gpt-5" },
+			},
+			{
+				type: "event_msg",
+				timestamp: "2026-03-17T11:00:00.800Z",
+				payload: { type: "task_started", turn_id: "turn-1" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T11:00:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI turn 1 prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T11:00:05.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI turn 1 answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-17T11:00:06.000Z",
+				payload: { usage: { input_tokens: 100, output_tokens: 25 } },
+			},
+			{
+				type: "event_msg",
+				timestamp: "2026-03-17T11:04:59.000Z",
+				payload: { type: "task_started", turn_id: "turn-2" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T11:05:00.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI turn 2 prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T11:05:05.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI turn 2 answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-17T11:05:06.000Z",
+				payload: { usage: { input_tokens: 220, output_tokens: 55 } },
+			},
+			{
+				type: "event_msg",
+				timestamp: "2026-03-17T11:09:59.000Z",
+				payload: { type: "task_started", turn_id: "turn-3" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T11:10:00.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI turn 3 prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T11:10:05.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI turn 3 answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-17T11:10:06.000Z",
+				payload: { usage: { input_tokens: 340, output_tokens: 85 } },
+			},
+		]);
+		writeCodexRollout(
+			"rollout-2026-03-17T11-05-02-codex-cli-turns-sub2.jsonl",
+			[
+				{
+					type: "session_meta",
+					timestamp: "2026-03-17T11:05:02.000Z",
+					payload: {
+						id: "codex-cli-turns-sub2",
+						timestamp: "2026-03-17T11:05:02.000Z",
+						cwd: "/workspace/sample-project",
+						source: {
+							subagent: {
+								thread_spawn: {
+									parent_thread_id: "codex-cli-turns",
+									agent_role: "explorer",
+								},
+							},
+						},
+					},
+				},
+				{
+					type: "response_item",
+					timestamp: "2026-03-17T11:05:03.000Z",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [{ type: "text", text: "Subagent in turn 2." }],
+					},
+				},
+				{
+					type: "response_item",
+					timestamp: "2026-03-17T11:05:04.000Z",
+					payload: {
+						type: "message",
+						role: "assistant",
+						content: [{ type: "text", text: "Subagent turn 2 answer." }],
+					},
+				},
+			],
+		);
 	});
 
 	afterAll(() => {
@@ -854,6 +996,122 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			).toBe(true);
 		});
 
+		test("CLI-T3-15: export --turns supports N-M, N-, -M, N specs, help text, and subagent scoping", async () => {
+			const helpRes = await execCli(["export", "--help"]);
+			expect(helpRes.exitCode).toBe(0);
+			expect(helpRes.stdout).toContain("--turns <spec>");
+
+			// Missing --session fails with usage error
+			const noSessionRes = await execCli(["export", "--turns", "1-2"]);
+			expect(noSessionRes.exitCode).toBe(2);
+			expect(noSessionRes.stderr).toContain(
+				"--turns requires a single --session",
+			);
+
+			// Closed range 1-2 with --include-subagents includes turn 2 subagent
+			const rangeDir = path.join(suiteTmp, "exports-turns-1-2");
+			const rangeRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-turns",
+				"--turns",
+				"1-2",
+				"--include-token-stats",
+				"--include-subagents",
+				"--no-timestamps",
+				"--out",
+				rangeDir,
+				"--format",
+				"json",
+			]);
+			expect(rangeRes.exitCode).toBe(0);
+			const rangeJson = JSON.parse(rangeRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(rangeJson.filesWritten).toBe(2);
+			expect(rangeJson.subagentCount).toBe(1);
+			const rangeFiles = readdirSync(rangeDir).filter((f) => f.endsWith(".md"));
+			expect(rangeFiles.length).toBe(1);
+			expect(rangeFiles[0]).toContain("-turns-1-2.md");
+			const rangeMd = readFileSync(
+				path.join(rangeDir, rangeFiles[0] as string),
+				"utf8",
+			);
+			expect(rangeMd).toContain("Turns: 1-2 / 3");
+			expect(rangeMd).toContain(
+				"Token Usage: 320 input, 80 output, 2 requests",
+			);
+			expect(rangeMd).toContain("CLI turn 1 answer.");
+			expect(rangeMd).toContain("CLI turn 2 answer.");
+			expect(rangeMd).not.toContain("CLI turn 3 answer.");
+
+			// Open-ended 3- excludes turn 2 subagent
+			const openEndDir = path.join(suiteTmp, "exports-turns-3-plus");
+			const openEndRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-turns",
+				"--turns",
+				"3-",
+				"--include-subagents",
+				"--out",
+				openEndDir,
+				"--format",
+				"json",
+			]);
+			expect(openEndRes.exitCode).toBe(0);
+			const openEndJson = JSON.parse(openEndRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(openEndJson.filesWritten).toBe(1);
+			expect(openEndJson.subagentCount).toBe(0);
+			const openEndFiles = readdirSync(openEndDir).filter((f) =>
+				f.endsWith(".md"),
+			);
+			expect(openEndFiles[0]).toContain("-turns-3-3.md");
+
+			// Leading-dash -1 excludes turn 2 subagent
+			const openStartDir = path.join(suiteTmp, "exports-turns-dash-1");
+			const openStartRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-turns",
+				"--turns",
+				"-1",
+				"--include-subagents",
+				"--out",
+				openStartDir,
+				"--format",
+				"json",
+			]);
+			expect(openStartRes.exitCode).toBe(0);
+			const openStartFiles = readdirSync(openStartDir).filter((f) =>
+				f.endsWith(".md"),
+			);
+			expect(openStartFiles[0]).toContain("-turns-1-1.md");
+
+			// Single turn number 2
+			const singleDir = path.join(suiteTmp, "exports-turns-single-2");
+			const singleRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-turns",
+				"--turns",
+				"2",
+				"--out",
+				singleDir,
+				"--format",
+				"json",
+			]);
+			expect(singleRes.exitCode).toBe(0);
+			const singleFiles = readdirSync(singleDir).filter((f) =>
+				f.endsWith(".md"),
+			);
+			expect(singleFiles[0]).toContain("-turns-2-2.md");
+		});
+
 		test("CLI-T3-10: help query documents boolean syntax and field qualifiers", async () => {
 			const res = await execCli(["help", "query"]);
 			expect(res.exitCode).toBe(0);
@@ -888,6 +1146,16 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			};
 			expect(setParsed.config.providerId).toBe("claude");
 			expect(setParsed.config.monthlyPriceUsd).toBe(20);
+
+			const tableRes = await execCli([
+				"quotas",
+				"config",
+				"claude",
+				"--no-color",
+			]);
+			expect(tableRes.exitCode).toBe(0);
+			expect(tableRes.stdout).toContain("$20");
+			expect(tableRes.stdout).not.toContain("$20.00");
 
 			const resetRes = await execCli([
 				"quotas",
@@ -955,6 +1223,340 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			expect(pageParsed.limit).toBe(1);
 			expect(pageParsed.returned).toBeLessThanOrEqual(1);
 			expect(pageParsed.sessions.length).toBe(pageParsed.returned);
+		});
+
+		test("CLI-T3-15: quotas tables format USD, multipliers, percentages, and compact counts while JSON stays exact", async () => {
+			const quotaDbPath = path.join(suiteTmp, "quotas-format.db");
+			const nowMs = Date.now();
+			const dayMs = 86_400_000;
+			const w1Start = nowMs - 14 * dayMs;
+			const w1Reset = w1Start + 7 * dayMs;
+			const f1Start = nowMs - 18 * 3_600_000;
+			const f1Reset = f1Start + 5 * 3_600_000;
+			const f2Start = nowMs - 10 * 3_600_000;
+			const f2Reset = f2Start + 5 * 3_600_000;
+			const f3Start = nowMs - 3 * 3_600_000;
+			const f3Reset = f3Start + 5 * 3_600_000;
+
+			const db = openStoreDatabase(quotaDbPath);
+			try {
+				const insertUsage = db.prepare(
+					`INSERT INTO usage_records (harness, session_id, message_id, model, timestamp, input_tokens, output_tokens, cost_usd)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				);
+				// Closed weekly cycle [w1Start, w1Reset]: 25% delta for $14 -> $56 weekly cap -> $240/mo -> 12x plan multiplier on $20 plan
+				insertUsage.run(
+					"codex",
+					"sess-fmt-w1",
+					"msg-w1",
+					"GPT-5.4",
+					w1Start + 3_600_000,
+					100_000,
+					20_000,
+					14,
+				);
+				// 5h cycle 1: 26% delta for $0.45
+				insertUsage.run(
+					"codex",
+					"sess-fmt-f1",
+					"msg-f1",
+					"GPT-5.4",
+					f1Start + 1_800_000,
+					10_000,
+					2_000,
+					0.45,
+				);
+				// 5h cycle 2: 50% delta for $4.15 -> $8.3 cap
+				insertUsage.run(
+					"codex",
+					"sess-fmt-f2",
+					"msg-f2",
+					"GPT-5.4",
+					f2Start + 1_800_000,
+					50_000,
+					10_000,
+					4.15,
+				);
+				// 5h cycle 3: 91% delta for $4.55 -> $5 cap (strips .0)
+				insertUsage.run(
+					"codex",
+					"sess-fmt-f3",
+					"msg-f3",
+					"GPT-5.4",
+					f3Start + 1_800_000,
+					50_000,
+					10_000,
+					4.55,
+				);
+				// Additional 30d usage outside w1 so total = 14 + 0.45 + 4.15 + 4.55 + 44.85 = $68 -> 3.4x realized, 28% util
+				insertUsage.run(
+					"codex",
+					"sess-fmt-extra",
+					"msg-extra",
+					"GPT-5.4",
+					nowMs - 3 * dayMs,
+					200_000,
+					40_000,
+					44.85,
+				);
+
+				const makeCodexSnap = (
+					fetchedAt: number,
+					fiveHourUsed: number,
+					fiveHourResetsAt: number,
+					weeklyUsed: number,
+					weeklyResetsAt: number,
+				) => ({
+					providerId: "codex" as const,
+					accountKey: "default",
+					displayName: "Codex",
+					harnessId: "codex" as const,
+					credentialStatus: "valid" as const,
+					fetchStatus: "ok" as const,
+					authSource: "credential_file" as const,
+					planName: "plus",
+					accountLabel: null,
+					windows: [
+						{
+							id: "primary",
+							label: "5-hour session",
+							poolKey: "default",
+							poolLabel: "Codex",
+							isSubWindow: false,
+							usedPercent: fiveHourUsed,
+							remainingPercent: 100 - fiveHourUsed,
+							windowMinutes: 300,
+							resetsAt: fiveHourResetsAt,
+							resetDescription: null,
+							usedAmount: null,
+							limitAmount: null,
+							unit: null,
+							isPrimary: true,
+							paceExpectedPercent: null,
+						},
+						{
+							id: "weekly",
+							label: "Weekly",
+							poolKey: "default",
+							poolLabel: "Codex",
+							isSubWindow: false,
+							usedPercent: weeklyUsed,
+							remainingPercent: 100 - weeklyUsed,
+							windowMinutes: 10_080,
+							resetsAt: weeklyResetsAt,
+							resetDescription: null,
+							usedAmount: null,
+							limitAmount: null,
+							unit: null,
+							isPrimary: false,
+							paceExpectedPercent: null,
+						},
+					],
+					extraUsage: null,
+					resetCreditsCount: null,
+					errorCode: null,
+					errorMessage: null,
+					fetchedAt,
+					lastValidAt: fetchedAt,
+					stale: false,
+				});
+
+				const w2Reset = w1Reset + 7 * dayMs;
+				insertQuotaSnapshots(db, [
+					makeCodexSnap(
+						w1Start + 60_000,
+						0,
+						w1Start + 5 * 3_600_000,
+						0,
+						w1Reset,
+					),
+					makeCodexSnap(
+						w1Reset - 3_600_000,
+						0,
+						w1Start + 5 * 3_600_000,
+						25,
+						w1Reset,
+					),
+					makeCodexSnap(f1Start + 60_000, 0, f1Reset, 0, w2Reset),
+					makeCodexSnap(f1Start + 3_600_000, 26, f1Reset, 0, w2Reset),
+					makeCodexSnap(f2Start + 60_000, 0, f2Reset, 0, w2Reset),
+					makeCodexSnap(f2Start + 3_600_000, 50, f2Reset, 0, w2Reset),
+					makeCodexSnap(f3Start + 60_000, 0, f3Reset, 0, w2Reset),
+					makeCodexSnap(f3Start + 3_600_000, 91, f3Reset, 0, w2Reset),
+					{
+						providerId: "factory",
+						accountKey: "default",
+						displayName: "Factory",
+						harnessId: "factory",
+						credentialStatus: "valid",
+						fetchStatus: "ok",
+						authSource: "credential_file",
+						planName: null,
+						accountLabel: null,
+						windows: [
+							{
+								id: "tokens",
+								label: "Tokens",
+								poolKey: "default",
+								poolLabel: "Factory",
+								isSubWindow: false,
+								usedPercent: null,
+								remainingPercent: null,
+								windowMinutes: null,
+								resetsAt: null,
+								resetDescription: null,
+								usedAmount: 3_520_000,
+								limitAmount: 48_400_000,
+								unit: "tokens",
+								isPrimary: true,
+								paceExpectedPercent: null,
+							},
+							{
+								id: "requests",
+								label: "Requests",
+								poolKey: "default",
+								poolLabel: "Factory",
+								isSubWindow: false,
+								usedPercent: null,
+								remainingPercent: null,
+								windowMinutes: null,
+								resetsAt: null,
+								resetDescription: null,
+								usedAmount: 2_240,
+								limitAmount: 14_400,
+								unit: "requests",
+								isPrimary: false,
+								paceExpectedPercent: null,
+							},
+						],
+						extraUsage: null,
+						resetCreditsCount: null,
+						errorCode: null,
+						errorMessage: null,
+						fetchedAt: nowMs - 60_000,
+						lastValidAt: nowMs - 60_000,
+						stale: false,
+					},
+				]);
+			} finally {
+				db.close();
+			}
+
+			// 1. quotas status table compacts token/request counts
+			const statusTableRes = await execCli([
+				"quotas",
+				"--db",
+				quotaDbPath,
+				"--provider",
+				"factory",
+				"--no-color",
+				"--quiet",
+			]);
+			expect(statusTableRes.exitCode).toBe(0);
+			expect(statusTableRes.stdout).toContain("3.5M/48M tokens");
+			expect(statusTableRes.stdout).toContain("2.2k/14k requests");
+
+			// 2. quotas value table formats USD tiers, multipliers, and whole percentages
+			const valueTableRes = await execCli([
+				"quotas",
+				"value",
+				"--db",
+				quotaDbPath,
+				"--provider",
+				"codex",
+				"--no-color",
+				"--quiet",
+			]);
+			expect(valueTableRes.exitCode).toBe(0);
+			expect(valueTableRes.stdout).toContain("$20");
+			expect(valueTableRes.stdout).not.toContain("$20.00");
+			expect(valueTableRes.stdout).toContain("12x");
+			expect(valueTableRes.stdout).not.toContain("12.0x");
+			expect(valueTableRes.stdout).toContain("3.4x");
+			expect(valueTableRes.stdout).toContain("28%");
+			expect(valueTableRes.stdout).toContain("$56");
+			expect(valueTableRes.stdout).not.toContain("$56.00");
+			expect(valueTableRes.stdout).not.toMatch(/\.\d+%/);
+			for (const forbidden of ["·", ";", "；", "|", "•"]) {
+				expect(valueTableRes.stdout).not.toContain(forbidden);
+			}
+
+			// 3. quotas value --cycles table formats USD tiers and whole percentages
+			const cyclesTableRes = await execCli([
+				"quotas",
+				"value",
+				"--cycles",
+				"--db",
+				quotaDbPath,
+				"--provider",
+				"codex",
+				"--no-color",
+				"--quiet",
+			]);
+			expect(cyclesTableRes.exitCode).toBe(0);
+			expect(cyclesTableRes.stdout).toContain("$0.45");
+			expect(cyclesTableRes.stdout).toContain("$5");
+			expect(cyclesTableRes.stdout).toContain("$8.3");
+			expect(cyclesTableRes.stdout).toContain("$56");
+			expect(cyclesTableRes.stdout).toContain("26%");
+			expect(cyclesTableRes.stdout).toContain("91%");
+			expect(cyclesTableRes.stdout).not.toContain("26.0%");
+			expect(cyclesTableRes.stdout).not.toContain("91.0%");
+			expect(cyclesTableRes.stdout).not.toContain("$5.00");
+			expect(cyclesTableRes.stdout).not.toContain("$8.30");
+			expect(cyclesTableRes.stdout).not.toContain("$56.00");
+			for (const forbidden of ["·", ";", "；", "|", "•"]) {
+				expect(cyclesTableRes.stdout).not.toContain(forbidden);
+			}
+
+			// 4. --format json stays exact/unrounded
+			const valueJsonRes = await execCli([
+				"quotas",
+				"value",
+				"--db",
+				quotaDbPath,
+				"--provider",
+				"codex",
+				"--format",
+				"json",
+				"--quiet",
+			]);
+			expect(valueJsonRes.exitCode).toBe(0);
+			const valueJson = JSON.parse(valueJsonRes.stdout) as {
+				providers: Array<{
+					monthlyPriceUsd: number | null;
+					planMultiplier: number | null;
+					realizedMultiplier: number | null;
+					utilizationRatio: number | null;
+				}>;
+			};
+			expect(valueJson.providers[0]?.monthlyPriceUsd).toBe(20);
+			expect(valueJson.providers[0]?.realizedMultiplier).toBeCloseTo(3.4, 6);
+			expect(valueJson.providers[0]?.utilizationRatio).toBeCloseTo(68 / 240, 6);
+
+			const cyclesJsonRes = await execCli([
+				"quotas",
+				"value",
+				"--cycles",
+				"--db",
+				quotaDbPath,
+				"--provider",
+				"codex",
+				"--format",
+				"json",
+				"--quiet",
+			]);
+			expect(cyclesJsonRes.exitCode).toBe(0);
+			const cyclesJson = JSON.parse(cyclesJsonRes.stdout) as {
+				cycles: Array<{
+					usageUsd: number;
+					impliedCapacityUsd: number;
+					deltaPercent: number;
+					endPercent: number;
+				}>;
+			};
+			expect(cyclesJson.cycles.some((c) => c.usageUsd === 0.45)).toBe(true);
+			expect(cyclesJson.cycles.some((c) => c.usageUsd === 4.15)).toBe(true);
 		});
 	});
 });

@@ -295,6 +295,190 @@ describe("Server REST API Integration Suite", () => {
 				},
 			],
 		);
+		// Multi-turn parent session with 3 turns and 2 time-separated child subagents
+		writeCodexRollout("rollout-2026-03-17T10-00-00-codex-turn-parent.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-17T10:00:00.000Z",
+				payload: {
+					id: "codex-turn-parent",
+					timestamp: "2026-03-17T10:00:00.000Z",
+					cwd: "/workspace/sample-project",
+				},
+			},
+			{
+				type: "turn_context",
+				timestamp: "2026-03-17T10:00:00.500Z",
+				payload: { model: "gpt-5" },
+			},
+			{
+				type: "event_msg",
+				timestamp: "2026-03-17T10:00:00.800Z",
+				payload: { type: "task_started", turn_id: "turn-1" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:00:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Turn one prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:00:10.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Turn one answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-17T10:00:11.000Z",
+				payload: {
+					usage: { input_tokens: 100, output_tokens: 20 },
+				},
+			},
+			{
+				type: "event_msg",
+				timestamp: "2026-03-17T10:04:59.000Z",
+				payload: { type: "task_started", turn_id: "turn-2" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:05:00.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Turn two prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:05:10.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Turn two answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-17T10:05:11.000Z",
+				payload: {
+					usage: { input_tokens: 200, output_tokens: 40 },
+				},
+			},
+			{
+				type: "event_msg",
+				timestamp: "2026-03-17T10:09:59.000Z",
+				payload: { type: "task_started", turn_id: "turn-3" },
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:10:00.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Turn three prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:10:10.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Turn three answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-17T10:10:11.000Z",
+				payload: {
+					usage: { input_tokens: 300, output_tokens: 60 },
+				},
+			},
+		]);
+		writeCodexRollout(
+			"rollout-2026-03-17T10-00-02-codex-turn-sub-early.jsonl",
+			[
+				{
+					type: "session_meta",
+					timestamp: "2026-03-17T10:00:02.000Z",
+					payload: {
+						id: "codex-turn-sub-early",
+						timestamp: "2026-03-17T10:00:02.000Z",
+						cwd: "/workspace/sample-project",
+						source: {
+							subagent: {
+								thread_spawn: {
+									parent_thread_id: "codex-turn-parent",
+									agent_role: "explorer",
+								},
+							},
+						},
+					},
+				},
+				{
+					type: "response_item",
+					timestamp: "2026-03-17T10:00:03.000Z",
+					payload: {
+						type: "message",
+						role: "user",
+						content: [{ type: "text", text: "Early subagent task." }],
+					},
+				},
+				{
+					type: "response_item",
+					timestamp: "2026-03-17T10:00:04.000Z",
+					payload: {
+						type: "message",
+						role: "assistant",
+						content: [{ type: "text", text: "Early subagent result." }],
+					},
+				},
+			],
+		);
+		writeCodexRollout("rollout-2026-03-17T10-10-02-codex-turn-sub-late.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-17T10:10:02.000Z",
+				payload: {
+					id: "codex-turn-sub-late",
+					timestamp: "2026-03-17T10:10:02.000Z",
+					cwd: "/workspace/sample-project",
+					source: {
+						subagent: {
+							thread_spawn: {
+								parent_thread_id: "codex-turn-parent",
+								agent_role: "worker",
+							},
+						},
+					},
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:10:03.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Late subagent task." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-17T10:10:04.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Late subagent result." }],
+				},
+			},
+		]);
 		writeCodexRollout("rollout-2026-03-16T10-03-00-codex-review-sub.jsonl", [
 			{
 				type: "session_meta",
@@ -900,12 +1084,107 @@ describe("Server REST API Integration Suite", () => {
 			expect(subContents).toContain("Grandchild subagent reply.");
 			expect(subContents).not.toContain("Guardian review");
 		});
+
+		test("API-T1-18: Single-session turn-range export filters turns, tokens, filenames, and scopes subagents by timestamp overlap", async () => {
+			const turnDir = path.join(suiteTmp, "single-turn-range-disk");
+			const res = await dispatchApi(
+				"/api/sessions/codex/codex-turn-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeTimestamps: false,
+						includeTokenStats: true,
+						includeSubagents: true,
+						turnStart: 1,
+						turnEnd: 2,
+						directory: turnDir,
+					},
+				},
+			);
+			expect(res.status).toBe(200);
+			const data = await res.json();
+			expect(data.filename).toContain("-turns-1-2.md");
+			expect(data.filesWritten).toBe(2);
+			expect(data.subagentCount).toBe(1);
+
+			const content = readFileSync(data.path, "utf8");
+			expect(content).toContain("Turns: 1-2 / 3");
+			expect(content).toContain(
+				"Token Usage: 300 input, 60 output, 2 requests",
+			);
+			expect(content).toContain("Turn one answer.");
+			expect(content).toContain("Turn two answer.");
+			expect(content).not.toContain("Turn three answer.");
+
+			const subDir = path.join(path.dirname(data.path), "subagents");
+			const subFiles = readdirSync(subDir);
+			expect(subFiles.length).toBe(1);
+			const subContent = readFileSync(
+				path.join(subDir, subFiles[0] as string),
+				"utf8",
+			);
+			expect(subContent).toContain("Early subagent result.");
+			expect(subContent).not.toContain("Late subagent result.");
+
+			// Download with single turn range and no overlapping subagents returns .md with -turns-2-2
+			const downloadRes = await dispatchApi(
+				"/api/sessions/codex/codex-turn-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeSubagents: true,
+						turnStart: 2,
+						turnEnd: 2,
+						download: true,
+					},
+				},
+			);
+			expect(downloadRes.status).toBe(200);
+			expect(downloadRes.headers.get("Content-Type")).toContain(
+				"text/markdown",
+			);
+			expect(downloadRes.headers.get("Content-Disposition")).toContain(
+				"-turns-2-2.md",
+			);
+			const downloadedMd = await downloadRes.text();
+			expect(downloadedMd).toContain("Turns: 2-2 / 3");
+			expect(downloadedMd).toContain("Turn two answer.");
+			expect(downloadedMd).not.toContain("Turn one answer.");
+			expect(downloadedMd).not.toContain("Turn three answer.");
+		});
 	});
 
 	// =========================================================================
 	// Tier 2: Boundary, Corruption & Error Handling (6 tests)
 	// =========================================================================
 	describe("Tier 2: Boundary & Error Handling", () => {
+		test("API-T2-00b: POST /api/sessions/:harness/:sessionId/export validates turnStart and turnEnd", async () => {
+			const invalidPayloads: Record<string, unknown>[] = [
+				{ turnStart: 0 },
+				{ turnEnd: -1 },
+				{ turnStart: 1.5 },
+				{ turnStart: "2" },
+				{ turnStart: null },
+				{ turnStart: 3, turnEnd: 2 },
+			];
+			for (const body of invalidPayloads) {
+				const res = await dispatchApi(
+					"/api/sessions/codex/codex-sess-1/export",
+					{
+						method: "POST",
+						body: { level: "chat", ...body },
+					},
+				);
+				expect(res.status).toBe(400);
+				const data = (await res.json()) as { error: string };
+				expect(typeof data.error).toBe("string");
+				for (const forbidden of ["·", ";", "；", "|", "•"]) {
+					expect(data.error).not.toContain(forbidden);
+				}
+			}
+		});
 		test("API-T2-00: POST /api/sessions/export with empty keys returns 400", async () => {
 			const res = await dispatchApi("/api/sessions/export", {
 				method: "POST",

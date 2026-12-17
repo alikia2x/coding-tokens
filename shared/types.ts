@@ -816,6 +816,14 @@ export interface RefreshPayload {
 	status: StatusPayload;
 }
 
+export interface SessionExportOptions {
+	includeTimestamps?: boolean;
+	includeTokenStats?: boolean;
+	includeSubagents?: boolean;
+	turnStart?: number;
+	turnEnd?: number;
+}
+
 export interface SessionExportResult {
 	path: string;
 	filename: string;

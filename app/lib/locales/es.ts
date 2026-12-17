@@ -381,6 +381,17 @@ export const es: Record<TranslationKey, string> = {
 	"sessions.empty": "Sesiones vacías",
 	"sessions.expandAll": "Expandir todo",
 	"sessions.exportDetailLevel": "Nivel de detalle",
+	"sessions.exportRange": "Rango",
+	"sessions.exportRangeCustom": "Personalizado",
+	"sessions.exportPresetUpToCurrent": "Hasta aquí",
+	"sessions.exportPresetFromCurrent": "Desde aquí",
+	"sessions.exportPresetLast10": "Últimos 10 turnos",
+	"sessions.exportRangeStart": "Inicio",
+	"sessions.exportRangeEnd": "Fin",
+	"sessions.exportSelectedTurns": "{{formatted}} turnos seleccionados",
+	"sessions.exportSelectedTurns_one": "{{formatted}} turno seleccionado",
+	"sessions.exportSelectedTurns_other": "{{formatted}} turnos seleccionados",
+	"sessions.exportSearchTurns": "Buscar turno o prompt",
 	"sessions.exportFilteredCount":
 		"Se exportarán {{formatted}} sesiones coincidentes como archivos Markdown.",
 	"sessions.exportFilteredCount_one":
@@ -759,6 +770,10 @@ export const es: Record<TranslationKey, string> = {
 	"quotas.value.poolNoUsage":
 		"Aún no hay uso local correlacionado registrado para {{pool}}.",
 	"quotas.value.otherModels": "Otros modelos",
+	"quotas.value.modelBreakdownTitle": "Desglose por modelo",
+	"quotas.value.modelCount": "{{count}} modelos",
+	"quotas.value.modelCount_one": "{{count}} modelo",
+	"quotas.value.modelCount_other": "{{count}} modelos",
 	"quotas.value.col.model": "Modelo",
 	"quotas.value.col.fiveHourCapacity": "Capacidad 5 h",
 	"quotas.value.col.weeklyCapacity": "Capacidad semanal",

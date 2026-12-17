@@ -35,6 +35,7 @@ import { SessionUsagePopover } from "~/components/session-usage-panel";
 import { DisplayPreferencesPopover } from "~/components/sessions/display-preferences";
 import { InspectorSidebar } from "~/components/sessions/inspector-sidebar";
 import {
+	type ExportTurnOption,
 	SessionExportPopover,
 	type SingleExportOptions,
 } from "~/components/sessions/session-export-popover";
@@ -428,6 +429,24 @@ export function SessionIdRedirect() {
 	);
 }
 
+function summarizeTurnPreview(
+	turn: TurnSummary,
+	turnItems: DetailItem[],
+	fallbackLabel: string,
+): { startedAt: number | null; promptText: string } {
+	const userItem = turnItems.find(
+		(item) => item.role === "user" && item.text?.trim(),
+	);
+	const fallbackItem = turnItems.find((item) => item.text?.trim());
+	const rawText = userItem?.text ?? fallbackItem?.text ?? "";
+	const snippet = rawText.replace(/\s+/gu, " ").trim().slice(0, 120);
+	return {
+		startedAt:
+			turn.startedAt ?? userItem?.timestamp ?? fallbackItem?.timestamp ?? null,
+		promptText: snippet || fallbackLabel,
+	};
+}
+
 const EMPTY_ITEMS: DetailItem[] = [];
 const EMPTY_CHILD_SESSIONS: LinkedSessionSummary[] = [];
 const INITIAL_TURN_WINDOW = 8;
@@ -630,29 +649,51 @@ export function SessionDetailPage() {
 	const minimapEntries = useMemo<TurnMinimapEntry[]>(() => {
 		return displayTurns.map((turn, position) => {
 			const turnItems = itemsByTurn.get(turn.id) ?? EMPTY_ITEMS;
-			const userItem = turnItems.find(
-				(item) => item.role === "user" && item.text?.trim(),
-			);
-			const fallbackItem = turnItems.find((item) => item.text?.trim());
-			const rawText = userItem?.text ?? fallbackItem?.text ?? "";
-			const snippet = rawText.replace(/\s+/gu, " ").trim().slice(0, 120);
 			const turnNumber = turn.index >= 0 ? turn.index + 1 : position + 1;
+			const preview = summarizeTurnPreview(
+				turn,
+				turnItems,
+				turn.index >= 0
+					? t("session.turnNumber", { index: turnNumber })
+					: t("session.untracked"),
+			);
 			return {
 				id: turn.id,
 				index: turn.index,
-				startedAt:
-					turn.startedAt ??
-					userItem?.timestamp ??
-					fallbackItem?.timestamp ??
-					null,
-				promptText:
-					snippet ||
-					(turn.index >= 0
-						? t("session.turnNumber", { index: turnNumber })
-						: t("session.untracked")),
+				startedAt: preview.startedAt,
+				promptText: preview.promptText,
 			};
 		});
 	}, [displayTurns, itemsByTurn, t]);
+
+	const exportTurnOptions = useMemo<ExportTurnOption[]>(() => {
+		if (!data || data.turns.length <= 1) return [];
+		const allItemsByTurn = new Map<string, DetailItem[]>();
+		for (const item of data.items) {
+			const list = allItemsByTurn.get(item.turnId) ?? [];
+			list.push(item);
+			allItemsByTurn.set(item.turnId, list);
+		}
+		return data.turns.map((turn, position) => {
+			const turnNumber = turn.index >= 0 ? turn.index + 1 : position + 1;
+			const turnItems = allItemsByTurn.get(turn.id) ?? EMPTY_ITEMS;
+			const preview = summarizeTurnPreview(
+				turn,
+				turnItems,
+				t("session.turnNumber", { index: turnNumber }),
+			);
+			return {
+				turnNumber,
+				startedAt: preview.startedAt,
+				promptText: preview.promptText,
+			};
+		});
+	}, [data, t]);
+
+	const currentExportTurn =
+		exportTurnOptions.length > 0 && activeTurnIndex >= 0
+			? Math.min(exportTurnOptions.length, Math.max(1, activeTurnIndex + 1))
+			: undefined;
 
 	const scrollToMountedTurn = useCallback(
 		(turnIndex: number, behavior: ScrollBehavior = "auto"): boolean => {
@@ -1005,6 +1046,15 @@ export function SessionDetailPage() {
 				path: null,
 				cancelled: false,
 			}));
+			const exportOptions = {
+				includeTimestamps: options.includeTimestamps,
+				includeTokenStats: options.includeTokenStats,
+				includeSubagents: options.includeSubagents,
+				...(options.turnStart !== undefined
+					? { turnStart: options.turnStart }
+					: {}),
+				...(options.turnEnd !== undefined ? { turnEnd: options.turnEnd } : {}),
+			};
 			if (picked.supported) {
 				if (picked.cancelled || !picked.path) return;
 				const result = await api.exportSession(
@@ -1012,11 +1062,7 @@ export function SessionDetailPage() {
 					sessionId,
 					options.level,
 					picked.path,
-					{
-						includeTimestamps: options.includeTimestamps,
-						includeTokenStats: options.includeTokenStats,
-						includeSubagents: options.includeSubagents,
-					},
+					exportOptions,
 				);
 				setExportedResult({
 					path: result.path,
@@ -1029,11 +1075,7 @@ export function SessionDetailPage() {
 					harness,
 					sessionId,
 					options.level,
-					{
-						includeTimestamps: options.includeTimestamps,
-						includeTokenStats: options.includeTokenStats,
-						includeSubagents: options.includeSubagents,
-					},
+					exportOptions,
 				);
 				setExportedResult({ path: filename });
 			}
@@ -1151,10 +1193,13 @@ export function SessionDetailPage() {
 				<DisplayPreferencesPopover counts={counts} />
 			) : null}
 			<SessionExportPopover
+				key={detailKey}
 				defaultDetailLevel={settings.defaultDetailLevel}
 				exporting={exporting}
 				iconOnly
 				subagentCount={childSessions.length}
+				turnOptions={exportTurnOptions}
+				currentTurn={currentExportTurn}
 				onExport={exportMarkdown}
 			/>
 			<Tooltip>

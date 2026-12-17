@@ -6,10 +6,17 @@ import type {
 	BatchExportOrganization,
 	BatchSessionExportResult,
 	SessionDetailLevel,
+	SessionExportOptions,
 	SessionExportResult,
+	UsageRecord,
 } from "@shared/types";
-import { createZipArchive, renderSessionMarkdown } from "../../src/exporter";
+import {
+	createZipArchive,
+	filterSessionByTurnRange,
+	renderSessionMarkdown,
+} from "../../src/exporter";
 import { defaultPlatformPathService } from "../../src/platform/paths";
+import type { TranscriptSession } from "../../src/types";
 import {
 	loadSessionTranscript,
 	loadSessionTranscriptsBatch,
@@ -72,15 +79,73 @@ function uniqueFolderPath(directory: string, base: string): string {
 	return candidate;
 }
 
+export interface TimestampWindow {
+	min: number;
+	max: number;
+}
+
+export function sessionTimestampWindow(
+	session: Pick<TranscriptSession, "items" | "startedAt">,
+	records: readonly UsageRecord[],
+	metaStartedAt?: number | null,
+): TimestampWindow | null {
+	let min = Infinity;
+	let max = -Infinity;
+	const consider = (ts: number | null | undefined) => {
+		if (ts !== null && ts !== undefined && Number.isFinite(ts)) {
+			if (ts < min) min = ts;
+			if (ts > max) max = ts;
+		}
+	};
+	consider(session.startedAt);
+	consider(metaStartedAt);
+	for (const item of session.items) {
+		consider(item.timestamp);
+	}
+	for (const record of records) {
+		consider(record.timestamp);
+	}
+	return min <= max ? { min, max } : null;
+}
+
+export function timestampWindowsOverlap(
+	a: TimestampWindow | null,
+	b: TimestampWindow | null,
+): boolean {
+	if (!a || !b) return true;
+	return a.max >= b.min && a.min <= b.max;
+}
+
+function validateTurnRangeOptions(turnStart?: number, turnEnd?: number): void {
+	if (
+		turnStart !== undefined &&
+		(typeof turnStart !== "number" ||
+			!Number.isInteger(turnStart) ||
+			turnStart < 1)
+	) {
+		throw new Error(
+			"turnStart must be a positive integer greater than or equal to 1",
+		);
+	}
+	if (
+		turnEnd !== undefined &&
+		(typeof turnEnd !== "number" || !Number.isInteger(turnEnd) || turnEnd < 1)
+	) {
+		throw new Error(
+			"turnEnd must be a positive integer greater than or equal to 1",
+		);
+	}
+	if (turnStart !== undefined && turnEnd !== undefined && turnEnd < turnStart) {
+		throw new Error("turnEnd must be greater than or equal to turnStart");
+	}
+}
+
 export async function renderSingleSessionExport(
 	key: string,
 	detail: SessionDetailLevel,
-	options?: {
-		includeTimestamps?: boolean;
-		includeTokenStats?: boolean;
-		includeSubagents?: boolean;
-	},
+	options?: SessionExportOptions,
 ): Promise<RenderedSingleSessionExport> {
+	validateTurnRangeOptions(options?.turnStart, options?.turnEnd);
 	const loaded = await loadSessionTranscript(key);
 	if (!loaded.ok)
 		throw new Error(loaded.warnings.at(-1) ?? "Session could not be loaded");
@@ -96,15 +161,40 @@ export async function renderSingleSessionExport(
 	);
 	const includeTimestamps = options?.includeTimestamps ?? true;
 	const includeTokenStats = options?.includeTokenStats ?? false;
+	const hasTurnRange =
+		options?.turnStart !== undefined || options?.turnEnd !== undefined;
+	const filtered = hasTurnRange
+		? filterSessionByTurnRange(session, {
+				start: options?.turnStart,
+				end: options?.turnEnd,
+			})
+		: null;
+	const rangeWindow: TimestampWindow | null =
+		filtered && filtered.minTimestamp !== null && filtered.maxTimestamp !== null
+			? { min: filtered.minTimestamp, max: filtered.maxTimestamp }
+			: null;
+	const turnSuffix =
+		filtered && filtered.totalTurns > 0 && filtered.start <= filtered.end
+			? `-turns-${filtered.start}-${filtered.end}`
+			: "";
+
 	const markdown = renderSessionMarkdown(session, {
 		detail,
 		includeTimestamps,
 		includeTokenStats,
+		turnStart: options?.turnStart,
+		turnEnd: options?.turnEnd,
 	});
-	if (!markdown) throw new Error("No messages at this detail level");
+	if (!markdown) {
+		throw new Error(
+			hasTurnRange
+				? "No messages in the selected turn range at this detail level"
+				: "No messages at this detail level",
+		);
+	}
 	const base = `${safeFilename(session.title ?? session.sessionId)}-${safeFilename(
 		session.sessionId,
-	).slice(-8)}`;
+	).slice(-8)}${turnSuffix}`;
 	const filename = `${base}.md`;
 	const subagents: Array<{ filename: string; markdown: string }> = [];
 
@@ -124,6 +214,16 @@ export async function renderSingleSessionExport(
 					records: subRecords,
 					session: subSession,
 				} = subLoaded.value;
+				if (hasTurnRange) {
+					const subWindow = sessionTimestampWindow(
+						subSession,
+						subRecords,
+						subMeta.startedAt,
+					);
+					if (!timestampWindowsOverlap(rangeWindow, subWindow)) {
+						continue;
+					}
+				}
 				subSession.usageRecords = subRecords;
 				subSession.isSubagent = subSession.isSubagent || subMeta.isSubagent;
 				subSession.isReview = subSession.isReview || subMeta.isReview;
@@ -157,11 +257,7 @@ export async function exportSessionMarkdown(
 	key: string,
 	detail: SessionDetailLevel,
 	directory?: string,
-	options?: {
-		includeTimestamps?: boolean;
-		includeTokenStats?: boolean;
-		includeSubagents?: boolean;
-	},
+	options?: SessionExportOptions,
 ): Promise<SessionExportResult> {
 	const { filename, markdown, subagents } = await renderSingleSessionExport(
 		key,

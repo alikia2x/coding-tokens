@@ -1189,38 +1189,129 @@ export function formatValueHistoryTooltipDate(
 
 export function formatQuotaUsd(
 	value: number | null,
-	compactWhole = false,
+	exactPrice = false,
 ): string {
 	if (value === null || !Number.isFinite(value)) return "—";
 	const abs = Math.abs(value);
+	if (abs === 0) return "$0";
 	const sign = value < 0 ? "-" : "";
-	if (abs > 0 && abs < 0.01) {
+
+	if (exactPrice) {
+		const isWhole = Math.abs(abs - Math.round(abs)) < 0.005;
+		const formatted = new Intl.NumberFormat("en-US", {
+			minimumFractionDigits: isWhole ? 0 : 2,
+			maximumFractionDigits: isWhole ? 0 : 2,
+		}).format(isWhole ? Math.round(abs) : abs);
+		return `${sign}$${formatted}`;
+	}
+
+	if (abs < 0.01) {
 		const formatted = new Intl.NumberFormat("en-US", {
 			minimumFractionDigits: 2,
 			maximumFractionDigits: 4,
 		}).format(abs);
+		if (formatted === "0.00") return "$0";
 		return `${sign}$${formatted}`;
 	}
-	const whole = compactWhole && Math.abs(abs - Math.round(abs)) < 0.005;
+
+	if (abs < 1) {
+		const roundedCents = Math.round(abs * 100) / 100;
+		if (roundedCents < 1) {
+			const formatted = new Intl.NumberFormat("en-US", {
+				minimumFractionDigits: 2,
+				maximumFractionDigits: 2,
+			}).format(roundedCents);
+			return `${sign}$${formatted}`;
+		}
+		return `${sign}$1`;
+	}
+
+	if (abs < 10) {
+		const roundedTenth = Math.round(abs * 10) / 10;
+		if (roundedTenth < 10) {
+			const formatted = new Intl.NumberFormat("en-US", {
+				minimumFractionDigits: 0,
+				maximumFractionDigits: 1,
+			}).format(roundedTenth);
+			return `${sign}$${formatted}`;
+		}
+		return `${sign}$10`;
+	}
+
 	const formatted = new Intl.NumberFormat("en-US", {
-		minimumFractionDigits: whole ? 0 : 2,
-		maximumFractionDigits: whole ? 0 : 2,
-	}).format(whole ? Math.round(abs) : abs);
+		minimumFractionDigits: 0,
+		maximumFractionDigits: 0,
+	}).format(Math.round(abs));
 	return `${sign}$${formatted}`;
 }
 
 export function formatQuotaMultiplier(value: number | null): string {
 	if (value === null || !Number.isFinite(value)) return "—";
-	if (value >= 100) return `${Math.round(value)}×`;
-	return `${value.toFixed(1)}×`;
+	const abs = Math.abs(value);
+	if (abs === 0) return "0×";
+	const sign = value < 0 ? "-" : "";
+	if (abs < 10) {
+		const roundedTenth = Math.round(abs * 10) / 10;
+		if (roundedTenth < 10) {
+			const text = Number.isInteger(roundedTenth)
+				? String(roundedTenth)
+				: roundedTenth.toFixed(1).replace(/\.0$/u, "");
+			return `${sign}${text}×`;
+		}
+		return `${sign}10×`;
+	}
+	return `${sign}${Math.round(abs)}×`;
 }
 
 export function formatCyclePercent(value: number | null): string {
 	if (value === null || !Number.isFinite(value)) return "—";
-	if (Math.abs(value - Math.round(value)) < 0.05) {
-		return `${Math.round(value)}%`;
+	const rounded = Math.round(value);
+	return `${rounded === 0 ? 0 : rounded}%`;
+}
+
+function formatScaledCompactUnit(
+	scaled: number,
+	suffix: string,
+	nextSuffix: string | null,
+): string {
+	if (nextSuffix !== null && scaled >= 999.5) {
+		return `1${nextSuffix}`;
 	}
-	return `${value.toFixed(1)}%`;
+	const roundedTenth = Math.round(scaled * 10) / 10;
+	if (roundedTenth >= 10) {
+		const whole = Math.round(scaled);
+		const formatted =
+			whole >= 1_000
+				? new Intl.NumberFormat("en-US", {
+						maximumFractionDigits: 0,
+					}).format(whole)
+				: String(whole);
+		return `${formatted}${suffix}`;
+	}
+	const text = Number.isInteger(roundedTenth)
+		? String(roundedTenth)
+		: roundedTenth.toFixed(1).replace(/\.0$/u, "");
+	return `${text}${suffix}`;
+}
+
+export function formatQuotaCompactNumber(value: number | null): string {
+	if (value === null || !Number.isFinite(value)) return "—";
+	const abs = Math.abs(value);
+	if (abs === 0) return "0";
+	const sign = value < 0 ? "-" : "";
+
+	if (abs >= 1_000_000_000) {
+		return `${sign}${formatScaledCompactUnit(abs / 1_000_000_000, "B", null)}`;
+	}
+	if (abs >= 1_000_000) {
+		return `${sign}${formatScaledCompactUnit(abs / 1_000_000, "M", "B")}`;
+	}
+	if (abs >= 1_000) {
+		return `${sign}${formatScaledCompactUnit(abs / 1_000, "k", "M")}`;
+	}
+	const rounded = Math.round(abs);
+	if (rounded >= 1_000) return `${sign}1k`;
+	return `${sign}${rounded}`;
 }
 
 export function formatCycleTimeRange(
@@ -1537,6 +1628,69 @@ export function hasPoolCapacityContent(
 		breakdown.explicitLimitWindows.length > 0 ||
 		breakdown.subWindows.length > 0
 	);
+}
+
+export interface PoolSummaryItem {
+	key: string;
+	kind: "five_hour" | "secondary" | "explicit" | "sub";
+	window: QuotaWindowCapacityEstimate;
+	capacityUsd: number;
+	capacityTokens: number | null;
+	capacityRequests: number | null;
+	impliedMonthlyUsd: number | null;
+	effectiveMultiplier: number | null;
+	isExplicitLimit: boolean;
+}
+
+export function buildPoolSummaryItems(
+	breakdown: Pick<
+		PoolCapacityBreakdown,
+		"fiveHourWindow" | "secondaryWindow" | "explicitLimitWindows" | "subWindows"
+	>,
+): PoolSummaryItem[] {
+	const items: PoolSummaryItem[] = [];
+	const seenWindowIds = new Set<string>();
+
+	const pushWindow = (
+		win: QuotaWindowCapacityEstimate,
+		kind: PoolSummaryItem["kind"],
+	) => {
+		if (seenWindowIds.has(win.windowId)) return;
+		const capacityUsd = win.effectiveCapacityUsd ?? win.estimatedCapacityUsd;
+		if (!Number.isFinite(capacityUsd) || capacityUsd <= 0) return;
+		seenWindowIds.add(win.windowId);
+		const tokens = win.tokensDistribution.median;
+		const requests = win.requestsDistribution.median;
+		items.push({
+			key: win.windowId,
+			kind,
+			window: win,
+			capacityUsd,
+			capacityTokens: Number.isFinite(tokens) && tokens > 0 ? tokens : null,
+			capacityRequests:
+				Number.isFinite(requests) && requests > 0 ? requests : null,
+			impliedMonthlyUsd: win.impliedMonthlyUsd,
+			effectiveMultiplier: win.effectiveMultiplier ?? null,
+			isExplicitLimit: win.hasExplicitLimit === true,
+		});
+	};
+
+	if (breakdown.fiveHourWindow) {
+		pushWindow(breakdown.fiveHourWindow, "five_hour");
+	}
+	if (breakdown.secondaryWindow) {
+		pushWindow(breakdown.secondaryWindow, "secondary");
+	}
+	for (const win of breakdown.explicitLimitWindows) {
+		pushWindow(win, "explicit");
+	}
+	if (items.length === 0) {
+		for (const win of breakdown.subWindows) {
+			pushWindow(win, "sub");
+		}
+	}
+
+	return items;
 }
 
 export function quotaCadenceLabelKey(

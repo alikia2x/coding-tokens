@@ -620,10 +620,171 @@ function sessionRelativePath(session: TranscriptSession): string {
 	);
 }
 
+export interface TurnRangeFilter {
+	start?: number | null;
+	end?: number | null;
+}
+
+export interface TurnRangeFilterResult {
+	session: TranscriptSession;
+	totalTurns: number;
+	start: number;
+	end: number;
+	minTimestamp: number | null;
+	maxTimestamp: number | null;
+}
+
+function isOrderedByItemOrder(items: readonly TranscriptItem[]): boolean {
+	for (let i = 1; i < items.length; i += 1) {
+		if ((items[i]?.order ?? 0) < (items[i - 1]?.order ?? 0)) return false;
+	}
+	return true;
+}
+
+/**
+ * Filter a transcript session to a 1-based inclusive turn range ordered identically to
+ * `buildTurns()` (earliest `item.order`, with usage-only turns appended in order).
+ */
+export function filterSessionByTurnRange(
+	session: TranscriptSession,
+	range: TurnRangeFilter,
+): TurnRangeFilterResult {
+	const orderedItems = isOrderedByItemOrder(session.items)
+		? session.items
+		: [...session.items].sort((left, right) => left.order - right.order);
+
+	const knownTurns = new Set<string>();
+	const userItems: TranscriptItem[] = [];
+	let fallbackUserTurnId: string | null = null;
+	const order = new Map<string, number>();
+
+	for (const item of orderedItems) {
+		knownTurns.add(item.turnId);
+		if (item.role === "user" && item.kind === "message") {
+			fallbackUserTurnId = item.turnId;
+			userItems.push(item);
+		}
+		const existingOrder = order.get(item.turnId);
+		if (existingOrder === undefined || item.order < existingOrder) {
+			order.set(item.turnId, item.order);
+		}
+	}
+
+	const timedUsers = buildTimedIndex(userItems);
+	const fallbackTurnId = fallbackUserTurnId ?? "untracked";
+	const usageRecords = session.usageRecords ?? [];
+	const usageTurnIds = new Set<string>();
+	const recordTurnIds: string[] = new Array(usageRecords.length);
+
+	for (let i = 0; i < usageRecords.length; i += 1) {
+		const record = usageRecords[i] as UsageRecord;
+		let turnId: string;
+		if (record.turnId && knownTurns.has(record.turnId)) {
+			turnId = record.turnId;
+		} else if (record.timestamp !== null && timedUsers.length > 0) {
+			turnId =
+				latestTimedItemAtOrBefore(timedUsers, record.timestamp)?.turnId ??
+				record.turnId ??
+				fallbackTurnId;
+		} else {
+			turnId = record.turnId ?? fallbackTurnId;
+		}
+		recordTurnIds[i] = turnId;
+		usageTurnIds.add(turnId);
+	}
+
+	const turnIds = [...new Set([...order.keys(), ...usageTurnIds])].sort(
+		(left, right) => (order.get(left) ?? 1e9) - (order.get(right) ?? 1e9),
+	);
+	const totalTurns = turnIds.length;
+
+	if (totalTurns === 0) {
+		return {
+			session: {
+				...session,
+				items: [],
+				...(session.usageRecords !== undefined ? { usageRecords: [] } : {}),
+			},
+			totalTurns: 0,
+			start: 0,
+			end: 0,
+			minTimestamp: null,
+			maxTimestamp: null,
+		};
+	}
+
+	const rawStart =
+		range.start !== null &&
+		range.start !== undefined &&
+		Number.isFinite(range.start)
+			? Math.max(1, Math.trunc(range.start))
+			: 1;
+	const rawEnd =
+		range.end !== null && range.end !== undefined && Number.isFinite(range.end)
+			? Math.min(totalTurns, Math.trunc(range.end))
+			: totalTurns;
+
+	if (rawStart > rawEnd) {
+		return {
+			session: {
+				...session,
+				items: [],
+				...(session.usageRecords !== undefined ? { usageRecords: [] } : {}),
+			},
+			totalTurns,
+			start: rawStart,
+			end: rawEnd,
+			minTimestamp: null,
+			maxTimestamp: null,
+		};
+	}
+
+	const selectedTurnIds = new Set(turnIds.slice(rawStart - 1, rawEnd));
+	const filteredItems = orderedItems.filter((item) =>
+		selectedTurnIds.has(item.turnId),
+	);
+	const filteredRecords = usageRecords.filter((_, index) =>
+		selectedTurnIds.has(recordTurnIds[index] as string),
+	);
+
+	let minTimestamp = Infinity;
+	let maxTimestamp = -Infinity;
+	for (const item of filteredItems) {
+		if (item.timestamp !== null && Number.isFinite(item.timestamp)) {
+			if (item.timestamp < minTimestamp) minTimestamp = item.timestamp;
+			if (item.timestamp > maxTimestamp) maxTimestamp = item.timestamp;
+		}
+	}
+	for (const record of filteredRecords) {
+		if (record.timestamp !== null && Number.isFinite(record.timestamp)) {
+			if (record.timestamp < minTimestamp) minTimestamp = record.timestamp;
+			if (record.timestamp > maxTimestamp) maxTimestamp = record.timestamp;
+		}
+	}
+	const hasTimestampBounds = minTimestamp <= maxTimestamp;
+
+	return {
+		session: {
+			...session,
+			items: filteredItems,
+			...(session.usageRecords !== undefined
+				? { usageRecords: filteredRecords }
+				: {}),
+		},
+		totalTurns,
+		start: rawStart,
+		end: rawEnd,
+		minTimestamp: hasTimestampBounds ? minTimestamp : null,
+		maxTimestamp: hasTimestampBounds ? maxTimestamp : null,
+	};
+}
+
 export interface RenderSessionOptions {
 	detail: ExportDetail;
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	turnStart?: number;
+	turnEnd?: number;
 }
 
 export function renderSessionMarkdown(
@@ -635,6 +796,8 @@ export function renderSessionMarkdown(
 		options.detail,
 		options.includeTimestamps ?? true,
 		options.includeTokenStats ?? false,
+		options.turnStart,
+		options.turnEnd,
 	);
 }
 
@@ -643,26 +806,40 @@ function renderSession(
 	detail: ExportDetail,
 	includeTimestamps: boolean,
 	includeTokenStats: boolean,
+	turnStart?: number,
+	turnEnd?: number,
 ): string | null {
-	const items = selectItemsForDetail(session, detail);
+	const hasTurnRange = turnStart !== undefined || turnEnd !== undefined;
+	const filtered = hasTurnRange
+		? filterSessionByTurnRange(session, { start: turnStart, end: turnEnd })
+		: null;
+	const targetSession = filtered ? filtered.session : session;
+
+	const items = selectItemsForDetail(targetSession, detail);
 	if (!items.length) return null;
 	const pairedCallByResult = new Map<TranscriptItem, TranscriptItem>();
-	for (const pair of pairToolItems(session.items)) {
+	for (const pair of pairToolItems(targetSession.items)) {
 		if (pair.call.kind !== "tool_call") continue;
 		for (const res of pair.results) {
 			pairedCallByResult.set(res, pair.call);
 		}
 	}
 
-	const title = displayTitle(session);
+	const title = displayTitle(targetSession);
 	const lines = [`# ${title}`];
-	const usageRecords = session.usageRecords ?? [];
+	if (filtered && filtered.totalTurns > 0 && filtered.start <= filtered.end) {
+		lines.push(
+			"",
+			`Turns: ${filtered.start}-${filtered.end} / ${filtered.totalTurns}`,
+		);
+	}
+	const usageRecords = targetSession.usageRecords ?? [];
 	const tokenLine = includeTokenStats
 		? conversationTokenLine(usageRecords)
 		: null;
 	if (tokenLine) lines.push("", tokenLine);
 	const usageByMessage = includeTokenStats
-		? usageByAssistantMessage(session, detail, items)
+		? usageByAssistantMessage(targetSession, detail, items)
 		: new Map<string, UsageRecord[]>();
 	const renderedItems = items
 		.map((item) =>

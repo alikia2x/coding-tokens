@@ -54,15 +54,16 @@ import {
 	formatBucketLabelFor,
 	useDateLocale,
 } from "~/lib/date-locale";
-import { formatCompact, formatCostAxis, formatTokens } from "~/lib/format";
 import { useT } from "~/lib/i18n";
 import { useQuotaValue, useUpdateQuotaConfig } from "~/lib/queries";
 import { QuotaBrandMark } from "./quota-brand-mark";
 import {
 	buildPoolModelCapacityRows,
+	buildPoolSummaryItems,
 	buildWeeklyTrendChartData,
 	formatCyclePercent,
 	formatCycleTimeRange,
+	formatQuotaCompactNumber,
 	formatQuotaMultiplier,
 	formatQuotaPlanName,
 	formatQuotaUsd,
@@ -71,6 +72,7 @@ import {
 	localizePoolLabel,
 	localizeQuotaModelName,
 	localizeQuotaWindowLabel,
+	type PoolCapacityBreakdown,
 	type PoolModelCapacityRow,
 	quotaCadenceLabelKey,
 	resolveProviderPools,
@@ -369,28 +371,88 @@ function ExplicitLimitWindowsTable({
 	);
 }
 
-function PoolModelCapacityTable({
-	pool,
-	monthlyPriceUsd,
-}: {
-	pool: QuotaPoolValueSummary;
-	monthlyPriceUsd: number | null;
-}) {
+function PoolSummaryStrip({ breakdown }: { breakdown: PoolCapacityBreakdown }) {
 	const t = useT();
-	const breakdown = useMemo(
-		() => buildPoolModelCapacityRows(pool, monthlyPriceUsd),
-		[pool, monthlyPriceUsd],
+	const items = useMemo(() => buildPoolSummaryItems(breakdown), [breakdown]);
+	if (items.length === 0) return null;
+
+	const { headerLabel: secondaryHeaderLabel } = resolveSecondaryWindowLabel(
+		t,
+		breakdown.secondaryWindow,
 	);
 
-	if (!hasPoolCapacityContent(breakdown)) {
-		return (
-			<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-6 text-center text-[12px] text-muted-foreground">
-				{t("quotas.value.poolNoUsage", {
-					pool: localizePoolLabel(t, pool.poolKey, pool.poolLabel),
-				})}
-			</div>
-		);
-	}
+	return (
+		<div className="flex flex-wrap items-stretch gap-x-8 gap-y-3 rounded-xl bg-surface/40 px-4 py-3">
+			{items.map((item) => {
+				const label =
+					item.kind === "five_hour"
+						? t("quotas.value.col.fiveHourCapacity")
+						: item.kind === "secondary"
+							? secondaryHeaderLabel
+							: localizeQuotaWindowLabel(t, {
+									id: item.window.windowId,
+									label: item.window.windowLabel,
+									windowMinutes: item.window.windowMinutes,
+								});
+
+				return (
+					<div key={item.key} className="min-w-28 space-y-0.5 tabular">
+						<div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+							<span>{label}</span>
+							{item.isExplicitLimit ? (
+								<Badge variant="subtle">
+									{t("quotas.value.explicitLimitTag")}
+								</Badge>
+							) : null}
+						</div>
+						<div className="text-[18px] font-semibold tracking-tight text-foreground">
+							{formatQuotaUsd(item.capacityUsd)}
+						</div>
+						{item.capacityTokens !== null || item.capacityRequests !== null ? (
+							<div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+								{item.capacityTokens !== null ? (
+									<span>
+										{t("quotas.value.actualTokens", {
+											tokens: formatQuotaCompactNumber(item.capacityTokens),
+										})}
+									</span>
+								) : null}
+								{item.capacityRequests !== null ? (
+									<span>
+										{t("quotas.value.requestsCount", {
+											count: formatQuotaCompactNumber(item.capacityRequests),
+										})}
+									</span>
+								) : null}
+							</div>
+						) : item.effectiveMultiplier !== null ||
+							item.impliedMonthlyUsd !== null ? (
+							<div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+								{item.effectiveMultiplier !== null ? (
+									<span>{formatQuotaMultiplier(item.effectiveMultiplier)}</span>
+								) : null}
+								{item.impliedMonthlyUsd !== null ? (
+									<span>
+										{t("quotas.value.monthlyEquivalent", {
+											amount: formatQuotaUsd(item.impliedMonthlyUsd),
+										})}
+									</span>
+								) : null}
+							</div>
+						) : null}
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
+function PoolModelCapacityTable({
+	breakdown,
+}: {
+	breakdown: PoolCapacityBreakdown;
+}) {
+	const t = useT();
 
 	const hasFiveHour = breakdown.fiveHourWindow !== null;
 	const secondaryWin = breakdown.secondaryWindow;
@@ -425,13 +487,13 @@ function PoolModelCapacityTable({
 				{lines.map((line) => {
 					const tok =
 						line.est.estimatedCapacityTokens !== null
-							? formatTokens(line.est.estimatedCapacityTokens)
+							? formatQuotaCompactNumber(line.est.estimatedCapacityTokens)
 							: "—";
 					const req =
 						line.est.estimatedCapacityRequests !== null
 							? t("quotas.value.requestsCount", {
-									count: formatCompact(
-										Math.round(line.est.estimatedCapacityRequests),
+									count: formatQuotaCompactNumber(
+										line.est.estimatedCapacityRequests,
 									),
 								})
 							: "—";
@@ -604,6 +666,54 @@ function PoolModelCapacityTable({
 	);
 }
 
+export function ModelBreakdownSection({
+	breakdown,
+	defaultOpen = false,
+}: {
+	breakdown: PoolCapacityBreakdown;
+	defaultOpen?: boolean;
+}) {
+	const t = useT();
+	const [isOpen, setIsOpen] = useState(defaultOpen);
+
+	if (breakdown.rows.length === 0 && breakdown.subWindows.length === 0) {
+		return null;
+	}
+
+	return (
+		<div className="space-y-3 pt-1">
+			<button
+				type="button"
+				aria-expanded={isOpen}
+				onClick={() => setIsOpen((prev) => !prev)}
+				className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-hover/40"
+			>
+				<span className="flex items-center gap-2">
+					<span className="text-muted-foreground">
+						{isOpen ? (
+							<ChevronDown className="size-3.5" />
+						) : (
+							<ChevronRight className="size-3.5" />
+						)}
+					</span>
+					<span className="text-[12.5px] font-medium text-foreground">
+						{t("quotas.value.modelBreakdownTitle")}
+					</span>
+					{breakdown.rows.length > 0 ? (
+						<Badge variant="subtle" className="tabular">
+							{t("quotas.value.modelCount", {
+								count: breakdown.rows.length,
+							})}
+						</Badge>
+					) : null}
+				</span>
+			</button>
+
+			{isOpen ? <PoolModelCapacityTable breakdown={breakdown} /> : null}
+		</div>
+	);
+}
+
 function WeeklyTrendTooltip({
 	active,
 	payload,
@@ -648,7 +758,7 @@ function WeeklyTrendTooltip({
 								</span>
 								<span className="shrink-0 font-medium text-foreground tabular">
 									{mode === "normalized"
-										? `${val.toFixed(2)}×`
+										? formatCyclePercent(val * 100)
 										: formatQuotaUsd(val)}
 								</span>
 							</div>
@@ -868,8 +978,8 @@ function PoolWeeklyTrendChart({
 								<YAxis
 									tickFormatter={(v: number) =>
 										chartModel.effectiveMode === "normalized"
-											? `${Number(v.toFixed(2))}×`
-											: formatCostAxis(v)
+											? formatCyclePercent(v * 100)
+											: formatQuotaUsd(v)
 									}
 									tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
 									axisLine={false}
@@ -1021,7 +1131,7 @@ function CycleSessionsExpansion({
 
 						<div className="flex items-center gap-4 text-[11.5px] tabular">
 							<span className="text-muted-foreground">
-								{formatTokens(session.tokens)}
+								{formatQuotaCompactNumber(session.tokens)}
 							</span>
 							<span className="min-w-16 text-right font-medium text-foreground">
 								{formatQuotaUsd(session.usageUsd)}
@@ -1106,17 +1216,20 @@ function CycleModelMixCell({
 	);
 }
 
-function CycleLedgerSection({
+export function CycleLedgerSection({
 	report,
 	pools,
+	defaultOpen = false,
 }: {
 	report: QuotaProviderValueReport;
 	pools: readonly QuotaPoolValueSummary[];
+	defaultOpen?: boolean;
 }) {
 	const t = useT();
 	const dateLocale = useDateLocale();
 	const localeCode = dateLocale.code;
 
+	const [isLedgerOpen, setIsLedgerOpen] = useState(defaultOpen);
 	const [poolFilter, setPoolFilter] = useState<string>("all");
 	const [cadenceFilter, setCadenceFilter] = useState<string>("all");
 	const [modelFilter, setModelFilter] = useState<string>("all");
@@ -1128,6 +1241,7 @@ function CycleLedgerSection({
 	const [prevAccountScope, setPrevAccountScope] = useState(accountScope);
 	if (prevAccountScope !== accountScope) {
 		setPrevAccountScope(accountScope);
+		setIsLedgerOpen(defaultOpen);
 		setPoolFilter("all");
 		setCadenceFilter("all");
 		setModelFilter("all");
@@ -1174,6 +1288,7 @@ function CycleLedgerSection({
 			modelFilter,
 			offset,
 		],
+		enabled: isLedgerOpen,
 		queryFn: ({ signal }) =>
 			api.quotaValueCycles(
 				{
@@ -1196,290 +1311,321 @@ function CycleLedgerSection({
 	const colSpan = 5;
 
 	return (
-		<div className="space-y-3 pt-2">
+		<div className="space-y-3 pt-1">
 			<div className="flex flex-wrap items-center justify-between gap-2.5">
-				<h4 className="text-[12.5px] font-medium text-foreground">
-					{t("quotas.value.ledgerTitle")}
-				</h4>
-				<div className="flex flex-wrap items-center gap-2">
-					{pools.length > 1 ? (
-						<Select
-							value={poolFilter}
-							onValueChange={(value) => {
-								setPoolFilter(value);
-								setOffset(0);
-								setExpandedKey(null);
-							}}
-						>
-							<SelectTrigger size="sm" className="h-7 text-[11.5px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="all">
-									{t("quotas.value.filter.allPools")}
-								</SelectItem>
-								{pools.map((pool) => (
-									<SelectItem key={pool.poolKey} value={pool.poolKey}>
-										{localizePoolLabel(t, pool.poolKey, pool.poolLabel)}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
+				<button
+					type="button"
+					aria-expanded={isLedgerOpen}
+					onClick={() => setIsLedgerOpen((prev) => !prev)}
+					className="flex items-center gap-2 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-hover/40"
+				>
+					<span className="text-muted-foreground">
+						{isLedgerOpen ? (
+							<ChevronDown className="size-3.5" />
+						) : (
+							<ChevronRight className="size-3.5" />
+						)}
+					</span>
+					<span className="text-[12.5px] font-medium text-foreground">
+						{t("quotas.value.ledgerTitle")}
+					</span>
+					{isLedgerOpen && query.data && total > 0 ? (
+						<Badge variant="subtle" className="tabular">
+							{t("quotas.value.sampleCount", { count: total })}
+						</Badge>
 					) : null}
-
-					<ToggleGroup
-						type="single"
-						value={cadenceFilter}
-						onValueChange={(value) => {
-							if (value) {
-								setCadenceFilter(value);
-								setOffset(0);
-								setExpandedKey(null);
-							}
-						}}
-						size="sm"
-					>
-						<ToggleGroupItem value="all" className="text-[11px]">
-							{t("quotas.value.filter.allCadences")}
-						</ToggleGroupItem>
-						{availableCadences.map((cadence) => (
-							<ToggleGroupItem
-								key={cadence}
-								value={cadence}
-								className="text-[11px]"
+				</button>
+				{isLedgerOpen ? (
+					<div className="flex flex-wrap items-center gap-2">
+						{pools.length > 1 ? (
+							<Select
+								value={poolFilter}
+								onValueChange={(value) => {
+									setPoolFilter(value);
+									setOffset(0);
+									setExpandedKey(null);
+								}}
 							>
-								{t(quotaCadenceLabelKey(cadence))}
-							</ToggleGroupItem>
-						))}
-					</ToggleGroup>
-
-					{availableModels.length > 0 ? (
-						<Select
-							value={modelFilter}
-							onValueChange={(value) => {
-								setModelFilter(value);
-								setOffset(0);
-								setExpandedKey(null);
-							}}
-						>
-							<SelectTrigger size="sm" className="h-7 max-w-48 text-[11.5px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="all">
-									{t("quotas.value.filter.allModels")}
-								</SelectItem>
-								{availableModels.map((model) => (
-									<SelectItem key={model} value={model}>
-										{model}
+								<SelectTrigger size="sm" className="h-7 text-[11.5px]">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">
+										{t("quotas.value.filter.allPools")}
 									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					) : null}
-				</div>
+									{pools.map((pool) => (
+										<SelectItem key={pool.poolKey} value={pool.poolKey}>
+											{localizePoolLabel(t, pool.poolKey, pool.poolLabel)}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						) : null}
+
+						<ToggleGroup
+							type="single"
+							value={cadenceFilter}
+							onValueChange={(value) => {
+								if (value) {
+									setCadenceFilter(value);
+									setOffset(0);
+									setExpandedKey(null);
+								}
+							}}
+							size="sm"
+						>
+							<ToggleGroupItem value="all" className="text-[11px]">
+								{t("quotas.value.filter.allCadences")}
+							</ToggleGroupItem>
+							{availableCadences.map((cadence) => (
+								<ToggleGroupItem
+									key={cadence}
+									value={cadence}
+									className="text-[11px]"
+								>
+									{t(quotaCadenceLabelKey(cadence))}
+								</ToggleGroupItem>
+							))}
+						</ToggleGroup>
+
+						{availableModels.length > 0 ? (
+							<Select
+								value={modelFilter}
+								onValueChange={(value) => {
+									setModelFilter(value);
+									setOffset(0);
+									setExpandedKey(null);
+								}}
+							>
+								<SelectTrigger size="sm" className="h-7 max-w-48 text-[11.5px]">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">
+										{t("quotas.value.filter.allModels")}
+									</SelectItem>
+									{availableModels.map((model) => (
+										<SelectItem key={model} value={model}>
+											{model}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						) : null}
+					</div>
+				) : null}
 			</div>
 
-			{query.isLoading && !query.data ? (
-				<div className="space-y-2">
-					<Skeleton className="h-10 w-full rounded-lg" />
-					<Skeleton className="h-10 w-full rounded-lg" />
-					<Skeleton className="h-10 w-full rounded-lg" />
-				</div>
-			) : query.isError ? (
-				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-destructive">
-					{t("quotas.value.cyclesLoadFailed")}
-				</div>
-			) : cycles.length === 0 ? (
-				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-muted-foreground">
-					{t("quotas.value.noCycles")}
-				</div>
-			) : (
-				<div className="space-y-2.5">
-					<div className="overflow-x-auto">
-						<table className="w-full border-collapse text-left">
-							<thead>
-								<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
-									<th className="px-3 py-2">
-										{t("quotas.value.col.timeRange")}
-									</th>
-									<th className="px-3 py-2 text-right">
-										{t("quotas.value.col.quotaChange")}
-									</th>
-									<th className="px-3 py-2 text-right">
-										{t("quotas.value.col.matchedUsage")}
-									</th>
-									<th className="px-3 py-2">
-										{t("quotas.value.col.modelMix")}
-									</th>
-									<th className="px-3 py-2 text-right">
-										{t("quotas.value.col.impliedCapacity")}
-									</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-border-subtle/50">
-								{cycles.map((cycle) => {
-									const rowKey = `${cycle.accountKey}:${cycle.windowId}:${cycle.cycleStartMs}:${cycle.cycleEndMs}`;
-									const isExpanded = expandedKey === rowKey;
-									return (
-										<Fragment key={rowKey}>
-											<tr
-												onClick={() =>
-													setExpandedKey(isExpanded ? null : rowKey)
-												}
-												className={cn(
-													"cursor-pointer transition-colors hover:bg-hover/35",
-													isExpanded && "bg-surface/35",
-												)}
-											>
-												<td className="px-3 py-2.5 align-top">
-													<button
-														type="button"
-														aria-expanded={isExpanded}
-														onClick={(e) => {
-															e.stopPropagation();
-															setExpandedKey(isExpanded ? null : rowKey);
-														}}
-														className="flex items-start gap-2 text-left"
-													>
-														<span className="mt-0.5 text-muted-foreground">
-															{isExpanded ? (
-																<ChevronDown className="size-3.5" />
-															) : (
-																<ChevronRight className="size-3.5" />
-															)}
-														</span>
-														<div className="space-y-1">
-															<div className="text-[12px] font-medium text-foreground tabular">
-																{formatCycleTimeRange(
-																	cycle.cycleStartMs,
-																	cycle.cycleEndMs,
-																	localeCode,
+			{isLedgerOpen ? (
+				query.isLoading && !query.data ? (
+					<div className="space-y-2">
+						<Skeleton className="h-10 w-full rounded-lg" />
+						<Skeleton className="h-10 w-full rounded-lg" />
+						<Skeleton className="h-10 w-full rounded-lg" />
+					</div>
+				) : query.isError ? (
+					<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-destructive">
+						{t("quotas.value.cyclesLoadFailed")}
+					</div>
+				) : cycles.length === 0 ? (
+					<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-muted-foreground">
+						{t("quotas.value.noCycles")}
+					</div>
+				) : (
+					<div className="space-y-2.5">
+						<div className="overflow-x-auto">
+							<table className="w-full border-collapse text-left">
+								<thead>
+									<tr className="border-b border-border-subtle/60 text-[11px] font-medium text-muted-foreground">
+										<th className="px-3 py-2">
+											{t("quotas.value.col.timeRange")}
+										</th>
+										<th className="px-3 py-2 text-right">
+											{t("quotas.value.col.quotaChange")}
+										</th>
+										<th className="px-3 py-2 text-right">
+											{t("quotas.value.col.matchedUsage")}
+										</th>
+										<th className="px-3 py-2">
+											{t("quotas.value.col.modelMix")}
+										</th>
+										<th className="px-3 py-2 text-right">
+											{t("quotas.value.col.impliedCapacity")}
+										</th>
+									</tr>
+								</thead>
+								<tbody className="divide-y divide-border-subtle/50">
+									{cycles.map((cycle) => {
+										const rowKey = `${cycle.accountKey}:${cycle.windowId}:${cycle.cycleStartMs}:${cycle.cycleEndMs}`;
+										const isExpanded = expandedKey === rowKey;
+										return (
+											<Fragment key={rowKey}>
+												<tr
+													onClick={() =>
+														setExpandedKey(isExpanded ? null : rowKey)
+													}
+													className={cn(
+														"cursor-pointer transition-colors hover:bg-hover/35",
+														isExpanded && "bg-surface/35",
+													)}
+												>
+													<td className="px-3 py-2.5 align-top">
+														<button
+															type="button"
+															aria-expanded={isExpanded}
+															onClick={(e) => {
+																e.stopPropagation();
+																setExpandedKey(isExpanded ? null : rowKey);
+															}}
+															className="flex items-start gap-2 text-left"
+														>
+															<span className="mt-0.5 text-muted-foreground">
+																{isExpanded ? (
+																	<ChevronDown className="size-3.5" />
+																) : (
+																	<ChevronRight className="size-3.5" />
 																)}
+															</span>
+															<div className="space-y-1">
+																<div className="text-[12px] font-medium text-foreground tabular">
+																	{formatCycleTimeRange(
+																		cycle.cycleStartMs,
+																		cycle.cycleEndMs,
+																		localeCode,
+																	)}
+																</div>
+																<div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+																	<span>
+																		{localizeQuotaWindowLabel(t, {
+																			id: cycle.windowId,
+																			label: cycle.windowLabel,
+																			windowMinutes: cycle.windowMinutes,
+																		})}
+																	</span>
+																	{showPoolLabel ? (
+																		<Badge variant="subtle">
+																			{localizePoolLabel(
+																				t,
+																				cycle.poolKey,
+																				cycle.poolLabel,
+																			)}
+																		</Badge>
+																	) : null}
+																	{!cycle.isClean ? (
+																		<Badge variant="warning">
+																			{t("quotas.value.cycleNonClean")}
+																		</Badge>
+																	) : null}
+																</div>
 															</div>
-															<div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
-																<span>
-																	{localizeQuotaWindowLabel(t, {
-																		id: cycle.windowId,
-																		label: cycle.windowLabel,
-																		windowMinutes: cycle.windowMinutes,
-																	})}
-																</span>
-																{showPoolLabel ? (
-																	<Badge variant="subtle">
-																		{localizePoolLabel(
-																			t,
-																			cycle.poolKey,
-																			cycle.poolLabel,
-																		)}
-																	</Badge>
-																) : null}
-																{!cycle.isClean ? (
-																	<Badge variant="warning">
-																		{t("quotas.value.cycleNonClean")}
-																	</Badge>
-																) : null}
-															</div>
+														</button>
+													</td>
+													<td className="px-3 py-2.5 text-right align-top tabular">
+														<div className="text-[12px] font-medium text-foreground">
+															{formatCyclePercent(cycle.startPercent)} →{" "}
+															{formatCyclePercent(cycle.endPercent)}
 														</div>
-													</button>
-												</td>
-												<td className="px-3 py-2.5 text-right align-top tabular">
-													<div className="text-[12px] font-medium text-foreground">
-														{formatCyclePercent(cycle.startPercent)} →{" "}
-														{formatCyclePercent(cycle.endPercent)}
-													</div>
-													<div className="mt-0.5 text-[10.5px] text-muted-foreground">
-														Δ{formatCyclePercent(cycle.deltaPercent)}
-													</div>
-												</td>
-												<td className="px-3 py-2.5 text-right align-top tabular">
-													<div className="text-[12px] font-medium text-foreground">
-														{formatQuotaUsd(cycle.usageUsd)}
-													</div>
-													<div className="mt-0.5 flex items-center justify-end gap-2 text-[10.5px] text-muted-foreground">
-														<span>{formatTokens(cycle.tokens)}</span>
-														<span>
-															{t("quotas.value.requestsCount", {
-																count: formatCompact(cycle.requests),
-															})}
-														</span>
-													</div>
-												</td>
-												<td className="px-3 py-2.5 align-top">
-													<CycleModelMixCell
-														models={cycle.models}
-														totalUsageUsd={cycle.usageUsd}
-														totalTokens={cycle.tokens}
-														pricedRecordRatio={cycle.pricedRecordRatio}
-													/>
-												</td>
-												<td className="px-3 py-2.5 text-right align-top text-[12.5px] font-medium text-foreground tabular">
-													{cycle.impliedCapacityUsd > 0
-														? formatQuotaUsd(cycle.impliedCapacityUsd)
-														: "—"}
-												</td>
-											</tr>
-											{isExpanded ? (
-												<tr className="bg-surface/20">
-													<td colSpan={colSpan} className="px-8 py-2.5">
-														<CycleSessionsExpansion
-															cycle={cycle}
-															modelFilter={modelFilter}
+														<div className="mt-0.5 text-[10.5px] text-muted-foreground">
+															Δ{formatCyclePercent(cycle.deltaPercent)}
+														</div>
+													</td>
+													<td className="px-3 py-2.5 text-right align-top tabular">
+														<div className="text-[12px] font-medium text-foreground">
+															{formatQuotaUsd(cycle.usageUsd)}
+														</div>
+														<div className="mt-0.5 flex items-center justify-end gap-2 text-[10.5px] text-muted-foreground">
+															<span>
+																{formatQuotaCompactNumber(cycle.tokens)}
+															</span>
+															<span>
+																{t("quotas.value.requestsCount", {
+																	count: formatQuotaCompactNumber(
+																		cycle.requests,
+																	),
+																})}
+															</span>
+														</div>
+													</td>
+													<td className="px-3 py-2.5 align-top">
+														<CycleModelMixCell
+															models={cycle.models}
+															totalUsageUsd={cycle.usageUsd}
+															totalTokens={cycle.tokens}
+															pricedRecordRatio={cycle.pricedRecordRatio}
 														/>
 													</td>
+													<td className="px-3 py-2.5 text-right align-top text-[12.5px] font-medium text-foreground tabular">
+														{cycle.impliedCapacityUsd > 0
+															? formatQuotaUsd(cycle.impliedCapacityUsd)
+															: "—"}
+													</td>
 												</tr>
-											) : null}
-										</Fragment>
-									);
-								})}
-							</tbody>
-						</table>
-					</div>
-
-					{total > CYCLE_PAGE_SIZE ? (
-						<div className="flex items-center justify-between gap-2 pt-1 text-[11.5px] text-muted-foreground tabular">
-							<span>
-								{t("quotas.value.cyclesShowing", {
-									from: offset + 1,
-									to: Math.min(offset + cycles.length, total),
-									total,
-								})}
-							</span>
-							<div className="flex items-center gap-1.5">
-								<Button
-									type="button"
-									variant="ghost"
-									size="xs"
-									disabled={offset <= 0}
-									onClick={() => {
-										setOffset(Math.max(0, offset - CYCLE_PAGE_SIZE));
-										setExpandedKey(null);
-									}}
-								>
-									{t("quotas.value.prevPage")}
-								</Button>
-								<Button
-									type="button"
-									variant="ghost"
-									size="xs"
-									disabled={offset + cycles.length >= total}
-									onClick={() => {
-										setOffset(offset + CYCLE_PAGE_SIZE);
-										setExpandedKey(null);
-									}}
-								>
-									{t("quotas.value.nextPage")}
-								</Button>
-							</div>
+												{isExpanded ? (
+													<tr className="bg-surface/20">
+														<td colSpan={colSpan} className="px-8 py-2.5">
+															<CycleSessionsExpansion
+																cycle={cycle}
+																modelFilter={modelFilter}
+															/>
+														</td>
+													</tr>
+												) : null}
+											</Fragment>
+										);
+									})}
+								</tbody>
+							</table>
 						</div>
-					) : null}
-				</div>
-			)}
+
+						{total > CYCLE_PAGE_SIZE ? (
+							<div className="flex items-center justify-between gap-2 pt-1 text-[11.5px] text-muted-foreground tabular">
+								<span>
+									{t("quotas.value.cyclesShowing", {
+										from: offset + 1,
+										to: Math.min(offset + cycles.length, total),
+										total,
+									})}
+								</span>
+								<div className="flex items-center gap-1.5">
+									<Button
+										type="button"
+										variant="ghost"
+										size="xs"
+										disabled={offset <= 0}
+										onClick={() => {
+											setOffset(Math.max(0, offset - CYCLE_PAGE_SIZE));
+											setExpandedKey(null);
+										}}
+									>
+										{t("quotas.value.prevPage")}
+									</Button>
+									<Button
+										type="button"
+										variant="ghost"
+										size="xs"
+										disabled={offset + cycles.length >= total}
+										onClick={() => {
+											setOffset(offset + CYCLE_PAGE_SIZE);
+											setExpandedKey(null);
+										}}
+									>
+										{t("quotas.value.nextPage")}
+									</Button>
+								</div>
+							</div>
+						) : null}
+					</div>
+				)
+			) : null}
 		</div>
 	);
 }
 
-function ProviderValueDetail({ report }: { report: QuotaProviderValueReport }) {
+export function ProviderValueDetail({
+	report,
+}: {
+	report: QuotaProviderValueReport;
+}) {
 	const t = useT();
 	const pools = useMemo(() => resolveProviderPools(report), [report]);
 	const [selectedPoolKey, setSelectedPoolKey] = useState<string | null>(
@@ -1495,8 +1641,16 @@ function ProviderValueDetail({ report }: { report: QuotaProviderValueReport }) {
 		return pools[0] ?? null;
 	}, [pools, selectedPoolKey]);
 
+	const activeBreakdown = useMemo(
+		() =>
+			activePool
+				? buildPoolModelCapacityRows(activePool, report.monthlyPriceUsd)
+				: null,
+		[activePool, report.monthlyPriceUsd],
+	);
+
 	return (
-		<div className="space-y-6 pt-2">
+		<div className="space-y-5 pt-2">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex items-center gap-2">
 					<QuotaBrandMark
@@ -1510,12 +1664,12 @@ function ProviderValueDetail({ report }: { report: QuotaProviderValueReport }) {
 				<div className="flex flex-wrap items-center gap-4 text-[11.5px] text-muted-foreground tabular">
 					<span>
 						{t("quotas.value.actualTokens", {
-							tokens: formatTokens(report.actualTokens),
+							tokens: formatQuotaCompactNumber(report.actualTokens),
 						})}
 					</span>
 					<span>
 						{t("quotas.value.actualRequests", {
-							count: formatCompact(report.actualRequests),
+							count: formatQuotaCompactNumber(report.actualRequests),
 						})}
 					</span>
 				</div>
@@ -1536,18 +1690,31 @@ function ProviderValueDetail({ report }: { report: QuotaProviderValueReport }) {
 				</Tabs>
 			) : null}
 
-			{activePool ? (
-				<>
-					<PoolModelCapacityTable
-						pool={activePool}
-						monthlyPriceUsd={report.monthlyPriceUsd}
-					/>
-					<PoolWeeklyTrendChart
-						key={activePool.poolKey}
-						report={report}
-						poolKey={activePool.poolKey}
-					/>
-				</>
+			{activePool && activeBreakdown ? (
+				hasPoolCapacityContent(activeBreakdown) ? (
+					<>
+						<PoolSummaryStrip breakdown={activeBreakdown} />
+						<PoolWeeklyTrendChart
+							key={activePool.poolKey}
+							report={report}
+							poolKey={activePool.poolKey}
+						/>
+						<ModelBreakdownSection
+							key={`models:${activePool.poolKey}`}
+							breakdown={activeBreakdown}
+						/>
+					</>
+				) : (
+					<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-6 text-center text-[12px] text-muted-foreground">
+						{t("quotas.value.poolNoUsage", {
+							pool: localizePoolLabel(
+								t,
+								activePool.poolKey,
+								activePool.poolLabel,
+							),
+						})}
+					</div>
+				)
 			) : (
 				<div className="rounded-xl border border-dashed border-border-subtle/80 bg-surface/25 px-4 py-5 text-center text-[12px] text-muted-foreground">
 					{t("quotas.value.noObservations")}

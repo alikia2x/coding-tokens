@@ -4,7 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { matchesTextQuery, parseSearchQuery } from "@shared/search";
 import { extractSnippet } from "../../../server/data/search";
-import { renderSessionMarkdown } from "../../../src/exporter";
+import {
+	filterSessionByTurnRange,
+	renderSessionMarkdown,
+} from "../../../src/exporter";
 import { MockOsEnvProvider } from "../../../src/platform/env";
 import { DefaultPlatformPathService } from "../../../src/platform/paths";
 import {
@@ -695,5 +698,214 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 		});
 		expect(parentMd).not.toContain("777 input");
 		expect(parentMd).toContain("1,500 input, 600 output");
+	});
+
+	test("filterSessionByTurnRange orders turns by earliest item.order, handles usage-only turns, and filters tokens/markdown", () => {
+		const multiTurnSession: TranscriptSession = {
+			harness: "codex",
+			sessionId: "sess-turns-1",
+			cwd: "/workspace/demo",
+			startedAt: 1700000000000,
+			title: "Turn Range Test",
+			// Intentionally out-of-order array to verify earliest item.order turn ordering
+			items: [
+				{
+					id: "m2-a",
+					order: 3,
+					turnId: "turn-b",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "Second reply",
+					timestamp: 1700000022000,
+				},
+				{
+					id: "m1-u",
+					order: 0,
+					turnId: "turn-a",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "First prompt",
+					timestamp: 1700000010000,
+				},
+				{
+					id: "m2-u",
+					order: 2,
+					turnId: "turn-b",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "Second prompt",
+					timestamp: 1700000020000,
+				},
+				{
+					id: "m1-a",
+					order: 1,
+					turnId: "turn-a",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "First reply",
+					timestamp: 1700000012000,
+				},
+				{
+					id: "m3-u",
+					order: 4,
+					turnId: "turn-c",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "Third prompt",
+					timestamp: 1700000030000,
+				},
+				{
+					id: "m3-a",
+					order: 5,
+					turnId: "turn-c",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "Third reply",
+					timestamp: 1700000032000,
+				},
+			],
+			usageRecords: [
+				{
+					harness: "codex",
+					sessionId: "sess-turns-1",
+					messageId: "m1-a",
+					turnId: "turn-a",
+					isSubagent: false,
+					cwd: "/workspace/demo",
+					model: "gpt-5",
+					timestamp: 1700000012000,
+					inputTokens: 100,
+					outputTokens: 20,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.001,
+					costEstimated: false,
+				},
+				{
+					harness: "codex",
+					sessionId: "sess-turns-1",
+					messageId: "m2-a",
+					isSubagent: false,
+					cwd: "/workspace/demo",
+					model: "gpt-5",
+					// No turnId on record: attributed to turn-b via timestamp
+					timestamp: 1700000022000,
+					inputTokens: 250,
+					outputTokens: 50,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.002,
+					costEstimated: false,
+				},
+				{
+					harness: "codex",
+					sessionId: "sess-turns-1",
+					messageId: "m3-a",
+					turnId: "turn-c",
+					isSubagent: false,
+					cwd: "/workspace/demo",
+					model: "gpt-5",
+					timestamp: 1700000032000,
+					inputTokens: 400,
+					outputTokens: 80,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.003,
+					costEstimated: false,
+				},
+				{
+					harness: "codex",
+					sessionId: "sess-turns-1",
+					messageId: "usage-only-rec",
+					turnId: "turn-usage-only",
+					isSubagent: false,
+					cwd: "/workspace/demo",
+					model: "gpt-5",
+					timestamp: null,
+					inputTokens: 900,
+					outputTokens: 100,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.005,
+					costEstimated: false,
+				},
+			],
+		};
+
+		const ranged = filterSessionByTurnRange(multiTurnSession, {
+			start: 2,
+			end: 2,
+		});
+		expect(ranged.totalTurns).toBe(4);
+		expect(ranged.start).toBe(2);
+		expect(ranged.end).toBe(2);
+		expect(ranged.session.items.map((i) => i.id)).toEqual(["m2-u", "m2-a"]);
+		expect(ranged.session.usageRecords?.map((r) => r.messageId)).toEqual([
+			"m2-a",
+		]);
+		expect(ranged.minTimestamp).toBe(1700000020000);
+		expect(ranged.maxTimestamp).toBe(1700000022000);
+
+		const usageOnly = filterSessionByTurnRange(multiTurnSession, {
+			start: 4,
+			end: 4,
+		});
+		expect(usageOnly.totalTurns).toBe(4);
+		expect(usageOnly.session.items).toEqual([]);
+		expect(usageOnly.session.usageRecords?.map((r) => r.messageId)).toEqual([
+			"usage-only-rec",
+		]);
+
+		const openEnded = filterSessionByTurnRange(multiTurnSession, {
+			start: 2,
+			end: 99,
+		});
+		expect(openEnded.start).toBe(2);
+		expect(openEnded.end).toBe(4);
+
+		const outOfRange = filterSessionByTurnRange(multiTurnSession, {
+			start: 10,
+			end: 12,
+		});
+		expect(outOfRange.session.items).toEqual([]);
+		expect(outOfRange.session.usageRecords).toEqual([]);
+
+		const md = renderSessionMarkdown(multiTurnSession, {
+			detail: "chat",
+			includeTimestamps: false,
+			includeTokenStats: true,
+			turnStart: 2,
+			turnEnd: 3,
+		});
+		expect(md).toContain("Turns: 2-3 / 4");
+		expect(md).toContain("Token Usage: 650 input, 130 output, 2 requests");
+		expect(md).toContain("Second prompt");
+		expect(md).toContain("Third reply");
+		expect(md).not.toContain("First prompt");
+		expect(md).not.toContain("900 input");
+
+		const fullMd = renderSessionMarkdown(multiTurnSession, {
+			detail: "chat",
+			includeTimestamps: false,
+		});
+		expect(fullMd).not.toContain("Turns:");
+
+		expect(
+			renderSessionMarkdown(multiTurnSession, {
+				detail: "chat",
+				turnStart: 4,
+				turnEnd: 4,
+			}),
+		).toBeNull();
 	});
 });

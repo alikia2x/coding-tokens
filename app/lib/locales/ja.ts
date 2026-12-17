@@ -379,6 +379,17 @@ export const ja: Record<TranslationKey, string> = {
 	"sessions.empty": "空のセッション",
 	"sessions.expandAll": "すべて展開",
 	"sessions.exportDetailLevel": "詳細レベル",
+	"sessions.exportRange": "範囲",
+	"sessions.exportRangeCustom": "範囲指定",
+	"sessions.exportPresetUpToCurrent": "現在まで",
+	"sessions.exportPresetFromCurrent": "現在から",
+	"sessions.exportPresetLast10": "直近 10 ターン",
+	"sessions.exportRangeStart": "開始",
+	"sessions.exportRangeEnd": "終了",
+	"sessions.exportSelectedTurns": "{{formatted}} ターン選択中",
+	"sessions.exportSelectedTurns_one": "{{formatted}} ターン選択中",
+	"sessions.exportSelectedTurns_other": "{{formatted}} ターン選択中",
+	"sessions.exportSearchTurns": "ターン番号やプロンプトを検索",
 	"sessions.exportFilteredCount":
 		"現在の条件に一致する {{formatted}} 件のセッションを Markdown ファイルとして書き出します。",
 	"sessions.exportFilteredCount_one":
@@ -762,6 +773,10 @@ export const ja: Record<TranslationKey, string> = {
 	"quotas.value.poolNoUsage":
 		"{{pool}} プールにはまだローカル使用量の記録がありません。",
 	"quotas.value.otherModels": "その他のモデル",
+	"quotas.value.modelBreakdownTitle": "モデル別内訳",
+	"quotas.value.modelCount": "{{count}} モデル",
+	"quotas.value.modelCount_one": "{{count}} モデル",
+	"quotas.value.modelCount_other": "{{count}} モデル",
 	"quotas.value.col.model": "モデル",
 	"quotas.value.col.fiveHourCapacity": "5時間フル容量",
 	"quotas.value.col.weeklyCapacity": "週間フル容量",

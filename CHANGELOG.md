@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Single-session turn-range Markdown export across the CLI (`coding-tokens export --session <id> --turns` accepting `N`, `N-M`, `N-`, or `-M`), HTTP API (`POST /api/sessions/:harness/:sessionId/export` with `turnStart` and `turnEnd`), and session detail export popover (All vs. Custom range with quick presets, searchable turn pickers, and timestamp-overlap filtering for included subagents).
 - Inspectable quota cycle correlation ledger and session drilldown across the `/quotas` dashboard, HTTP endpoints (`GET /api/quotas/value/cycles` and `GET /api/quotas/value/cycles/sessions`), and CLI (`coding-tokens quotas value --cycles --pool --window --model --limit`).
 - Simultaneous subagent Markdown export across single-session, batch, HTTP API, and CLI (`includeSubagents`, `--include-subagents`, and `--no-subagents`, defaulting to off), exporting recursive subagent descendants as separate `.md` files under `subagents/` alongside their parent session (or packaged into a `.zip` archive on single-session browser downloads when subagents exist) while excluding internal review sessions, guarding against parent-child cycles, and retaining per-message token statistics on subagent assistant messages.
 - Quota multiplier and subscription value analytics correlating quota percentage deltas with local API-priced usage to estimate 5h/weekly/monthly window capacities (USD, tokens, requests, sessions with median and P25–P75 distributions), plan vs. realized multipliers, editable monthly subscription pricing, and persistent historical capacity/multiplier tracking (`/api/quotas/value` and `/quotas` dashboard).
@@ -21,6 +22,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Simplified Quota Value formatting and progressive disclosure across the `/quotas` dashboard and `coding-tokens quotas` CLI, rounding USD amounts, multipliers, percentages, and compact capacities to human-scale precision while keeping per-model breakdowns collapsed by default.
+- Anchored the `TurnMinimap` hover and keyboard-focus preview popover dynamically to the active dot or group vertically and clamped it within viewport bounds.
 - Redesigned Quota × Usage value analytics with a per-pool and per-model non-negative Ridge regression solver (`QUOTA_VALUE_LOGIC_VERSION = 3`), weekly denoised capacity and multiplier trend aggregation, and multi-pool double-counting prevention when combining independent and shared quota pools.
 - Unified desktop tray and native menu localization onto the shared `app/lib/locales/` catalogs, aligned Antigravity quota pool labels with CodexBar (`Claude/GPT` and `Gemini` with localized cadences), and consolidated duplicated provider metadata and tray setting helpers into `shared/`.
 - Hardened CodexBar quota history import with status inspection and atomic clear (`GET`/`DELETE /api/quotas/import-codexbar` and `coding-tokens quotas import-codexbar --status` / `--clear`), persisted logic-version self-healing (`codexbar_import_logic_version` and `quota_value_logic_version`), synthetic `backfill` filtering with `source` provenance, out-of-transaction file parsing that distinguishes corrupt files from missing history, superseded Codex UUID cleanup, and `"default"` native Codex history linking.

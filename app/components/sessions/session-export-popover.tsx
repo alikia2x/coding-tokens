@@ -1,46 +1,386 @@
 import type { SessionDetailLevel } from "@shared/types";
 import { cn } from "cn";
-import { Download } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, ChevronDown, Download, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DetailLevelSlider } from "~/components/detail-level-control";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "~/components/ui/popover";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { Slider } from "~/components/ui/slider";
 import { Switch } from "~/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
 } from "~/components/ui/tooltip";
+import { type DateLocaleCode, useDateLocale } from "~/lib/date-locale";
 import { formatNumber } from "~/lib/format";
 import { useT } from "~/lib/i18n";
 import { useSettings } from "~/lib/settings";
+
+export interface ExportTurnOption {
+	turnNumber: number;
+	startedAt: number | null;
+	promptText: string;
+}
 
 export interface SingleExportOptions {
 	level: SessionDetailLevel;
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
 	includeSubagents: boolean;
+	turnStart?: number;
+	turnEnd?: number;
 }
+
+export type TurnRangeMode = "all" | "custom";
+export type TurnRangePresetId = "upToCurrent" | "fromCurrent" | "last10";
+
+export interface TurnRangePreset {
+	id: TurnRangePresetId;
+	start: number;
+	end: number;
+}
+
+export function clampTurnRange(
+	start: number,
+	end: number,
+	totalTurns: number,
+): [number, number] {
+	const maxTurn = Math.max(1, Math.trunc(totalTurns));
+	const safeStart = Number.isFinite(start)
+		? Math.min(maxTurn, Math.max(1, Math.trunc(start)))
+		: 1;
+	const safeEnd = Number.isFinite(end)
+		? Math.min(maxTurn, Math.max(1, Math.trunc(end)))
+		: maxTurn;
+	return safeStart <= safeEnd ? [safeStart, safeEnd] : [safeEnd, safeStart];
+}
+
+export function computeTurnRangePresets(
+	totalTurns: number,
+	currentTurn?: number,
+): TurnRangePreset[] {
+	if (totalTurns <= 1) return [];
+	const presets: TurnRangePreset[] = [];
+	const effectiveCurrent =
+		currentTurn !== undefined && Number.isFinite(currentTurn)
+			? Math.min(totalTurns, Math.max(1, Math.trunc(currentTurn)))
+			: undefined;
+
+	if (effectiveCurrent !== undefined && effectiveCurrent > 1) {
+		presets.push({
+			id: "upToCurrent",
+			start: 1,
+			end: effectiveCurrent,
+		});
+	}
+	if (effectiveCurrent !== undefined && effectiveCurrent < totalTurns) {
+		presets.push({
+			id: "fromCurrent",
+			start: effectiveCurrent,
+			end: totalTurns,
+		});
+	}
+	if (totalTurns > 10) {
+		presets.push({
+			id: "last10",
+			start: Math.max(1, totalTurns - 9),
+			end: totalTurns,
+		});
+	}
+	return presets;
+}
+
+export function filterExportTurnOptions(
+	options: ExportTurnOption[],
+	query: string,
+	formatTurnLabel?: (turnNumber: number) => string,
+): ExportTurnOption[] {
+	const normalized = query.trim().toLowerCase();
+	if (!normalized) return options;
+	const strippedNumber = normalized.replace(/^#/u, "");
+	const isPureNumber = /^\d+$/u.test(strippedNumber);
+	const exactTurnNumber = isPureNumber ? Number(strippedNumber) : null;
+
+	const matches = options.filter((option) => {
+		const numStr = String(option.turnNumber);
+		if (numStr.includes(strippedNumber)) return true;
+		if (
+			formatTurnLabel?.(option.turnNumber).toLowerCase().includes(normalized)
+		) {
+			return true;
+		}
+		return option.promptText.toLowerCase().includes(normalized);
+	});
+
+	if (exactTurnNumber === null) return matches;
+	return [...matches].sort((a, b) => {
+		const aExact = a.turnNumber === exactTurnNumber ? 0 : 1;
+		const bExact = b.turnNumber === exactTurnNumber ? 0 : 1;
+		return aExact - bExact;
+	});
+}
+
+export function resolveExportTurnBounds(
+	rangeMode: TurnRangeMode,
+	turnStart: number,
+	turnEnd: number,
+	totalTurns: number,
+): { turnStart?: number; turnEnd?: number } {
+	if (rangeMode !== "custom" || totalTurns <= 1) return {};
+	const [clampedStart, clampedEnd] = clampTurnRange(
+		turnStart,
+		turnEnd,
+		totalTurns,
+	);
+	if (clampedStart === 1 && clampedEnd === totalTurns) return {};
+	return { turnStart: clampedStart, turnEnd: clampedEnd };
+}
+
+function formatTurnTimestamp(
+	timestamp: number | null,
+	localeCode: DateLocaleCode,
+	includeDate: boolean,
+): string | null {
+	if (timestamp === null || !Number.isFinite(timestamp)) return null;
+	return new Intl.DateTimeFormat(localeCode, {
+		...(includeDate ? { month: "short", day: "numeric" } : {}),
+		hour: "numeric",
+		minute: "2-digit",
+	}).format(new Date(timestamp));
+}
+
+function TurnRangeBoundaryCard({
+	roleLabel,
+	turnLabel,
+	timestampLabel,
+	promptText,
+	expanded,
+	testId,
+	onClick,
+}: {
+	roleLabel: string;
+	turnLabel: string;
+	timestampLabel: string | null;
+	promptText: string;
+	expanded: boolean;
+	testId: string;
+	onClick: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			data-testid={testId}
+			aria-expanded={expanded}
+			onClick={onClick}
+			className={cn(
+				"w-full rounded-lg px-2.5 py-2 text-left transition-colors",
+				expanded
+					? "bg-surface ring-1 ring-border"
+					: "bg-surface/65 hover:bg-hover/75",
+			)}
+		>
+			<div className="flex items-center justify-between gap-2">
+				<div className="flex min-w-0 items-center gap-2">
+					<span className="shrink-0 text-[10.5px] font-medium text-muted-foreground">
+						{roleLabel}
+					</span>
+					<span className="truncate text-[11.5px] font-medium text-foreground tabular">
+						{turnLabel}
+					</span>
+				</div>
+				<div className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground tabular">
+					{timestampLabel ? <span>{timestampLabel}</span> : null}
+					<ChevronDown
+						className={cn(
+							"size-3.5 transition-transform",
+							expanded && "rotate-180 text-foreground",
+						)}
+					/>
+				</div>
+			</div>
+			<p
+				className="mt-0.5 truncate text-[11px] text-muted-foreground"
+				title={promptText}
+			>
+				{promptText}
+			</p>
+		</button>
+	);
+}
+
+function TurnRangeInlinePicker({
+	options,
+	selectedTurn,
+	searchQuery,
+	spansMultipleDays,
+	localeCode,
+	onSearchChange,
+	onSelectTurn,
+	onClose,
+}: {
+	options: ExportTurnOption[];
+	selectedTurn: number;
+	searchQuery: string;
+	spansMultipleDays: boolean;
+	localeCode: DateLocaleCode;
+	onSearchChange: (value: string) => void;
+	onSelectTurn: (turnNumber: number) => void;
+	onClose: () => void;
+}) {
+	const t = useT();
+	const inputRef = useRef<HTMLInputElement>(null);
+	const selectedItemRef = useRef<HTMLButtonElement>(null);
+
+	const filtered = useMemo(
+		() =>
+			filterExportTurnOptions(options, searchQuery, (num) =>
+				t("session.turnNumber", { index: num }),
+			),
+		[options, searchQuery, t],
+	);
+
+	useEffect(() => {
+		inputRef.current?.focus();
+		if (typeof selectedItemRef.current?.scrollIntoView === "function") {
+			selectedItemRef.current.scrollIntoView({ block: "nearest" });
+		}
+	}, []);
+
+	return (
+		<div
+			data-testid="export-turn-picker"
+			className="space-y-1.5 rounded-lg bg-surface/85 p-2 ring-1 ring-border-subtle"
+		>
+			<div className="relative flex items-center">
+				<Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+				<Input
+					ref={inputRef}
+					type="text"
+					value={searchQuery}
+					onChange={(event) => onSearchChange(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "Escape") {
+							event.preventDefault();
+							event.stopPropagation();
+							onClose();
+						} else if (event.key === "Enter" && filtered[0]) {
+							event.preventDefault();
+							onSelectTurn(filtered[0].turnNumber);
+						}
+					}}
+					placeholder={t("sessions.exportSearchTurns")}
+					aria-label={t("sessions.exportSearchTurns")}
+					className="h-7.5 bg-background/80 pl-8 pr-7 text-[12px]"
+				/>
+				{searchQuery ? (
+					<button
+						type="button"
+						aria-label={t("common.clear")}
+						onClick={() => {
+							onSearchChange("");
+							inputRef.current?.focus();
+						}}
+						className="absolute right-2 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+					>
+						<X className="size-3" />
+					</button>
+				) : null}
+			</div>
+
+			{filtered.length === 0 ? (
+				<p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+					{t("empty.matches")}
+				</p>
+			) : (
+				<ScrollArea className="max-h-44" overflow="y">
+					<div className="space-y-0.5 pr-1">
+						{filtered.map((option) => {
+							const isSelected = option.turnNumber === selectedTurn;
+							const timeLabel = formatTurnTimestamp(
+								option.startedAt,
+								localeCode,
+								spansMultipleDays,
+							);
+							return (
+								<button
+									key={option.turnNumber}
+									ref={isSelected ? selectedItemRef : undefined}
+									type="button"
+									data-turn-option={option.turnNumber}
+									onClick={() => onSelectTurn(option.turnNumber)}
+									className={cn(
+										"flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] transition-colors",
+										isSelected
+											? "bg-active-surface font-medium text-foreground"
+											: "text-foreground/90 hover:bg-hover/75",
+									)}
+								>
+									<span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular">
+										{t("session.turnNumber", { index: option.turnNumber })}
+									</span>
+									<span
+										className="min-w-0 flex-1 truncate text-foreground/85"
+										title={option.promptText}
+									>
+										{option.promptText}
+									</span>
+									{timeLabel ? (
+										<span className="shrink-0 text-[10px] text-muted-foreground/80 tabular">
+											{timeLabel}
+										</span>
+									) : null}
+									{isSelected ? (
+										<Check className="size-3 shrink-0 text-primary" />
+									) : null}
+								</button>
+							);
+						})}
+					</div>
+				</ScrollArea>
+			)}
+		</div>
+	);
+}
+
+const PRESET_LABEL_KEYS: Record<
+	TurnRangePresetId,
+	| "sessions.exportPresetUpToCurrent"
+	| "sessions.exportPresetFromCurrent"
+	| "sessions.exportPresetLast10"
+> = {
+	upToCurrent: "sessions.exportPresetUpToCurrent",
+	fromCurrent: "sessions.exportPresetFromCurrent",
+	last10: "sessions.exportPresetLast10",
+};
 
 export function SessionExportPopover({
 	defaultDetailLevel,
 	exporting,
 	iconOnly = false,
 	subagentCount = 0,
+	turnOptions,
+	currentTurn,
 	onExport,
 }: {
 	defaultDetailLevel: SessionDetailLevel;
 	exporting: boolean;
 	iconOnly?: boolean;
 	subagentCount?: number;
+	turnOptions?: ExportTurnOption[];
+	currentTurn?: number;
 	onExport: (options: SingleExportOptions) => void | Promise<void>;
 }) {
 	const t = useT();
+	const { code: localeCode } = useDateLocale();
 	const { settings, update: updateSettings } = useSettings();
 	const [open, setOpen] = useState(false);
 	const [level, setLevel] = useState<SessionDetailLevel>(
@@ -55,6 +395,20 @@ export function SessionExportPopover({
 	const [includeSubagents, setIncludeSubagents] = useState(
 		settings.singleExportIncludeSubagents ?? false,
 	);
+
+	const turns = turnOptions ?? [];
+	const totalTurns = turns.length;
+	const hasMultipleTurns = totalTurns > 1;
+
+	const [rangeMode, setRangeMode] = useState<TurnRangeMode>("all");
+	const [rangeBounds, setRangeBounds] = useState<[number, number]>(() => [
+		1,
+		Math.max(1, totalTurns),
+	]);
+	const [activePicker, setActivePicker] = useState<"start" | "end" | null>(
+		null,
+	);
+	const [searchQuery, setSearchQuery] = useState("");
 
 	useEffect(() => {
 		if (!open) return;
@@ -71,8 +425,78 @@ export function SessionExportPopover({
 		settings.singleExportIncludeSubagents,
 	]);
 
+	const handleOpenChange = (nextOpen: boolean) => {
+		setOpen(nextOpen);
+		if (nextOpen) {
+			setRangeMode("all");
+			setRangeBounds([1, Math.max(1, totalTurns)]);
+			setActivePicker(null);
+			setSearchQuery("");
+		}
+	};
+
+	const [clampedStart, clampedEnd] = clampTurnRange(
+		rangeBounds[0],
+		rangeBounds[1],
+		totalTurns,
+	);
+	const selectedCount = hasMultipleTurns ? clampedEnd - clampedStart + 1 : 0;
+
+	const turnByNumber = useMemo(() => {
+		const map = new Map<number, ExportTurnOption>();
+		for (const option of turns) {
+			map.set(option.turnNumber, option);
+		}
+		return map;
+	}, [turns]);
+
+	const spansMultipleDays = useMemo(() => {
+		let dayKey: string | null = null;
+		for (const option of turns) {
+			if (option.startedAt === null || !Number.isFinite(option.startedAt)) {
+				continue;
+			}
+			const date = new Date(option.startedAt);
+			const nextKey = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+			if (dayKey === null) {
+				dayKey = nextKey;
+			} else if (dayKey !== nextKey) {
+				return true;
+			}
+		}
+		return false;
+	}, [turns]);
+
+	const presets = useMemo(
+		() => computeTurnRangePresets(totalTurns, currentTurn),
+		[totalTurns, currentTurn],
+	);
+
+	const startOption = turnByNumber.get(clampedStart) ?? turns[clampedStart - 1];
+	const endOption = turnByNumber.get(clampedEnd) ?? turns[clampedEnd - 1];
+
+	const applyStartTurn = (nextStart: number) => {
+		setRangeBounds((prev) => {
+			const [, prevEnd] = clampTurnRange(prev[0], prev[1], totalTurns);
+			const safeStart = Math.min(totalTurns, Math.max(1, nextStart));
+			return [safeStart, Math.max(safeStart, prevEnd)];
+		});
+		setActivePicker(null);
+		setSearchQuery("");
+	};
+
+	const applyEndTurn = (nextEnd: number) => {
+		setRangeBounds((prev) => {
+			const [prevStart] = clampTurnRange(prev[0], prev[1], totalTurns);
+			const safeEnd = Math.min(totalTurns, Math.max(1, nextEnd));
+			return [Math.min(prevStart, safeEnd), safeEnd];
+		});
+		setActivePicker(null);
+		setSearchQuery("");
+	};
+
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		<Popover open={open} onOpenChange={handleOpenChange}>
 			{iconOnly ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -107,7 +531,19 @@ export function SessionExportPopover({
 			<PopoverContent
 				align="end"
 				sideOffset={8}
-				className="w-80 space-y-3.5 rounded-xl p-4"
+				onEscapeKeyDown={(event) => {
+					if (activePicker !== null) {
+						event.preventDefault();
+						setActivePicker(null);
+						setSearchQuery("");
+					}
+				}}
+				className={cn(
+					"space-y-3.5 rounded-xl p-4",
+					hasMultipleTurns && rangeMode === "custom"
+						? "max-h-[min(85vh,38rem)] w-96 overflow-y-auto"
+						: "w-80",
+				)}
 			>
 				<div className="text-[12px] font-medium">
 					{t("common.exportMarkdown")}
@@ -121,6 +557,186 @@ export function SessionExportPopover({
 						updateSettings({ singleExportDetailLevel: next });
 					}}
 				/>
+
+				{hasMultipleTurns ? (
+					<div className="space-y-2.5">
+						<div className="flex items-center justify-between gap-2">
+							<div className="flex min-w-0 items-baseline gap-2">
+								<span className="shrink-0 text-[12px] font-normal text-muted-foreground">
+									{t("sessions.exportRange")}
+								</span>
+								<span
+									data-testid="export-range-summary"
+									className="truncate text-[11px] text-muted-foreground/75 tabular"
+								>
+									{rangeMode === "custom"
+										? t("sessions.exportSelectedTurns", {
+												count: selectedCount,
+												formatted: formatNumber(selectedCount),
+											})
+										: t("count.turns", {
+												count: totalTurns,
+												formatted: formatNumber(totalTurns),
+											})}
+								</span>
+							</div>
+							<ToggleGroup
+								type="single"
+								size="sm"
+								value={rangeMode}
+								aria-label={t("sessions.exportRange")}
+								onValueChange={(value) => {
+									if (value !== "all" && value !== "custom") return;
+									setRangeMode(value);
+									setActivePicker(null);
+									setSearchQuery("");
+									if (value === "custom") {
+										setRangeBounds([1, totalTurns]);
+									}
+								}}
+							>
+								<ToggleGroupItem value="all" className="px-2 text-[11px]">
+									{t("common.all")}
+								</ToggleGroupItem>
+								<ToggleGroupItem value="custom" className="px-2 text-[11px]">
+									{t("sessions.exportRangeCustom")}
+								</ToggleGroupItem>
+							</ToggleGroup>
+						</div>
+
+						{rangeMode === "custom" ? (
+							<div className="space-y-2.5">
+								{presets.length > 0 ? (
+									<div className="flex flex-wrap items-center gap-1.5">
+										{presets.map((preset) => {
+											const isActive =
+												clampedStart === preset.start &&
+												clampedEnd === preset.end;
+											return (
+												<Button
+													key={preset.id}
+													type="button"
+													variant={isActive ? "subtle" : "ghost"}
+													size="xs"
+													aria-pressed={isActive}
+													onClick={() => {
+														setRangeBounds([preset.start, preset.end]);
+														setActivePicker(null);
+													}}
+													className={cn(
+														"h-6 rounded-md px-2 text-[11px]",
+														!isActive &&
+															"bg-surface/65 text-muted-foreground hover:text-foreground",
+													)}
+												>
+													{t(PRESET_LABEL_KEYS[preset.id])}
+												</Button>
+											);
+										})}
+									</div>
+								) : null}
+
+								<div className="space-y-1.5 pt-0.5">
+									<Slider
+										min={1}
+										max={totalTurns}
+										step={1}
+										minStepsBetweenThumbs={0}
+										value={[clampedStart, clampedEnd]}
+										aria-label={t("sessions.exportRange")}
+										onValueChange={(values) => {
+											if (values.length < 2) return;
+											const [nextStart, nextEnd] = clampTurnRange(
+												values[0] ?? 1,
+												values[1] ?? totalTurns,
+												totalTurns,
+											);
+											setRangeBounds([nextStart, nextEnd]);
+										}}
+									/>
+									<div className="flex justify-between text-[10px] text-muted-foreground/80 tabular">
+										<span>1</span>
+										<span>{totalTurns}</span>
+									</div>
+								</div>
+
+								<div className="space-y-1.5">
+									{startOption ? (
+										<TurnRangeBoundaryCard
+											testId="export-range-start-card"
+											roleLabel={t("sessions.exportRangeStart")}
+											turnLabel={t("session.turnNumber", {
+												index: clampedStart,
+											})}
+											timestampLabel={formatTurnTimestamp(
+												startOption.startedAt,
+												localeCode,
+												spansMultipleDays,
+											)}
+											promptText={startOption.promptText}
+											expanded={activePicker === "start"}
+											onClick={() => {
+												setSearchQuery("");
+												setActivePicker((prev) =>
+													prev === "start" ? null : "start",
+												);
+											}}
+										/>
+									) : null}
+
+									{activePicker === "start" ? (
+										<TurnRangeInlinePicker
+											options={turns}
+											selectedTurn={clampedStart}
+											searchQuery={searchQuery}
+											spansMultipleDays={spansMultipleDays}
+											localeCode={localeCode}
+											onSearchChange={setSearchQuery}
+											onSelectTurn={applyStartTurn}
+											onClose={() => setActivePicker(null)}
+										/>
+									) : null}
+
+									{endOption ? (
+										<TurnRangeBoundaryCard
+											testId="export-range-end-card"
+											roleLabel={t("sessions.exportRangeEnd")}
+											turnLabel={t("session.turnNumber", {
+												index: clampedEnd,
+											})}
+											timestampLabel={formatTurnTimestamp(
+												endOption.startedAt,
+												localeCode,
+												spansMultipleDays,
+											)}
+											promptText={endOption.promptText}
+											expanded={activePicker === "end"}
+											onClick={() => {
+												setSearchQuery("");
+												setActivePicker((prev) =>
+													prev === "end" ? null : "end",
+												);
+											}}
+										/>
+									) : null}
+
+									{activePicker === "end" ? (
+										<TurnRangeInlinePicker
+											options={turns}
+											selectedTurn={clampedEnd}
+											searchQuery={searchQuery}
+											spansMultipleDays={spansMultipleDays}
+											localeCode={localeCode}
+											onSearchChange={setSearchQuery}
+											onSelectTurn={applyEndTurn}
+											onClose={() => setActivePicker(null)}
+										/>
+									) : null}
+								</div>
+							</div>
+						) : null}
+					</div>
+				) : null}
 
 				<div className="flex items-center justify-between gap-3">
 					<Label
@@ -187,15 +803,23 @@ export function SessionExportPopover({
 				<div className="pt-1">
 					<Button
 						size="sm"
+						data-testid="export-submit-button"
 						className="w-full"
 						disabled={exporting}
 						onClick={() => {
 							setOpen(false);
+							const bounds = resolveExportTurnBounds(
+								rangeMode,
+								clampedStart,
+								clampedEnd,
+								totalTurns,
+							);
 							void onExport({
 								level,
 								includeTimestamps,
 								includeTokenStats,
 								includeSubagents,
+								...bounds,
 							});
 						}}
 					>

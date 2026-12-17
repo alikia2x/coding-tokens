@@ -1,6 +1,14 @@
 import { cn } from "cn";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { type DateLocaleCode, useDateLocale } from "~/lib/date-locale";
 import { useT } from "~/lib/i18n";
 
@@ -33,6 +41,16 @@ type HoveredTarget =
 
 const TARGET_GROUP_SIZE = 12;
 const DOT_STRIDE_PX = 14;
+const PREVIEW_VIEWPORT_MARGIN_PX = 12;
+const PREVIEW_POPOVER_BASE_CLASS =
+	"absolute left-7 z-30 -translate-y-1/2 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-left-1 duration-150";
+
+function getHoveredTargetKey(target: HoveredTarget): string | null {
+	if (!target) return null;
+	return target.kind === "dot"
+		? `dot:${target.position}`
+		: `group:${target.groupIndex}`;
+}
 
 function formatTurnTime(
 	timestamp: number | null,
@@ -165,12 +183,19 @@ export const TurnMinimap = memo(function TurnMinimap({
 	>(null);
 	const [hoveredTarget, setHoveredTarget] = useState<HoveredTarget>(null);
 	const [hoveredRowPos, setHoveredRowPos] = useState<number | null>(null);
+	const [previewAnchor, setPreviewAnchor] = useState<{
+		key: string;
+		top: number;
+	} | null>(null);
 	const [scrollState, setScrollState] = useState({
 		canScrollUp: false,
 		canScrollDown: false,
 	});
 	const closeTimerRef = useRef<number | null>(null);
+	const navRef = useRef<HTMLElement>(null);
+	const wrapperRef = useRef<HTMLDivElement>(null);
 	const trackRef = useRef<HTMLDivElement>(null);
+	const popoverRef = useRef<HTMLElement>(null);
 
 	const firstEntryId = entries[0]?.id ?? "";
 	useEffect(() => {
@@ -178,6 +203,7 @@ export const TurnMinimap = memo(function TurnMinimap({
 		setManuallyExpandedGroupId(null);
 		setHoveredTarget(null);
 		setHoveredRowPos(null);
+		setPreviewAnchor(null);
 	}, [firstEntryId]);
 
 	useEffect(() => {
@@ -221,6 +247,22 @@ export const TurnMinimap = memo(function TurnMinimap({
 		setManuallyExpandedGroupId(null);
 	}, [activeGroupId]);
 
+	const cancelClose = useCallback(() => {
+		if (closeTimerRef.current !== null) {
+			window.clearTimeout(closeTimerRef.current);
+			closeTimerRef.current = null;
+		}
+	}, []);
+
+	const scheduleClose = useCallback(() => {
+		cancelClose();
+		closeTimerRef.current = window.setTimeout(() => {
+			setHoveredTarget(null);
+			setHoveredRowPos(null);
+			setPreviewAnchor(null);
+		}, 140);
+	}, [cancelClose]);
+
 	const syncScrollState = useCallback(() => {
 		const el = trackRef.current;
 		if (!el) return;
@@ -233,7 +275,96 @@ export const TurnMinimap = memo(function TurnMinimap({
 		);
 	}, []);
 
+	const computePreviewTop = useCallback(
+		(target: Exclude<HoveredTarget, null>, buttonEl?: HTMLElement | null) => {
+			const wrapperEl = wrapperRef.current;
+			if (!wrapperEl) return null;
+			const targetEl =
+				buttonEl ??
+				trackRef.current?.querySelector<HTMLElement>(
+					target.kind === "dot"
+						? `[data-minimap-dot="${target.position}"]`
+						: `[data-minimap-group="${target.groupIndex}"]`,
+				);
+			if (!targetEl) return null;
+
+			const wrapperRect = wrapperEl.getBoundingClientRect();
+			const buttonRect = targetEl.getBoundingClientRect();
+			if (wrapperRect.height === 0 && buttonRect.height === 0) {
+				return 0;
+			}
+
+			const buttonCenterY = buttonRect.top + buttonRect.height / 2;
+			const popoverHeight =
+				popoverRef.current?.getBoundingClientRect().height ?? 0;
+			const halfHeight = popoverHeight / 2;
+
+			const vpTop = PREVIEW_VIEWPORT_MARGIN_PX;
+			const vpBottom = Math.max(
+				vpTop,
+				viewportHeight - PREVIEW_VIEWPORT_MARGIN_PX,
+			);
+			const navRect = navRef.current?.getBoundingClientRect();
+			let boundsTop = vpTop;
+			let boundsBottom = vpBottom;
+			if (navRect && navRect.height > 0) {
+				const intersectedTop = Math.max(vpTop, navRect.top);
+				const intersectedBottom = Math.min(vpBottom, navRect.bottom);
+				if (intersectedBottom > intersectedTop) {
+					boundsTop = intersectedTop;
+					boundsBottom = intersectedBottom;
+				}
+			}
+
+			const minCenter = boundsTop + halfHeight;
+			const maxCenter = boundsBottom - halfHeight;
+			const clampedViewportCenter =
+				minCenter > maxCenter
+					? (boundsTop + boundsBottom) / 2
+					: Math.min(maxCenter, Math.max(minCenter, buttonCenterY));
+
+			return Math.round((clampedViewportCenter - wrapperRect.top) * 10) / 10;
+		},
+		[viewportHeight],
+	);
+
+	const syncPreviewPosition = useCallback(() => {
+		if (!hoveredTarget) return;
+		const key = getHoveredTargetKey(hoveredTarget);
+		if (!key) return;
+		const nextTop = computePreviewTop(hoveredTarget);
+		if (nextTop === null) {
+			setPreviewAnchor(null);
+			return;
+		}
+		setPreviewAnchor((prev) =>
+			prev && prev.key === key && Math.abs(prev.top - nextTop) < 0.5
+				? prev
+				: { key, top: nextTop },
+		);
+	}, [hoveredTarget, computePreviewTop]);
+
+	const openPreviewTarget = useCallback(
+		(target: Exclude<HoveredTarget, null>, buttonEl?: HTMLElement | null) => {
+			cancelClose();
+			const key = getHoveredTargetKey(target);
+			const nextTop = computePreviewTop(target, buttonEl);
+			setHoveredTarget(target);
+			setHoveredRowPos(null);
+			setPreviewAnchor(
+				key !== null && nextTop !== null ? { key, top: nextTop } : null,
+			);
+		},
+		[cancelClose, computePreviewTop],
+	);
+
+	const handleTrackScroll = useCallback(() => {
+		syncScrollState();
+		syncPreviewPosition();
+	}, [syncScrollState, syncPreviewPosition]);
+
 	const layoutKey = `${entries.length}:${isGrouped}:${manuallyExpandedGroupId ?? ""}:${activeGroupId ?? ""}:${maxRailHeight}`;
+	const hoveredTargetKey = getHoveredTargetKey(hoveredTarget);
 
 	useEffect(() => {
 		const el = trackRef.current;
@@ -249,6 +380,11 @@ export const TurnMinimap = memo(function TurnMinimap({
 		if (!layoutKey) return;
 		syncScrollState();
 	}, [layoutKey, syncScrollState]);
+
+	useLayoutEffect(() => {
+		if (!layoutKey || !hoveredTargetKey) return;
+		syncPreviewPosition();
+	}, [hoveredTargetKey, layoutKey, syncPreviewPosition]);
 
 	useEffect(() => {
 		const trackNode = trackRef.current;
@@ -268,24 +404,10 @@ export const TurnMinimap = memo(function TurnMinimap({
 			}
 		}
 		syncScrollState();
-	}, [activePosition, syncScrollState]);
+		syncPreviewPosition();
+	}, [activePosition, syncScrollState, syncPreviewPosition]);
 
 	if (entries.length < 2) return null;
-
-	const cancelClose = () => {
-		if (closeTimerRef.current !== null) {
-			window.clearTimeout(closeTimerRef.current);
-			closeTimerRef.current = null;
-		}
-	};
-
-	const scheduleClose = () => {
-		cancelClose();
-		closeTimerRef.current = window.setTimeout(() => {
-			setHoveredTarget(null);
-			setHoveredRowPos(null);
-		}, 140);
-	};
 
 	const maxGroupLen = groups.reduce(
 		(max, group) => Math.max(max, group.items.length),
@@ -312,6 +434,11 @@ export const TurnMinimap = memo(function TurnMinimap({
 			)
 		: 0;
 
+	const resolvedPreviewTop =
+		hoveredTargetKey !== null && previewAnchor?.key === hoveredTargetKey
+			? previewAnchor.top
+			: 0;
+
 	const renderDotButton = (entry: TurnMinimapEntry, position: number) => {
 		const isActive = position === activePosition;
 		const isHovered =
@@ -325,15 +452,12 @@ export const TurnMinimap = memo(function TurnMinimap({
 				data-minimap-active={isActive ? "true" : undefined}
 				aria-label={t("session.turnNumber", { index: turnNumber })}
 				aria-current={isActive ? "step" : undefined}
-				onMouseEnter={() => {
-					cancelClose();
-					setHoveredTarget({ kind: "dot", position });
-					setHoveredRowPos(null);
-				}}
-				onFocus={() => {
-					setHoveredTarget({ kind: "dot", position });
-					setHoveredRowPos(null);
-				}}
+				onMouseEnter={(e) =>
+					openPreviewTarget({ kind: "dot", position }, e.currentTarget)
+				}
+				onFocus={(e) =>
+					openPreviewTarget({ kind: "dot", position }, e.currentTarget)
+				}
 				onClick={() => onSelectTurn(entry.index)}
 				className="group flex h-2.5 w-5 shrink-0 items-center justify-center outline-none"
 			>
@@ -353,12 +477,16 @@ export const TurnMinimap = memo(function TurnMinimap({
 
 	return (
 		<nav
+			ref={navRef}
 			aria-label={t("session.jumpToTurn")}
 			onMouseEnter={cancelClose}
 			onMouseLeave={scheduleClose}
 			className="pointer-events-none absolute inset-y-12 left-2.5 z-20 hidden items-center xl:flex"
 		>
-			<div className="pointer-events-auto relative flex flex-col items-center">
+			<div
+				ref={wrapperRef}
+				className="pointer-events-auto relative flex flex-col items-center"
+			>
 				{scrollState.canScrollUp ? (
 					<button
 						type="button"
@@ -374,7 +502,7 @@ export const TurnMinimap = memo(function TurnMinimap({
 
 				<div
 					ref={trackRef}
-					onScroll={syncScrollState}
+					onScroll={handleTrackScroll}
 					style={{ maxHeight: `${maxRailHeight}px` }}
 					className="no-scrollbar flex flex-col items-center gap-1 overflow-y-auto py-0.5"
 				>
@@ -404,18 +532,22 @@ export const TurnMinimap = memo(function TurnMinimap({
 											start: group.startNumber,
 											end: group.endNumber,
 										})}
-										onMouseEnter={() => {
-											cancelClose();
-											setHoveredTarget({ kind: "group", groupIndex: groupIdx });
-											setHoveredRowPos(null);
-										}}
-										onFocus={() => {
-											setHoveredTarget({ kind: "group", groupIndex: groupIdx });
-											setHoveredRowPos(null);
-										}}
+										onMouseEnter={(e) =>
+											openPreviewTarget(
+												{ kind: "group", groupIndex: groupIdx },
+												e.currentTarget,
+											)
+										}
+										onFocus={(e) =>
+											openPreviewTarget(
+												{ kind: "group", groupIndex: groupIdx },
+												e.currentTarget,
+											)
+										}
 										onClick={() => {
 											setManuallyExpandedGroupId(group.id);
 											setHoveredTarget(null);
+											setPreviewAnchor(null);
 										}}
 										className="group flex w-5 shrink-0 items-center justify-center py-0.5 outline-none"
 									>
@@ -451,14 +583,21 @@ export const TurnMinimap = memo(function TurnMinimap({
 
 				{inspectedGroup ? (
 					<section
+						ref={popoverRef}
 						aria-label={t("turns.range", {
 							start: inspectedGroup.startNumber,
 							end: inspectedGroup.endNumber,
 						})}
 						onMouseEnter={cancelClose}
 						onMouseLeave={scheduleClose}
-						className="absolute left-7 top-1/2 z-30 w-[308px] -translate-y-1/2 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-left-1 duration-150"
+						style={{ top: `${resolvedPreviewTop}px` }}
+						className={cn(PREVIEW_POPOVER_BASE_CLASS, "w-[308px]")}
 					>
+						<span
+							aria-hidden="true"
+							data-minimap-bridge="true"
+							className="absolute inset-y-0 -left-2.5 w-3"
+						/>
 						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1.5 pb-2 text-[11px] text-muted-foreground">
 							<span className="font-medium text-foreground tabular">
 								{t("turns.range", {
@@ -502,6 +641,7 @@ export const TurnMinimap = memo(function TurnMinimap({
 											onSelectTurn(entry.index);
 											setHoveredTarget(null);
 											setHoveredRowPos(null);
+											setPreviewAnchor(null);
 										}}
 										className={cn(
 											"flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors",
@@ -525,6 +665,7 @@ export const TurnMinimap = memo(function TurnMinimap({
 
 				{inspectedSingle ? (
 					<section
+						ref={popoverRef}
 						aria-label={t("session.turnNumber", {
 							index:
 								inspectedSingle.index >= 0
@@ -533,14 +674,21 @@ export const TurnMinimap = memo(function TurnMinimap({
 						})}
 						onMouseEnter={cancelClose}
 						onMouseLeave={scheduleClose}
-						className="absolute left-7 top-1/2 z-30 w-[290px] -translate-y-1/2 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-left-1 duration-150"
+						style={{ top: `${resolvedPreviewTop}px` }}
+						className={cn(PREVIEW_POPOVER_BASE_CLASS, "w-[290px]")}
 					>
+						<span
+							aria-hidden="true"
+							data-minimap-bridge="true"
+							className="absolute inset-y-0 -left-2.5 w-3"
+						/>
 						<button
 							type="button"
 							data-minimap-pos={inspectedSinglePos}
 							onClick={() => {
 								onSelectTurn(inspectedSingle.index);
 								setHoveredTarget(null);
+								setPreviewAnchor(null);
 							}}
 							className="block w-full rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover/70"
 						>

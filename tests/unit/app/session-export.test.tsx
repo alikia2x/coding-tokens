@@ -1,0 +1,652 @@
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+} from "bun:test";
+import { GlobalWindow } from "happy-dom";
+
+const DOM_KEYS = [
+	"Event",
+	"CustomEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"FocusEvent",
+	"KeyboardEvent",
+	"UIEvent",
+	"InputEvent",
+	"CompositionEvent",
+	"window",
+	"document",
+	"navigator",
+	"localStorage",
+	"HTMLElement",
+	"HTMLButtonElement",
+	"HTMLInputElement",
+	"HTMLFormElement",
+	"HTMLAnchorElement",
+	"Element",
+	"Node",
+	"NodeFilter",
+	"DocumentFragment",
+	"getComputedStyle",
+	"ResizeObserver",
+	"MutationObserver",
+	"requestAnimationFrame",
+	"cancelAnimationFrame",
+	"CSS",
+] as const;
+
+const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+for (const key of DOM_KEYS) {
+	savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+}
+
+const win = new GlobalWindow({ url: "http://localhost/" });
+const resizeObserverStub = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+} as unknown as typeof ResizeObserver;
+const rafStub = ((cb: FrameRequestCallback) =>
+	setTimeout(cb, 0)) as unknown as typeof requestAnimationFrame;
+const cafStub = ((id: number) =>
+	clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
+
+function applyHappyDomGlobals() {
+	globalThis.Event = win.Event as unknown as typeof Event;
+	globalThis.CustomEvent = win.CustomEvent as unknown as typeof CustomEvent;
+	globalThis.MouseEvent = win.MouseEvent as unknown as typeof MouseEvent;
+	globalThis.PointerEvent = win.PointerEvent as unknown as typeof PointerEvent;
+	globalThis.FocusEvent = win.FocusEvent as unknown as typeof FocusEvent;
+	globalThis.KeyboardEvent =
+		win.KeyboardEvent as unknown as typeof KeyboardEvent;
+	globalThis.UIEvent = win.UIEvent as unknown as typeof UIEvent;
+	globalThis.InputEvent = win.InputEvent as unknown as typeof InputEvent;
+	globalThis.CompositionEvent =
+		win.CompositionEvent as unknown as typeof CompositionEvent;
+	globalThis.window = win as unknown as Window & typeof globalThis;
+	globalThis.document = win.document as unknown as Document;
+	globalThis.navigator = win.navigator as unknown as Navigator;
+	globalThis.localStorage = win.localStorage as unknown as Storage;
+	Object.defineProperty(globalThis.navigator, "language", {
+		value: "en-US",
+		configurable: true,
+	});
+	globalThis.HTMLElement = win.HTMLElement as unknown as typeof HTMLElement;
+	globalThis.HTMLButtonElement =
+		win.HTMLButtonElement as unknown as typeof HTMLButtonElement;
+	globalThis.HTMLInputElement =
+		win.HTMLInputElement as unknown as typeof HTMLInputElement;
+	globalThis.HTMLFormElement =
+		win.HTMLFormElement as unknown as typeof HTMLFormElement;
+	globalThis.HTMLAnchorElement =
+		win.HTMLAnchorElement as unknown as typeof HTMLAnchorElement;
+	globalThis.Element = win.Element as unknown as typeof Element;
+	globalThis.Node = win.Node as unknown as typeof Node;
+	globalThis.NodeFilter = win.NodeFilter as unknown as typeof NodeFilter;
+	globalThis.DocumentFragment =
+		win.DocumentFragment as unknown as typeof DocumentFragment;
+	(
+		globalThis as unknown as {
+			getComputedStyle: typeof win.getComputedStyle;
+		}
+	).getComputedStyle = win.getComputedStyle.bind(win);
+	globalThis.ResizeObserver = resizeObserverStub;
+	globalThis.MutationObserver =
+		win.MutationObserver as unknown as typeof MutationObserver;
+	globalThis.requestAnimationFrame = rafStub;
+	globalThis.cancelAnimationFrame = cafStub;
+	globalThis.CSS =
+		(win as unknown as { CSS?: typeof CSS }).CSS ?? ({} as typeof CSS);
+}
+
+function restoreHappyDomGlobals() {
+	for (const key of DOM_KEYS) {
+		const desc = savedDescriptors.get(key);
+		if (desc) {
+			Object.defineProperty(globalThis, key, desc);
+		} else {
+			Reflect.deleteProperty(globalThis, key);
+		}
+	}
+}
+
+applyHappyDomGlobals();
+
+const React = await import("react");
+const ReactDOM = await import("react-dom/client");
+type Root = import("react-dom/client").Root;
+const { QueryClient, QueryClientProvider } = await import(
+	"@tanstack/react-query"
+);
+const { I18nextProvider } = await import("react-i18next");
+const { TooltipProvider } = await import("~/components/ui/tooltip");
+const { SettingsProvider } = await import("~/lib/settings");
+const { default: i18n } = await import("~/lib/i18n");
+const { api } = await import("~/lib/api");
+const { LOCALE_RESOURCES } = await import("~/lib/locale-resources");
+const {
+	SessionExportPopover,
+	clampTurnRange,
+	computeTurnRangePresets,
+	filterExportTurnOptions,
+	resolveExportTurnBounds,
+} = await import("~/components/sessions/session-export-popover");
+type ExportTurnOption =
+	import("~/components/sessions/session-export-popover").ExportTurnOption;
+type SingleExportOptions =
+	import("~/components/sessions/session-export-popover").SingleExportOptions;
+
+function sleep(ms: number) {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function click(element: Element | null | undefined) {
+	if (!element) throw new Error("Element not found for click");
+	element.dispatchEvent(
+		new win.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+		}) as unknown as Event,
+	);
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+	const setter = Object.getOwnPropertyDescriptor(
+		win.HTMLInputElement.prototype,
+		"value",
+	)?.set;
+	setter?.call(input, value);
+	input.dispatchEvent(
+		new win.Event("input", { bubbles: true }) as unknown as Event,
+	);
+}
+
+function makeTurnOptions(count: number): ExportTurnOption[] {
+	const baseTs = Date.UTC(2026, 6, 10, 9, 0, 0);
+	return Array.from({ length: count }, (_, idx) => {
+		const turnNumber = idx + 1;
+		return {
+			turnNumber,
+			startedAt: baseTs + idx * 120_000,
+			promptText:
+				turnNumber === 14
+					? "Refactor auth token refresh middleware"
+					: `Prompt message for turn ${turnNumber}`,
+		};
+	});
+}
+
+describe("SessionExportPopover turn-range logic", () => {
+	test("clampTurnRange normalizes bounds, invalid numbers, and inverted intervals", () => {
+		expect(clampTurnRange(-3, 50, 20)).toEqual([1, 20]);
+		expect(clampTurnRange(15, 6, 20)).toEqual([6, 15]);
+		expect(clampTurnRange(Number.NaN, 12, 20)).toEqual([1, 12]);
+		expect(clampTurnRange(4.8, 9.2, 20)).toEqual([4, 9]);
+	});
+
+	test("computeTurnRangePresets shows only contextually valid presets", () => {
+		expect(computeTurnRangePresets(1, 1)).toEqual([]);
+		expect(computeTurnRangePresets(8, 1)).toEqual([
+			{ id: "fromCurrent", start: 1, end: 8 },
+		]);
+		expect(computeTurnRangePresets(8, 8)).toEqual([
+			{ id: "upToCurrent", start: 1, end: 8 },
+		]);
+		expect(computeTurnRangePresets(25, 12)).toEqual([
+			{ id: "upToCurrent", start: 1, end: 12 },
+			{ id: "fromCurrent", start: 12, end: 25 },
+			{ id: "last10", start: 16, end: 25 },
+		]);
+	});
+
+	test("filterExportTurnOptions matches keywords and turn numbers with exact number prioritized", () => {
+		const options = makeTurnOptions(30);
+		const byKeyword = filterExportTurnOptions(
+			options,
+			"auth token",
+			(n) => `Turn ${n}`,
+		);
+		expect(byKeyword.map((o) => o.turnNumber)).toEqual([14]);
+
+		const byNumber = filterExportTurnOptions(options, "5", (n) => `Turn ${n}`);
+		expect(byNumber.map((o) => o.turnNumber)).toEqual([5, 15, 25]);
+
+		const byHash = filterExportTurnOptions(options, "#14", (n) => `Turn ${n}`);
+		expect(byHash.map((o) => o.turnNumber)).toEqual([14]);
+	});
+
+	test("resolveExportTurnBounds omits bounds for All or full 1..totalTurns range", () => {
+		expect(resolveExportTurnBounds("all", 3, 10, 20)).toEqual({});
+		expect(resolveExportTurnBounds("custom", 1, 20, 20)).toEqual({});
+		expect(resolveExportTurnBounds("custom", 1, 1, 1)).toEqual({});
+		expect(resolveExportTurnBounds("custom", 4, 15, 20)).toEqual({
+			turnStart: 4,
+			turnEnd: 15,
+		});
+	});
+});
+
+describe("SessionExportPopover UI & API integration", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+	const originalFetch = globalThis.fetch;
+
+	beforeAll(() => {
+		applyHappyDomGlobals();
+		i18n.changeLanguage("en");
+	});
+
+	afterAll(async () => {
+		await sleep(30);
+		restoreHappyDomGlobals();
+		await win.close();
+	});
+
+	beforeEach(() => {
+		applyHappyDomGlobals();
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = ReactDOM.createRoot(container);
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url === "/api/settings") {
+				return new Response(
+					JSON.stringify({
+						defaultDetailLevel: "chat",
+						singleExportDetailLevel: "chat",
+						singleExportIncludeTimestamps: true,
+						singleExportIncludeTokenStats: false,
+						singleExportIncludeSubagents: false,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+	});
+
+	afterEach(async () => {
+		root.unmount();
+		await sleep(20);
+		container.remove();
+		document.body.innerHTML = "";
+		globalThis.fetch = originalFetch;
+	});
+
+	function renderPopover(props: {
+		turnOptions?: ExportTurnOption[];
+		currentTurn?: number;
+		onExport: (options: SingleExportOptions) => void;
+	}) {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		root.render(
+			React.createElement(
+				I18nextProvider,
+				{ i18n },
+				React.createElement(
+					QueryClientProvider,
+					{ client: queryClient },
+					React.createElement(
+						SettingsProvider,
+						null,
+						React.createElement(
+							TooltipProvider,
+							null,
+							React.createElement(SessionExportPopover, {
+								defaultDetailLevel: "chat",
+								exporting: false,
+								turnOptions: props.turnOptions,
+								currentTurn: props.currentTurn,
+								onExport: props.onExport,
+							}),
+						),
+					),
+				),
+			),
+		);
+	}
+
+	test("hides range toggle when session has <= 1 turn", async () => {
+		const exports: SingleExportOptions[] = [];
+		renderPopover({
+			turnOptions: makeTurnOptions(1),
+			currentTurn: 1,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']"),
+		).toBeNull();
+
+		const submitBtn = document.body.querySelector(
+			"[data-testid='export-submit-button']",
+		);
+		click(submitBtn);
+		await sleep(30);
+
+		expect(exports).toEqual([
+			{
+				level: "chat",
+				includeTimestamps: true,
+				includeTokenStats: false,
+				includeSubagents: false,
+			},
+		]);
+	});
+
+	test("defaults to All mode, switches to Custom, applies presets, clamps slider, and forwards partial range", async () => {
+		const exports: SingleExportOptions[] = [];
+		renderPopover({
+			turnOptions: makeTurnOptions(25),
+			currentTurn: 12,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+
+		const summary = document.body.querySelector(
+			"[data-testid='export-range-summary']",
+		);
+		expect(summary?.textContent).toContain("25 turns");
+		expect(
+			document.body.querySelector("[data-testid='export-range-start-card']"),
+		).toBeNull();
+
+		// Switch to Custom
+		const customBtn = Array.from(
+			document.body.querySelectorAll("[role='radio']"),
+		).find((el) => el.textContent?.includes("Custom"));
+		click(customBtn);
+		await sleep(40);
+
+		expect(summary?.textContent).toContain("25 turns selected");
+
+		// Full range 1..25 omits turnStart/turnEnd if exported immediately
+		const submitFullBtn = document.body.querySelector(
+			"[data-testid='export-submit-button']",
+		);
+		click(submitFullBtn);
+		await sleep(30);
+		expect(exports[0]).not.toHaveProperty("turnStart");
+		expect(exports[0]).not.toHaveProperty("turnEnd");
+
+		// Reopen, switch to Custom, click "Up to current" (1..12)
+		click(container.querySelector("button"));
+		await sleep(50);
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("Custom"),
+			),
+		);
+		await sleep(40);
+
+		const upToCurrentBtn = Array.from(
+			document.body.querySelectorAll("button"),
+		).find((btn) => btn.textContent?.includes("Up to current"));
+		click(upToCurrentBtn);
+		await sleep(30);
+
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("12 turns selected");
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']")
+				?.textContent,
+		).toContain("Turn 12");
+
+		// Click "Last 10 turns" (16..25)
+		const last10Btn = Array.from(document.body.querySelectorAll("button")).find(
+			(btn) => btn.textContent?.includes("Last 10 turns"),
+		);
+		click(last10Btn);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("10 turns selected");
+		expect(
+			document.body.querySelector("[data-testid='export-range-start-card']")
+				?.textContent,
+		).toContain("Turn 16");
+
+		// Dual-thumb slider keyboard stepping: index 0 is detail level, index 1 & 2 are range thumbs
+		const sliders = document.body.querySelectorAll("[role='slider']");
+		expect(sliders.length).toBe(3);
+		const startThumb = sliders[1] as HTMLElement;
+		const endThumb = sliders[2] as HTMLElement;
+		expect(startThumb.getAttribute("aria-valuenow")).toBe("16");
+		expect(endThumb.getAttribute("aria-valuenow")).toBe("25");
+
+		startThumb.dispatchEvent(
+			new win.KeyboardEvent("keydown", {
+				key: "ArrowRight",
+				bubbles: true,
+				cancelable: true,
+			}) as unknown as Event,
+		);
+		await sleep(30);
+		expect(startThumb.getAttribute("aria-valuenow")).toBe("17");
+
+		const exportBtn = document.body.querySelector(
+			"[data-testid='export-submit-button']",
+		);
+		click(exportBtn);
+		await sleep(30);
+
+		expect(exports[1]).toMatchObject({
+			turnStart: 17,
+			turnEnd: 25,
+		});
+	});
+
+	test("searchable boundary pickers filter by keyword/turn number and preserve start <= end", async () => {
+		const exports: SingleExportOptions[] = [];
+		renderPopover({
+			turnOptions: makeTurnOptions(120),
+			currentTurn: 60,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("Custom"),
+			),
+		);
+		await sleep(40);
+
+		// Open Start picker and filter by keyword "auth token" -> Turn 14
+		click(
+			document.body.querySelector("[data-testid='export-range-start-card']"),
+		);
+		await sleep(30);
+		const searchInput = document.body.querySelector(
+			"[data-testid='export-turn-picker'] input",
+		) as HTMLInputElement | null;
+		expect(searchInput).not.toBeNull();
+		if (!searchInput) throw new Error("Expected turn search input");
+
+		setInputValue(searchInput, "auth token");
+		await sleep(20);
+		const filteredOptions =
+			document.body.querySelectorAll("[data-turn-option]");
+		expect(filteredOptions.length).toBe(1);
+		expect(filteredOptions[0]?.getAttribute("data-turn-option")).toBe("14");
+
+		click(filteredOptions[0]);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-turn-picker']"),
+		).toBeNull();
+		expect(
+			document.body.querySelector("[data-testid='export-range-start-card']")
+				?.textContent,
+		).toContain("Refactor auth token refresh middleware");
+
+		// Open End picker, press Escape -> closes picker only (popover stays open)
+		click(document.body.querySelector("[data-testid='export-range-end-card']"));
+		await sleep(30);
+		const endSearchInput = document.body.querySelector(
+			"[data-testid='export-turn-picker'] input",
+		) as HTMLInputElement | null;
+		expect(endSearchInput).not.toBeNull();
+		endSearchInput?.dispatchEvent(
+			new win.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}) as unknown as Event,
+		);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-turn-picker']"),
+		).toBeNull();
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']"),
+		).not.toBeNull();
+
+		// Reopen End picker and pick Turn 10 (< current Start 14) -> clamps Start to 10
+		click(document.body.querySelector("[data-testid='export-range-end-card']"));
+		await sleep(30);
+		const endSearchInput2 = document.body.querySelector(
+			"[data-testid='export-turn-picker'] input",
+		) as HTMLInputElement;
+		setInputValue(endSearchInput2, "#10");
+		await sleep(20);
+		click(document.body.querySelector("[data-turn-option='10']"));
+		await sleep(30);
+
+		expect(
+			document.body.querySelector("[data-testid='export-range-start-card']")
+				?.textContent,
+		).toContain("Turn 10");
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']")
+				?.textContent,
+		).toContain("Turn 10");
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("1 turn selected");
+
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(30);
+		expect(exports[0]).toMatchObject({
+			turnStart: 10,
+			turnEnd: 10,
+		});
+	});
+
+	test("api.exportSession and api.downloadSessionMarkdown forward turnStart/turnEnd only when defined", async () => {
+		const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+		const origCreateObjectUrl = URL.createObjectURL;
+		const origRevokeObjectUrl = URL.revokeObjectURL;
+		URL.createObjectURL = () => "blob:mock";
+		URL.revokeObjectURL = () => {};
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const body = init?.body ? JSON.parse(String(init.body)) : {};
+			requests.push({ url, body });
+			if (body.download) {
+				return new Response("# Markdown", {
+					status: 200,
+					headers: {
+						"Content-Disposition": 'attachment; filename="session.md"',
+					},
+				});
+			}
+			return new Response(
+				JSON.stringify({
+					path: "/tmp/session.md",
+					filename: "session.md",
+					bytes: 10,
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		}) as unknown as typeof fetch;
+
+		try {
+			await api.exportSession("claude", "s-1", "chat", "/tmp/out", {
+				includeTimestamps: true,
+				turnStart: 5,
+				turnEnd: 18,
+			});
+			await api.exportSession("claude", "s-1", "chat", "/tmp/out", {
+				includeTimestamps: true,
+			});
+			await api.downloadSessionMarkdown("claude", "s-1", "agent", {
+				includeTokenStats: true,
+				turnStart: 2,
+				turnEnd: 9,
+			});
+
+			expect(requests[0]?.url).toBe("/api/sessions/claude/s-1/export");
+			expect(requests[0]?.body).toEqual({
+				level: "chat",
+				directory: "/tmp/out",
+				includeTimestamps: true,
+				turnStart: 5,
+				turnEnd: 18,
+			});
+			expect(requests[1]?.body).not.toHaveProperty("turnStart");
+			expect(requests[1]?.body).not.toHaveProperty("turnEnd");
+			expect(requests[2]?.body).toEqual({
+				level: "agent",
+				download: true,
+				includeTokenStats: true,
+				turnStart: 2,
+				turnEnd: 9,
+			});
+		} finally {
+			URL.createObjectURL = origCreateObjectUrl;
+			URL.revokeObjectURL = origRevokeObjectUrl;
+		}
+	});
+
+	test("new export range translations across all 8 locales avoid forbidden separator characters", () => {
+		const newKeys = [
+			"sessions.exportRange",
+			"sessions.exportRangeCustom",
+			"sessions.exportPresetUpToCurrent",
+			"sessions.exportPresetFromCurrent",
+			"sessions.exportPresetLast10",
+			"sessions.exportRangeStart",
+			"sessions.exportRangeEnd",
+			"sessions.exportSelectedTurns",
+			"sessions.exportSelectedTurns_one",
+			"sessions.exportSelectedTurns_other",
+			"sessions.exportSearchTurns",
+		] as const;
+
+		for (const [locale, dict] of Object.entries(LOCALE_RESOURCES)) {
+			for (const key of newKeys) {
+				const value = dict[key];
+				expect(value, `${locale}:${key} missing`).toBeTruthy();
+				expect(value).not.toMatch(/[·;；|•]/u);
+			}
+		}
+	});
+});

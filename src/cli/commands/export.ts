@@ -9,13 +9,24 @@ import type {
 import { sessionSearchMatches } from "../../../server/data/search";
 import { loadSessionTranscript } from "../../../server/data/session-detail";
 import {
+	sessionTimestampWindow,
+	type TimestampWindow,
+	timestampWindowsOverlap,
+} from "../../../server/data/session-export";
+import {
 	computeExportRelativePath,
 	groupSubagentRelativePath,
 	planBatchExportKeys,
 	renderExportSessionItem,
+	resolveExportTitle,
 	uniqueRelativePath,
 } from "../../../server/data/session-export-format";
-import { createZipArchive, exportSessionsToMarkdown } from "../../exporter";
+import {
+	createZipArchive,
+	exportSessionsToMarkdown,
+	filterSessionByTurnRange,
+	renderSessionMarkdown,
+} from "../../exporter";
 import { defaultPlatformPathService } from "../../platform/paths";
 import { defaultHarnessRegistry } from "../../providers/registry";
 import {
@@ -37,8 +48,10 @@ import {
 	EXPORT_DETAIL_LEVELS,
 	parseList,
 	parseMultiList,
+	parseTurnRange,
 	resolveProjectPaths,
 	resolveTimeWindow,
+	type TurnRangeSpec,
 } from "../args";
 import { printWarnings, resolveSessionKey, withCliStore } from "../data";
 import { createSpinner, createStyle, formatNumber } from "../terminal";
@@ -50,6 +63,7 @@ Export filtered or selected conversations as Markdown files or a ZIP archive.
 
 Selection Options:
   --session <id>         Export specific session ID or key (repeatable)
+  --turns <spec>         Slice single --session export by 1-based turns (N, N-M, N-, -M)
   -q, --query <text>     Filter sessions with boolean/FTS5 search query
   --harness <names>      Filter by harness (${allHarnessIds().join(", ")})
   --model <names>        Filter by model name
@@ -84,7 +98,8 @@ Output Options:
 Examples:
   ${CLI_NAME} export --range 7d --out ./exports
   ${CLI_NAME} export --harness claude --org project --zip
-  ${CLI_NAME} export --session abc12345 --detail agent --out ./debug`);
+  ${CLI_NAME} export --session abc12345 --detail agent --out ./debug
+  ${CLI_NAME} export --session abc12345 --turns 2-5 --out ./exports`);
 }
 
 function timestampSlug(now = new Date()): string {
@@ -276,17 +291,52 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 	}
 }
 
+function normalizeTurnsArg(args: string[]): string[] {
+	const normalized: string[] = [];
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i];
+		if (arg === undefined) continue;
+		if (arg === "--") {
+			normalized.push(...args.slice(i));
+			break;
+		}
+		if (arg === "--turns" && i + 1 < args.length) {
+			const next = args[i + 1];
+			if (next !== undefined && /^-\d*$/u.test(next)) {
+				normalized.push(`--turns=${next}`);
+				i += 1;
+				continue;
+			}
+		}
+		normalized.push(arg);
+	}
+	return normalized;
+}
+
+function parseExportTurnRange(
+	value: string | undefined,
+): TurnRangeSpec | undefined {
+	if (value === undefined) return undefined;
+	const raw = value.trim();
+	const dashMatch = /^(\d*)-(\d*)$/u.exec(raw);
+	if (dashMatch) {
+		return parseTurnRange(`${dashMatch[1] ?? ""}..${dashMatch[2] ?? ""}`);
+	}
+	return parseTurnRange(raw);
+}
+
 export async function runExportCommand(args: string[]): Promise<void> {
 	const harnesses = allHarnessIds();
 	let values: ReturnType<typeof parseArgs>["values"];
 	try {
 		({ values } = parseArgs({
-			args,
+			args: normalizeTurnsArg(args),
 			allowPositionals: false,
 			options: {
 				out: { type: "string", short: "o" },
 				"export-dir": { type: "string" },
 				session: { type: "string", multiple: true },
+				turns: { type: "string" },
 				query: { type: "string", short: "q" },
 				harness: { type: "string" },
 				model: { type: "string", multiple: true },
@@ -369,6 +419,12 @@ export async function runExportCommand(args: string[]): Promise<void> {
 	const sessionInputs = Array.isArray(values.session)
 		? values.session.filter((v): v is string => typeof v === "string")
 		: [];
+	const turns = parseExportTurnRange(values.turns as string | undefined);
+	if (turns && sessionInputs.length !== 1) {
+		throw new CliUsageError("--turns requires a single --session", {
+			hint: `Example: ${CLI_NAME} export --session abc12345 --turns 2-5`,
+		});
+	}
 	const queryText = (values.query as string | undefined)?.trim() ?? "";
 	const includeInternal = Boolean(values["include-internal"]);
 	const asZip = Boolean(values.zip);
@@ -506,27 +562,106 @@ export async function runExportCommand(args: string[]): Promise<void> {
 			const rootDirByKey = new Map<string, string>();
 			const warnings: string[] = [];
 			let subagentCount = 0;
+			let excludedByTurnRange = 0;
+			let rangeWindow: TimestampWindow | null = null;
+			let rootSkipped = false;
 
 			try {
 				for (const [idx, item] of plan.entries()) {
 					spinner.update(`Exporting ${idx + 1}/${plan.length} session(s)...`);
+					if (turns && item.parentRootKey !== null && rootSkipped) {
+						excludedByTurnRange += 1;
+						continue;
+					}
 					const loaded = await loadSessionTranscript(item.key);
 					if (!loaded.ok) {
 						warnings.push(...loaded.warnings.map((w) => `${item.key}: ${w}`));
+						if (turns && item.parentRootKey === null) {
+							rootSkipped = true;
+						}
 						continue;
 					}
 					const { meta, records, session } = loaded.value;
-					const rendered = renderExportSessionItem(
-						{ key: item.key, meta, records },
-						session,
-						{
+					let rendered: {
+						rawRelative: string;
+						content: string | null;
+						currentTitle: string;
+					};
+					if (turns && item.parentRootKey === null) {
+						session.usageRecords = records;
+						session.isSubagent = session.isSubagent || meta.isSubagent;
+						session.isReview = session.isReview || meta.isReview;
+						session.parentSessionId ??= meta.parentSessionId ?? null;
+						session.title = resolveExportTitle(
+							meta.title,
+							session.title,
+							session.harness,
+						);
+						const filtered = filterSessionByTurnRange(session, {
+							start: turns.start,
+							end: turns.end,
+						});
+						rangeWindow =
+							filtered.minTimestamp !== null && filtered.maxTimestamp !== null
+								? { min: filtered.minTimestamp, max: filtered.maxTimestamp }
+								: null;
+						const content = renderSessionMarkdown(session, {
 							detail,
 							includeTimestamps,
 							includeTokenStats,
+							turnStart: turns.start ?? undefined,
+							turnEnd: turns.end ?? undefined,
+						});
+						if (!content) {
+							rootSkipped = true;
+							continue;
+						}
+						const baseRelative = computeExportRelativePath(meta, records, {
 							organization,
 							pathTemplate,
-						},
-					);
+							title: session.title,
+							startedAt: session.startedAt,
+						});
+						const turnSuffix =
+							filtered.totalTurns > 0 && filtered.start <= filtered.end
+								? `-turns-${filtered.start}-${filtered.end}`
+								: "";
+						const rawRelative = baseRelative.replace(
+							/\.md$/iu,
+							`${turnSuffix}.md`,
+						);
+						rendered = {
+							rawRelative,
+							content,
+							currentTitle: session.title
+								.replace(/\s+/gu, " ")
+								.trim()
+								.slice(0, 80),
+						};
+					} else {
+						if (turns && item.parentRootKey !== null) {
+							const subWindow = sessionTimestampWindow(
+								session,
+								records,
+								meta.startedAt,
+							);
+							if (!timestampWindowsOverlap(rangeWindow, subWindow)) {
+								excludedByTurnRange += 1;
+								continue;
+							}
+						}
+						rendered = renderExportSessionItem(
+							{ key: item.key, meta, records },
+							session,
+							{
+								detail,
+								includeTimestamps,
+								includeTokenStats,
+								organization,
+								pathTemplate,
+							},
+						);
+					}
 					if (!rendered.content) continue;
 					let rawRelative = rendered.rawRelative;
 					if (item.parentRootKey !== null) {
@@ -586,7 +721,10 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				}
 			}
 
-			const skippedCount = Math.max(0, plan.length - entries.length);
+			const skippedCount = Math.max(
+				0,
+				plan.length - excludedByTurnRange - entries.length,
+			);
 
 			if (format === "json") {
 				console.log(

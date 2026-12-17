@@ -377,6 +377,17 @@ export const en = {
 	"sessions.empty": "Empty sessions",
 	"sessions.expandAll": "Expand all",
 	"sessions.exportDetailLevel": "Detail level",
+	"sessions.exportRange": "Range",
+	"sessions.exportRangeCustom": "Custom",
+	"sessions.exportPresetUpToCurrent": "Up to current",
+	"sessions.exportPresetFromCurrent": "From current",
+	"sessions.exportPresetLast10": "Last 10 turns",
+	"sessions.exportRangeStart": "Start",
+	"sessions.exportRangeEnd": "End",
+	"sessions.exportSelectedTurns": "{{formatted}} turns selected",
+	"sessions.exportSelectedTurns_one": "{{formatted}} turn selected",
+	"sessions.exportSelectedTurns_other": "{{formatted}} turns selected",
+	"sessions.exportSearchTurns": "Search turns or prompt text",
 	"sessions.exportFilteredCount":
 		"{{formatted}} matching sessions will be exported as Markdown files.",
 	"sessions.exportFilteredCount_one":
@@ -752,6 +763,10 @@ export const en = {
 	"quotas.value.poolNoUsage":
 		"No correlated local usage recorded for {{pool}} yet.",
 	"quotas.value.otherModels": "Other models",
+	"quotas.value.modelBreakdownTitle": "Model Breakdown",
+	"quotas.value.modelCount": "{{count}} models",
+	"quotas.value.modelCount_one": "{{count}} model",
+	"quotas.value.modelCount_other": "{{count}} models",
 	"quotas.value.col.model": "Model",
 	"quotas.value.col.fiveHourCapacity": "5h Capacity",
 	"quotas.value.col.weeklyCapacity": "Weekly Capacity",
