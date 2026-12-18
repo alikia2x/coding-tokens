@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 ### Added
 
 - Standalone reasoning inclusion toggle (`includeReasoning`) across single-session and batch Markdown export, HTTP API (`POST /api/sessions/:harness/:sessionId/export` and `POST /api/sessions/export`), persisted settings (`singleExportIncludeReasoning` and `batchExportIncludeReasoning`), core exporter (`selectItemsForDetail` and `renderSessionMarkdown`), and CLI (`--include-reasoning` and `--no-reasoning`), letting exports include or omit reasoning blocks independently of the selected detail level (localized as "包含思考过程" in Simplified Chinese).
