@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Check, ChevronDown, Download, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DetailLevelSlider } from "~/components/detail-level-control";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -24,11 +25,25 @@ import { type DateLocaleCode, useDateLocale } from "~/lib/date-locale";
 import { formatNumber } from "~/lib/format";
 import { useT } from "~/lib/i18n";
 import { useSettings } from "~/lib/settings";
+import {
+	type SessionExportRangeState,
+	type TurnRangeMode,
+	useAppStore,
+} from "~/lib/store";
+
+export type { TurnRangeMode };
 
 export interface ExportTurnOption {
 	turnNumber: number;
 	startedAt: number | null;
+	startMs?: number | null;
+	endMs?: number | null;
 	promptText: string;
+}
+
+export interface ExportSubagentWindow {
+	startedAt: number | null;
+	endedAt: number | null;
 }
 
 export interface SingleExportOptions {
@@ -36,11 +51,11 @@ export interface SingleExportOptions {
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
 	includeSubagents: boolean;
+	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
 	turnEnd?: number;
 }
 
-export type TurnRangeMode = "all" | "custom";
 export type TurnRangePresetId = "upToCurrent" | "fromCurrent" | "last10";
 
 export interface TurnRangePreset {
@@ -143,6 +158,49 @@ export function resolveExportTurnBounds(
 	);
 	if (clampedStart === 1 && clampedEnd === totalTurns) return {};
 	return { turnStart: clampedStart, turnEnd: clampedEnd };
+}
+
+export function countSubagentsInTurnRange(
+	turns: ExportTurnOption[],
+	turnStart: number,
+	turnEnd: number,
+	subagents: ExportSubagentWindow[],
+): number {
+	if (subagents.length === 0) return 0;
+	let rangeMin = Infinity;
+	let rangeMax = -Infinity;
+	for (const turn of turns) {
+		if (turn.turnNumber < turnStart || turn.turnNumber > turnEnd) continue;
+		const start = turn.startMs ?? turn.startedAt;
+		const end = turn.endMs ?? turn.startedAt;
+		if (start !== null && start !== undefined && Number.isFinite(start)) {
+			if (start < rangeMin) rangeMin = start;
+			if (start > rangeMax) rangeMax = start;
+		}
+		if (end !== null && end !== undefined && Number.isFinite(end)) {
+			if (end < rangeMin) rangeMin = end;
+			if (end > rangeMax) rangeMax = end;
+		}
+	}
+	if (rangeMin > rangeMax) return subagents.length;
+
+	let count = 0;
+	for (const sub of subagents) {
+		let subMin = Infinity;
+		let subMax = -Infinity;
+		if (sub.startedAt !== null && Number.isFinite(sub.startedAt)) {
+			subMin = Math.min(subMin, sub.startedAt);
+			subMax = Math.max(subMax, sub.startedAt);
+		}
+		if (sub.endedAt !== null && Number.isFinite(sub.endedAt)) {
+			subMin = Math.min(subMin, sub.endedAt);
+			subMax = Math.max(subMax, sub.endedAt);
+		}
+		if (subMin > subMax || (rangeMax >= subMin && rangeMin <= subMax)) {
+			count += 1;
+		}
+	}
+	return count;
 }
 
 function formatTurnTimestamp(
@@ -363,18 +421,22 @@ const PRESET_LABEL_KEYS: Record<
 };
 
 export function SessionExportPopover({
+	sessionKey,
 	defaultDetailLevel,
 	exporting,
 	iconOnly = false,
 	subagentCount = 0,
+	subagents,
 	turnOptions,
 	currentTurn,
 	onExport,
 }: {
+	sessionKey?: string;
 	defaultDetailLevel: SessionDetailLevel;
 	exporting: boolean;
 	iconOnly?: boolean;
 	subagentCount?: number;
+	subagents?: ExportSubagentWindow[];
 	turnOptions?: ExportTurnOption[];
 	currentTurn?: number;
 	onExport: (options: SingleExportOptions) => void | Promise<void>;
@@ -395,16 +457,38 @@ export function SessionExportPopover({
 	const [includeSubagents, setIncludeSubagents] = useState(
 		settings.singleExportIncludeSubagents ?? false,
 	);
+	const [scopeSubagentsToRange, setScopeSubagentsToRange] = useState(
+		settings.singleExportScopeSubagentsToRange ?? true,
+	);
 
 	const turns = turnOptions ?? [];
 	const totalTurns = turns.length;
 	const hasMultipleTurns = totalTurns > 1;
 
-	const [rangeMode, setRangeMode] = useState<TurnRangeMode>("all");
-	const [rangeBounds, setRangeBounds] = useState<[number, number]>(() => [
-		1,
-		Math.max(1, totalTurns),
-	]);
+	const storedRange = useAppStore((state) =>
+		sessionKey ? state.sessionDetail.exportRanges[sessionKey] : undefined,
+	);
+	const setSessionExportRange = useAppStore(
+		(state) => state.setSessionExportRange,
+	);
+	const [localRange, setLocalRange] = useState<SessionExportRangeState>({
+		mode: "all",
+		bounds: null,
+	});
+	const rangeState = sessionKey
+		? (storedRange ?? { mode: "all" as const, bounds: null })
+		: localRange;
+	const rangeMode = rangeState.mode;
+	const rawBounds = rangeState.bounds;
+
+	const updateRangeState = (patch: Partial<SessionExportRangeState>) => {
+		if (sessionKey) {
+			setSessionExportRange(sessionKey, patch);
+		} else {
+			setLocalRange((prev) => ({ ...prev, ...patch }));
+		}
+	};
+
 	const [activePicker, setActivePicker] = useState<"start" | "end" | null>(
 		null,
 	);
@@ -416,6 +500,9 @@ export function SessionExportPopover({
 		setIncludeTimestamps(settings.singleExportIncludeTimestamps);
 		setIncludeTokenStats(settings.singleExportIncludeTokenStats);
 		setIncludeSubagents(settings.singleExportIncludeSubagents ?? false);
+		setScopeSubagentsToRange(
+			settings.singleExportScopeSubagentsToRange ?? true,
+		);
 	}, [
 		open,
 		defaultDetailLevel,
@@ -423,24 +510,49 @@ export function SessionExportPopover({
 		settings.singleExportIncludeTimestamps,
 		settings.singleExportIncludeTokenStats,
 		settings.singleExportIncludeSubagents,
+		settings.singleExportScopeSubagentsToRange,
 	]);
 
 	const handleOpenChange = (nextOpen: boolean) => {
 		setOpen(nextOpen);
-		if (nextOpen) {
-			setRangeMode("all");
-			setRangeBounds([1, Math.max(1, totalTurns)]);
-			setActivePicker(null);
-			setSearchQuery("");
-		}
+		setActivePicker(null);
+		setSearchQuery("");
 	};
 
-	const [clampedStart, clampedEnd] = clampTurnRange(
-		rangeBounds[0],
-		rangeBounds[1],
+	const [clampedStart, clampedEnd] =
+		totalTurns > 0
+			? rawBounds
+				? clampTurnRange(rawBounds[0], rawBounds[1], totalTurns)
+				: [1, totalTurns]
+			: [1, 1];
+	const selectedCount = hasMultipleTurns ? clampedEnd - clampedStart + 1 : 0;
+	const activeBounds = resolveExportTurnBounds(
+		rangeMode,
+		clampedStart,
+		clampedEnd,
 		totalTurns,
 	);
-	const selectedCount = hasMultipleTurns ? clampedEnd - clampedStart + 1 : 0;
+	const hasCustomRange =
+		activeBounds.turnStart !== undefined || activeBounds.turnEnd !== undefined;
+	const totalSubagents = subagents ? subagents.length : subagentCount;
+	const matchedSubagentCount = useMemo(() => {
+		if (!hasCustomRange) return totalSubagents;
+		if (!subagents) return subagentCount;
+		return countSubagentsInTurnRange(
+			turns,
+			clampedStart,
+			clampedEnd,
+			subagents,
+		);
+	}, [
+		hasCustomRange,
+		totalSubagents,
+		subagents,
+		subagentCount,
+		turns,
+		clampedStart,
+		clampedEnd,
+	]);
 
 	const turnByNumber = useMemo(() => {
 		const map = new Map<number, ExportTurnOption>();
@@ -476,20 +588,18 @@ export function SessionExportPopover({
 	const endOption = turnByNumber.get(clampedEnd) ?? turns[clampedEnd - 1];
 
 	const applyStartTurn = (nextStart: number) => {
-		setRangeBounds((prev) => {
-			const [, prevEnd] = clampTurnRange(prev[0], prev[1], totalTurns);
-			const safeStart = Math.min(totalTurns, Math.max(1, nextStart));
-			return [safeStart, Math.max(safeStart, prevEnd)];
+		const safeStart = Math.min(totalTurns, Math.max(1, nextStart));
+		updateRangeState({
+			bounds: [safeStart, Math.max(safeStart, clampedEnd)],
 		});
 		setActivePicker(null);
 		setSearchQuery("");
 	};
 
 	const applyEndTurn = (nextEnd: number) => {
-		setRangeBounds((prev) => {
-			const [prevStart] = clampTurnRange(prev[0], prev[1], totalTurns);
-			const safeEnd = Math.min(totalTurns, Math.max(1, nextEnd));
-			return [Math.min(prevStart, safeEnd), safeEnd];
+		const safeEnd = Math.min(totalTurns, Math.max(1, nextEnd));
+		updateRangeState({
+			bounds: [Math.min(clampedStart, safeEnd), safeEnd],
 		});
 		setActivePicker(null);
 		setSearchQuery("");
@@ -587,12 +697,9 @@ export function SessionExportPopover({
 								aria-label={t("sessions.exportRange")}
 								onValueChange={(value) => {
 									if (value !== "all" && value !== "custom") return;
-									setRangeMode(value);
+									updateRangeState({ mode: value });
 									setActivePicker(null);
 									setSearchQuery("");
-									if (value === "custom") {
-										setRangeBounds([1, totalTurns]);
-									}
 								}}
 							>
 								<ToggleGroupItem value="all" className="px-2 text-[11px]">
@@ -620,7 +727,9 @@ export function SessionExportPopover({
 													size="xs"
 													aria-pressed={isActive}
 													onClick={() => {
-														setRangeBounds([preset.start, preset.end]);
+														updateRangeState({
+															bounds: [preset.start, preset.end],
+														});
 														setActivePicker(null);
 													}}
 													className={cn(
@@ -651,7 +760,7 @@ export function SessionExportPopover({
 												values[1] ?? totalTurns,
 												totalTurns,
 											);
-											setRangeBounds([nextStart, nextEnd]);
+											updateRangeState({ bounds: [nextStart, nextEnd] });
 										}}
 									/>
 									<div className="flex justify-between text-[10px] text-muted-foreground/80 tabular">
@@ -774,30 +883,66 @@ export function SessionExportPopover({
 					/>
 				</div>
 
-				<div className="flex items-center justify-between gap-3">
-					<Label
-						htmlFor="single-export-subagents"
-						className="flex min-w-0 flex-col items-start gap-1 text-[12px] font-normal text-muted-foreground"
-					>
-						<span>{t("sessions.exportIncludeSubagents")}</span>
-						{subagentCount > 0 ? (
-							<span className="text-[11px] text-muted-foreground/75 tabular">
-								{t("count.subagents", {
-									count: subagentCount,
-									formatted: formatNumber(subagentCount),
-								})}
-							</span>
-						) : null}
-					</Label>
-					<Switch
-						id="single-export-subagents"
-						checked={includeSubagents}
-						onCheckedChange={(checked) => {
-							setIncludeSubagents(checked);
-							updateSettings({ singleExportIncludeSubagents: checked });
-						}}
-						aria-label={t("sessions.exportIncludeSubagents")}
-					/>
+				<div className="space-y-2.5">
+					<div className="flex items-center justify-between gap-3">
+						<Label
+							htmlFor="single-export-subagents"
+							className="flex min-w-0 flex-col items-start gap-1 text-[12px] font-normal text-muted-foreground"
+						>
+							<span>{t("sessions.exportIncludeSubagents")}</span>
+							{totalSubagents > 0 ? (
+								<span className="text-[11px] text-muted-foreground/75 tabular">
+									{t("count.subagents", {
+										count: totalSubagents,
+										formatted: formatNumber(totalSubagents),
+									})}
+								</span>
+							) : null}
+						</Label>
+						<Switch
+							id="single-export-subagents"
+							checked={includeSubagents}
+							onCheckedChange={(checked) => {
+								setIncludeSubagents(checked);
+								updateSettings({ singleExportIncludeSubagents: checked });
+							}}
+							aria-label={t("sessions.exportIncludeSubagents")}
+						/>
+					</div>
+
+					{includeSubagents && hasCustomRange ? (
+						<div className="ml-3 flex items-center justify-between gap-3 border-l border-border-subtle pl-3">
+							<Label
+								htmlFor="single-export-scope-subagents"
+								className="flex min-w-0 flex-col items-start gap-1 text-[11.5px] font-normal text-muted-foreground"
+							>
+								<span>{t("sessions.exportScopeSubagentsToRange")}</span>
+								{totalSubagents > 0 ? (
+									<Badge
+										variant="subtle"
+										data-testid="export-subagents-in-range-count"
+										className="text-[10.5px] font-normal tabular"
+									>
+										{t("sessions.exportSubagentsInRange", {
+											matched: formatNumber(matchedSubagentCount),
+											total: formatNumber(totalSubagents),
+										})}
+									</Badge>
+								) : null}
+							</Label>
+							<Switch
+								id="single-export-scope-subagents"
+								checked={scopeSubagentsToRange}
+								onCheckedChange={(checked) => {
+									setScopeSubagentsToRange(checked);
+									updateSettings({
+										singleExportScopeSubagentsToRange: checked,
+									});
+								}}
+								aria-label={t("sessions.exportScopeSubagentsToRange")}
+							/>
+						</div>
+					) : null}
 				</div>
 
 				<div className="pt-1">
@@ -808,18 +953,15 @@ export function SessionExportPopover({
 						disabled={exporting}
 						onClick={() => {
 							setOpen(false);
-							const bounds = resolveExportTurnBounds(
-								rangeMode,
-								clampedStart,
-								clampedEnd,
-								totalTurns,
-							);
 							void onExport({
 								level,
 								includeTimestamps,
 								includeTokenStats,
 								includeSubagents,
-								...bounds,
+								...(includeSubagents && hasCustomRange
+									? { scopeSubagentsToRange }
+									: {}),
+								...activeBounds,
 							});
 						}}
 					>

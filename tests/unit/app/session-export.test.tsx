@@ -129,13 +129,17 @@ const { SettingsProvider } = await import("~/lib/settings");
 const { default: i18n } = await import("~/lib/i18n");
 const { api } = await import("~/lib/api");
 const { LOCALE_RESOURCES } = await import("~/lib/locale-resources");
+const { useAppStore } = await import("~/lib/store");
 const {
 	SessionExportPopover,
 	clampTurnRange,
 	computeTurnRangePresets,
+	countSubagentsInTurnRange,
 	filterExportTurnOptions,
 	resolveExportTurnBounds,
 } = await import("~/components/sessions/session-export-popover");
+type ExportSubagentWindow =
+	import("~/components/sessions/session-export-popover").ExportSubagentWindow;
 type ExportTurnOption =
 	import("~/components/sessions/session-export-popover").ExportTurnOption;
 type SingleExportOptions =
@@ -249,6 +253,7 @@ describe("SessionExportPopover UI & API integration", () => {
 
 	beforeEach(() => {
 		applyHappyDomGlobals();
+		useAppStore.getState().resetAll();
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = ReactDOM.createRoot(container);
@@ -262,6 +267,7 @@ describe("SessionExportPopover UI & API integration", () => {
 						singleExportIncludeTimestamps: true,
 						singleExportIncludeTokenStats: false,
 						singleExportIncludeSubagents: false,
+						singleExportScopeSubagentsToRange: true,
 					}),
 					{ status: 200, headers: { "Content-Type": "application/json" } },
 				);
@@ -279,9 +285,13 @@ describe("SessionExportPopover UI & API integration", () => {
 		container.remove();
 		document.body.innerHTML = "";
 		globalThis.fetch = originalFetch;
+		useAppStore.getState().resetAll();
 	});
 
 	function renderPopover(props: {
+		sessionKey?: string;
+		subagentCount?: number;
+		subagents?: ExportSubagentWindow[];
 		turnOptions?: ExportTurnOption[];
 		currentTurn?: number;
 		onExport: (options: SingleExportOptions) => void;
@@ -303,8 +313,11 @@ describe("SessionExportPopover UI & API integration", () => {
 							TooltipProvider,
 							null,
 							React.createElement(SessionExportPopover, {
+								sessionKey: props.sessionKey,
 								defaultDetailLevel: "chat",
 								exporting: false,
+								subagentCount: props.subagentCount,
+								subagents: props.subagents,
 								turnOptions: props.turnOptions,
 								currentTurn: props.currentTurn,
 								onExport: props.onExport,
@@ -591,6 +604,8 @@ describe("SessionExportPopover UI & API integration", () => {
 		try {
 			await api.exportSession("claude", "s-1", "chat", "/tmp/out", {
 				includeTimestamps: true,
+				includeSubagents: true,
+				scopeSubagentsToRange: false,
 				turnStart: 5,
 				turnEnd: 18,
 			});
@@ -599,6 +614,8 @@ describe("SessionExportPopover UI & API integration", () => {
 			});
 			await api.downloadSessionMarkdown("claude", "s-1", "agent", {
 				includeTokenStats: true,
+				includeSubagents: true,
+				scopeSubagentsToRange: true,
 				turnStart: 2,
 				turnEnd: 9,
 			});
@@ -608,15 +625,20 @@ describe("SessionExportPopover UI & API integration", () => {
 				level: "chat",
 				directory: "/tmp/out",
 				includeTimestamps: true,
+				includeSubagents: true,
+				scopeSubagentsToRange: false,
 				turnStart: 5,
 				turnEnd: 18,
 			});
 			expect(requests[1]?.body).not.toHaveProperty("turnStart");
 			expect(requests[1]?.body).not.toHaveProperty("turnEnd");
+			expect(requests[1]?.body).not.toHaveProperty("scopeSubagentsToRange");
 			expect(requests[2]?.body).toEqual({
 				level: "agent",
 				download: true,
 				includeTokenStats: true,
+				includeSubagents: true,
+				scopeSubagentsToRange: true,
 				turnStart: 2,
 				turnEnd: 9,
 			});
@@ -624,6 +646,279 @@ describe("SessionExportPopover UI & API integration", () => {
 			URL.createObjectURL = origCreateObjectUrl;
 			URL.revokeObjectURL = origRevokeObjectUrl;
 		}
+	});
+
+	test("preserves custom range across close/reopen, custom -> all -> custom, unmount/remount, and loading transitions", async () => {
+		const exports: SingleExportOptions[] = [];
+		const turns = makeTurnOptions(25);
+
+		// 1. Mount while detail is still loading (turnOptions = []), then arrive with 10 turns
+		renderPopover({
+			sessionKey: "claude:s-loading",
+			turnOptions: [],
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+		renderPopover({
+			sessionKey: "claude:s-loading",
+			turnOptions: makeTurnOptions(10),
+			currentTurn: 5,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(30);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("Custom"),
+			),
+		);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("10 turns selected");
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']")
+				?.textContent,
+		).toContain("Turn 10");
+
+		// 2. Now mount session "claude:s-persist" with 25 turns, select "Up to current" (1..12)
+		renderPopover({
+			sessionKey: "claude:s-persist",
+			turnOptions: turns,
+			currentTurn: 12,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("Custom"),
+			),
+		);
+		await sleep(30);
+		click(
+			Array.from(document.body.querySelectorAll("button")).find((btn) =>
+				btn.textContent?.includes("Up to current"),
+			),
+		);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("12 turns selected");
+
+		// Close popover and reopen -> custom range 1..12 must be preserved
+		click(container.querySelector("button"));
+		await sleep(40);
+		click(container.querySelector("button"));
+		await sleep(50);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("12 turns selected");
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']")
+				?.textContent,
+		).toContain("Turn 12");
+
+		// Toggle Custom -> All -> Custom -> bounds 1..12 must still be preserved
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("All"),
+			),
+		);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("25 turns");
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("Custom"),
+			),
+		);
+		await sleep(30);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("12 turns selected");
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']")
+				?.textContent,
+		).toContain("Turn 12");
+
+		// Unmount and remount with same sessionKey -> bounds 1..12 preserved
+		root.unmount();
+		await sleep(20);
+		root = ReactDOM.createRoot(container);
+		renderPopover({
+			sessionKey: "claude:s-persist",
+			turnOptions: turns,
+			currentTurn: 12,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+		click(container.querySelector("button"));
+		await sleep(50);
+		expect(
+			document.body.querySelector("[data-testid='export-range-summary']")
+				?.textContent,
+		).toContain("12 turns selected");
+		expect(
+			document.body.querySelector("[data-testid='export-range-end-card']")
+				?.textContent,
+		).toContain("Turn 12");
+
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(30);
+		expect(exports[0]).toMatchObject({ turnStart: 1, turnEnd: 12 });
+
+		// resetAll clears exportRanges
+		useAppStore.getState().resetAll();
+		expect(useAppStore.getState().sessionDetail.exportRanges).toEqual({});
+	});
+
+	test("scopeSubagentsToRange shows live matched count, persists setting, and forwards option when active", async () => {
+		const exports: SingleExportOptions[] = [];
+		const settingsPatches: Array<Record<string, unknown>> = [];
+		let settingsState = {
+			defaultDetailLevel: "chat",
+			singleExportDetailLevel: "chat",
+			singleExportIncludeTimestamps: true,
+			singleExportIncludeTokenStats: false,
+			singleExportIncludeSubagents: true,
+			singleExportScopeSubagentsToRange: true,
+		};
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url === "/api/settings") {
+				if (init?.method === "PUT" && init.body) {
+					const patch = JSON.parse(String(init.body)) as Record<
+						string,
+						unknown
+					>;
+					settingsPatches.push(patch);
+					settingsState = { ...settingsState, ...patch };
+				}
+				return new Response(JSON.stringify(settingsState), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		const baseTs = Date.UTC(2026, 6, 10, 9, 0, 0);
+		const turns: ExportTurnOption[] = Array.from({ length: 6 }, (_, idx) => {
+			const startMs = baseTs + idx * 600_000;
+			return {
+				turnNumber: idx + 1,
+				startedAt: startMs,
+				startMs,
+				endMs: startMs + 300_000,
+				promptText: `Turn ${idx + 1} prompt`,
+			};
+		});
+		const subagents: ExportSubagentWindow[] = [
+			{ startedAt: baseTs + 650_000, endedAt: baseTs + 700_000 }, // overlaps turn 2
+			{ startedAt: baseTs + 1_250_000, endedAt: baseTs + 1_300_000 }, // overlaps turn 3
+			{ startedAt: baseTs + 2_450_000, endedAt: baseTs + 2_500_000 }, // overlaps turn 5
+			{ startedAt: baseTs + 3_050_000, endedAt: baseTs + 3_100_000 }, // overlaps turn 6
+		];
+		expect(countSubagentsInTurnRange(turns, 2, 3, subagents)).toBe(2);
+
+		renderPopover({
+			sessionKey: "claude:s-subagents",
+			subagentCount: subagents.length,
+			subagents,
+			turnOptions: turns,
+			currentTurn: 3,
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(50);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+
+		// Hidden in "All" mode
+		expect(
+			document.body.querySelector("#single-export-scope-subagents"),
+		).toBeNull();
+
+		// Switch to Custom and choose "Up to current" (turns 1..3 -> 2 matched subagents)
+		click(
+			Array.from(document.body.querySelectorAll("[role='radio']")).find((el) =>
+				el.textContent?.includes("Custom"),
+			),
+		);
+		await sleep(30);
+		click(
+			Array.from(document.body.querySelectorAll("button")).find((btn) =>
+				btn.textContent?.includes("Up to current"),
+			),
+		);
+		await sleep(30);
+
+		const scopeSwitch = document.body.querySelector(
+			"#single-export-scope-subagents",
+		);
+		expect(scopeSwitch).not.toBeNull();
+		expect(scopeSwitch?.getAttribute("aria-checked")).toBe("true");
+		expect(
+			document.body.querySelector(
+				"[data-testid='export-subagents-in-range-count']",
+			)?.textContent,
+		).toBe("2 / 4 in range");
+
+		// Switch to "From current" (turns 3..6 -> 3 matched subagents)
+		click(
+			Array.from(document.body.querySelectorAll("button")).find((btn) =>
+				btn.textContent?.includes("From current"),
+			),
+		);
+		await sleep(30);
+		expect(
+			document.body.querySelector(
+				"[data-testid='export-subagents-in-range-count']",
+			)?.textContent,
+		).toBe("3 / 4 in range");
+
+		// Export with scopeSubagentsToRange = true
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(30);
+		expect(exports[0]).toMatchObject({
+			includeSubagents: true,
+			scopeSubagentsToRange: true,
+			turnStart: 3,
+			turnEnd: 6,
+		});
+
+		// Reopen, toggle scopeSubagentsToRange OFF -> persists setting and exports false
+		click(container.querySelector("button"));
+		await sleep(50);
+		click(document.body.querySelector("#single-export-scope-subagents"));
+		await sleep(40);
+		expect(settingsPatches).toContainEqual({
+			singleExportScopeSubagentsToRange: false,
+		});
+
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(30);
+		expect(exports[1]).toMatchObject({
+			includeSubagents: true,
+			scopeSubagentsToRange: false,
+			turnStart: 3,
+			turnEnd: 6,
+		});
 	});
 
 	test("new export range translations across all 8 locales avoid forbidden separator characters", () => {
@@ -639,6 +934,8 @@ describe("SessionExportPopover UI & API integration", () => {
 			"sessions.exportSelectedTurns_one",
 			"sessions.exportSelectedTurns_other",
 			"sessions.exportSearchTurns",
+			"sessions.exportScopeSubagentsToRange",
+			"sessions.exportSubagentsInRange",
 		] as const;
 
 		for (const [locale, dict] of Object.entries(LOCALE_RESOURCES)) {

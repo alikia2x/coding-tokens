@@ -396,6 +396,8 @@ export const zhTW: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "包含時間戳記",
 	"sessions.exportIncludeTokenStats": "包含 Token 統計",
 	"sessions.exportIncludeSubagents": "包含子代理",
+	"sessions.exportScopeSubagentsToRange": "僅匯出所選範圍內的子代理",
+	"sessions.exportSubagentsInRange": "範圍內 {{matched}} / {{total}} 個",
 	"sessions.exportFilesWithSubagents":
 		"已匯出 {{formatted}} 個檔案，包含 {{subagents}}",
 	"sessions.exportFilesWithSubagents_one":

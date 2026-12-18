@@ -252,10 +252,16 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 			? raw.singleExportIncludeSubagents
 			: (DEFAULT_SETTINGS.singleExportIncludeSubagents ?? false);
 
+	const singleExportScopeSubagentsToRange =
+		typeof raw.singleExportScopeSubagentsToRange === "boolean"
+			? raw.singleExportScopeSubagentsToRange
+			: (DEFAULT_SETTINGS.singleExportScopeSubagentsToRange ?? true);
+
 	return {
 		...merged,
 		batchExportIncludeSubagents,
 		singleExportIncludeSubagents,
+		singleExportScopeSubagentsToRange,
 		trayHiddenProviders: Array.isArray(raw.trayHiddenProviders)
 			? [
 					...new Set(

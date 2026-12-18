@@ -401,6 +401,9 @@ export const fr: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "Inclure les horodatages",
 	"sessions.exportIncludeTokenStats": "Inclure les statistiques de jetons",
 	"sessions.exportIncludeSubagents": "Inclure les sous-agents",
+	"sessions.exportScopeSubagentsToRange":
+		"Sous-agents dans la plage uniquement",
+	"sessions.exportSubagentsInRange": "{{matched}} / {{total}} dans la plage",
 	"sessions.exportFilesWithSubagents":
 		"{{formatted}} fichiers exportés, dont {{subagents}}",
 	"sessions.exportFilesWithSubagents_one":

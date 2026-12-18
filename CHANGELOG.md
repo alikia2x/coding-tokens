@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Configurable subagent range scoping (`scopeSubagentsToRange`, persisted `singleExportScopeSubagentsToRange` setting, and CLI `--scope-subagents` / `--no-scope-subagents` flags, defaulting to enabled) across the session export popover (with matched-in-range subagent count), `POST /api/sessions/:harness/:sessionId/export`, `/api/settings`, and `coding-tokens export`.
 - Single-session turn-range Markdown export across the CLI (`coding-tokens export --session <id> --turns` accepting `N`, `N-M`, `N-`, or `-M`), HTTP API (`POST /api/sessions/:harness/:sessionId/export` with `turnStart` and `turnEnd`), and session detail export popover (All vs. Custom range with quick presets, searchable turn pickers, and timestamp-overlap filtering for included subagents).
 - Inspectable quota cycle correlation ledger and session drilldown across the `/quotas` dashboard, HTTP endpoints (`GET /api/quotas/value/cycles` and `GET /api/quotas/value/cycles/sessions`), and CLI (`coding-tokens quotas value --cycles --pool --window --model --limit`).
 - Simultaneous subagent Markdown export across single-session, batch, HTTP API, and CLI (`includeSubagents`, `--include-subagents`, and `--no-subagents`, defaulting to off), exporting recursive subagent descendants as separate `.md` files under `subagents/` alongside their parent session (or packaged into a `.zip` archive on single-session browser downloads when subagents exist) while excluding internal review sessions, guarding against parent-child cycles, and retaining per-message token statistics on subagent assistant messages.
@@ -22,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Persisted `/quotas` dashboard UI state (search query, value period, selected pool/account, weekly trend view/cadence/models, model breakdown disclosure, and cycle ledger filters/pagination) and single-session export turn-range selection (`exportRanges`) in `useAppStore` across route switches and popover reopens.
 - Simplified Quota Value formatting and progressive disclosure across the `/quotas` dashboard and `coding-tokens quotas` CLI, rounding USD amounts, multipliers, percentages, and compact capacities to human-scale precision while keeping per-model breakdowns collapsed by default.
 - Anchored the `TurnMinimap` hover and keyboard-focus preview popover dynamically to the active dot or group vertically and clamped it within viewport bounds.
 - Redesigned Quota × Usage value analytics with a per-pool and per-model non-negative Ridge regression solver (`QUOTA_VALUE_LOGIC_VERSION = 3`), weekly denoised capacity and multiplier trend aggregation, and multi-pool double-counting prevention when combining independent and shared quota pools.

@@ -161,6 +161,7 @@ export async function renderSingleSessionExport(
 	);
 	const includeTimestamps = options?.includeTimestamps ?? true;
 	const includeTokenStats = options?.includeTokenStats ?? false;
+	const scopeSubagentsToRange = options?.scopeSubagentsToRange !== false;
 	const hasTurnRange =
 		options?.turnStart !== undefined || options?.turnEnd !== undefined;
 	const filtered = hasTurnRange
@@ -214,7 +215,7 @@ export async function renderSingleSessionExport(
 					records: subRecords,
 					session: subSession,
 				} = subLoaded.value;
-				if (hasTurnRange) {
+				if (hasTurnRange && scopeSubagentsToRange) {
 					const subWindow = sessionTimestampWindow(
 						subSession,
 						subRecords,

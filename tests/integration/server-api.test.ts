@@ -686,18 +686,31 @@ describe("Server REST API Integration Suite", () => {
 			expect(fetched.batchExportAsZip).toBe(true);
 			expect(fetched.batchExportIncludeSubagents).toBe(false);
 			expect(fetched.singleExportIncludeSubagents).toBe(false);
+			expect(fetched.singleExportScopeSubagentsToRange).toBe(true);
 
 			const subPutRes = await dispatchApi("/api/settings", {
 				method: "PUT",
 				body: {
 					batchExportIncludeSubagents: true,
 					singleExportIncludeSubagents: true,
+					singleExportScopeSubagentsToRange: false,
 				},
 			});
 			expect(subPutRes.status).toBe(200);
 			const subUpdated = await subPutRes.json();
 			expect(subUpdated.batchExportIncludeSubagents).toBe(true);
 			expect(subUpdated.singleExportIncludeSubagents).toBe(true);
+			expect(subUpdated.singleExportScopeSubagentsToRange).toBe(false);
+
+			const badScopeRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { singleExportScopeSubagentsToRange: "false" },
+			});
+			expect(badScopeRes.status).toBe(400);
+			const badScopeErr = (await badScopeRes.json()) as { error: string };
+			for (const forbidden of ["·", ";", "；", "|", "•"]) {
+				expect(badScopeErr.error).not.toContain(forbidden);
+			}
 		});
 
 		test("API-T1-07b: PUT /api/settings validates and persists autoUpdateMode", async () => {
@@ -1153,6 +1166,95 @@ describe("Server REST API Integration Suite", () => {
 			expect(downloadedMd).toContain("Turn two answer.");
 			expect(downloadedMd).not.toContain("Turn one answer.");
 			expect(downloadedMd).not.toContain("Turn three answer.");
+
+			// Explicit scopeSubagentsToRange=true mirrors default turn-scoping behavior
+			const scopedDiskDir = path.join(
+				suiteTmp,
+				"single-turn-range-scoped-true",
+			);
+			const scopedRes = await dispatchApi(
+				"/api/sessions/codex/codex-turn-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeTimestamps: false,
+						includeSubagents: true,
+						scopeSubagentsToRange: true,
+						turnStart: 1,
+						turnEnd: 2,
+						directory: scopedDiskDir,
+					},
+				},
+			);
+			expect(scopedRes.status).toBe(200);
+			const scopedData = await scopedRes.json();
+			expect(scopedData.filesWritten).toBe(2);
+			expect(scopedData.subagentCount).toBe(1);
+
+			// scopeSubagentsToRange=false keeps all descendant subagents while parent stays sliced to turns 1-2
+			const unscopedDiskDir = path.join(suiteTmp, "single-turn-range-unscoped");
+			const unscopedRes = await dispatchApi(
+				"/api/sessions/codex/codex-turn-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeTimestamps: false,
+						includeSubagents: true,
+						scopeSubagentsToRange: false,
+						turnStart: 1,
+						turnEnd: 2,
+						directory: unscopedDiskDir,
+					},
+				},
+			);
+			expect(unscopedRes.status).toBe(200);
+			const unscopedData = await unscopedRes.json();
+			expect(unscopedData.filename).toContain("-turns-1-2.md");
+			expect(unscopedData.filesWritten).toBe(3);
+			expect(unscopedData.subagentCount).toBe(2);
+
+			const unscopedParentContent = readFileSync(unscopedData.path, "utf8");
+			expect(unscopedParentContent).toContain("Turns: 1-2 / 3");
+			expect(unscopedParentContent).toContain("Turn one answer.");
+			expect(unscopedParentContent).toContain("Turn two answer.");
+			expect(unscopedParentContent).not.toContain("Turn three answer.");
+
+			const unscopedSubDir = path.join(
+				path.dirname(unscopedData.path),
+				"subagents",
+			);
+			const unscopedSubFiles = readdirSync(unscopedSubDir);
+			expect(unscopedSubFiles.length).toBe(2);
+			const allUnscopedSubText = unscopedSubFiles
+				.map((f) => readFileSync(path.join(unscopedSubDir, f), "utf8"))
+				.join("\n");
+			expect(allUnscopedSubText).toContain("Early subagent result.");
+			expect(allUnscopedSubText).toContain("Late subagent result.");
+
+			// Download with single turn range + scopeSubagentsToRange=false bundles subagents as ZIP
+			const unscopedDownloadRes = await dispatchApi(
+				"/api/sessions/codex/codex-turn-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeSubagents: true,
+						scopeSubagentsToRange: false,
+						turnStart: 2,
+						turnEnd: 2,
+						download: true,
+					},
+				},
+			);
+			expect(unscopedDownloadRes.status).toBe(200);
+			expect(unscopedDownloadRes.headers.get("Content-Type")).toContain(
+				"application/zip",
+			);
+			expect(unscopedDownloadRes.headers.get("Content-Disposition")).toContain(
+				"-turns-2-2.zip",
+			);
 		});
 	});
 
@@ -1168,6 +1270,9 @@ describe("Server REST API Integration Suite", () => {
 				{ turnStart: "2" },
 				{ turnStart: null },
 				{ turnStart: 3, turnEnd: 2 },
+				{ scopeSubagentsToRange: "false" },
+				{ scopeSubagentsToRange: 1 },
+				{ scopeSubagentsToRange: null },
 			];
 			for (const body of invalidPayloads) {
 				const res = await dispatchApi(

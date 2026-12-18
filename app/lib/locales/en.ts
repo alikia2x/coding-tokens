@@ -397,6 +397,8 @@ export const en = {
 	"sessions.exportIncludeTimestamps": "Include timestamps",
 	"sessions.exportIncludeTokenStats": "Include token statistics",
 	"sessions.exportIncludeSubagents": "Include subagents",
+	"sessions.exportScopeSubagentsToRange": "Only include subagents in range",
+	"sessions.exportSubagentsInRange": "{{matched}} / {{total}} in range",
 	"sessions.exportFilesWithSubagents":
 		"Exported {{formatted}} files, including {{subagents}}",
 	"sessions.exportFilesWithSubagents_one":

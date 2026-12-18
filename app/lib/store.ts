@@ -4,6 +4,7 @@ import type {
 	HarnessName,
 	LinkedSessionSummary,
 	QuotaProviderId,
+	QuotaWindowCadence,
 	ToolOperation,
 } from "@shared/types";
 import { create } from "zustand";
@@ -14,6 +15,7 @@ import type {
 import {
 	normalizeQuotaFilterTab,
 	type QuotaFilterTab,
+	type WeeklyTrendMode,
 } from "~/components/quota-format";
 
 export type { QuotaFilterTab };
@@ -111,11 +113,33 @@ export interface ModelsSlice {
 	sort: { key: ModelSortKey; direction: SortDirection };
 }
 
+export interface QuotaTrendState {
+	mode: WeeklyTrendMode;
+	cadence: QuotaWindowCadence | null;
+	models: string[] | null;
+}
+
+export interface QuotaCycleLedgerState {
+	isOpen: boolean;
+	poolFilter: string;
+	cadenceFilter: string;
+	modelFilter: string;
+	offset: number;
+	expandedKey: string | null;
+}
+
 export interface QuotasSlice {
 	filter: QuotaFilterTab;
+	query: string;
 	quotaViewport: QuotaViewport | null;
 	focusedQuotaSeries: string | null;
 	historyProvider: QuotaProviderId | "all";
+	valuePeriodDays: 30 | 90;
+	selectedValueKey: string | null;
+	selectedPoolByAccount: Record<string, string>;
+	trendByPool: Record<string, QuotaTrendState>;
+	modelBreakdownOpenByPool: Record<string, boolean>;
+	cycleLedgerByAccount: Record<string, QuotaCycleLedgerState>;
 }
 
 export interface HarnessesSlice {
@@ -133,10 +157,18 @@ export interface SessionDetailFilters {
 	showRawIo: boolean;
 }
 
+export type TurnRangeMode = "all" | "custom";
+
+export interface SessionExportRangeState {
+	mode: TurnRangeMode;
+	bounds: [number, number] | null;
+}
+
 export interface SessionDetailSlice {
 	turnLimits: Record<string, number>;
 	filters: SessionDetailFilters;
 	filtersDirty: boolean;
+	exportRanges: Record<string, SessionExportRangeState>;
 }
 
 export type InspectedTarget =
@@ -241,10 +273,27 @@ export interface AppState {
 	}) => void;
 	toggleHarnessOpen: (harness: string) => void;
 	setQuotasFilter: (filter: QuotaFilterTab) => void;
+	setQuotasQuery: (query: string) => void;
 	setQuotaViewport: (view: QuotaViewport | null) => void;
 	setFocusedQuotaSeries: (key: string | null) => void;
 	setQuotasHistoryProvider: (provider: QuotaProviderId | "all") => void;
+	setQuotasValuePeriodDays: (days: 30 | 90) => void;
+	setQuotasSelectedValueKey: (key: string | null) => void;
+	setQuotasSelectedPool: (accountKey: string, poolKey: string) => void;
+	setQuotasPoolTrend: (
+		poolKey: string,
+		patch: Partial<QuotaTrendState>,
+	) => void;
+	setQuotasModelBreakdownOpen: (poolKey: string, open: boolean) => void;
+	setQuotasCycleLedger: (
+		accountKey: string,
+		patch: Partial<QuotaCycleLedgerState>,
+	) => void;
 	setSessionTurnLimit: (sessionKey: string, limit: number) => void;
+	setSessionExportRange: (
+		sessionKey: string,
+		patch: Partial<SessionExportRangeState>,
+	) => void;
 	toggleSessionFilter: (key: keyof SessionDetailFilters) => void;
 	setSessionFilter: (key: keyof SessionDetailFilters, value: boolean) => void;
 	setSessionFilters: (filters: Partial<SessionDetailFilters>) => void;
@@ -321,12 +370,36 @@ const DEFAULT_HARNESSES: HarnessesSlice = {
 	sort: { key: "cost", direction: "desc" },
 };
 
-const DEFAULT_QUOTAS: QuotasSlice = {
-	filter: "all",
-	historyProvider: "all",
-	quotaViewport: null,
-	focusedQuotaSeries: null,
+const DEFAULT_QUOTA_TREND: QuotaTrendState = {
+	mode: "normalized",
+	cadence: null,
+	models: null,
 };
+
+const DEFAULT_QUOTA_CYCLE_LEDGER: QuotaCycleLedgerState = {
+	isOpen: false,
+	poolFilter: "all",
+	cadenceFilter: "all",
+	modelFilter: "all",
+	offset: 0,
+	expandedKey: null,
+};
+
+function createDefaultQuotas(): QuotasSlice {
+	return {
+		filter: "all",
+		query: "",
+		historyProvider: "all",
+		quotaViewport: null,
+		focusedQuotaSeries: null,
+		valuePeriodDays: 30,
+		selectedValueKey: null,
+		selectedPoolByAccount: {},
+		trendByPool: {},
+		modelBreakdownOpenByPool: {},
+		cycleLedgerByAccount: {},
+	};
+}
 
 const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
 	showTools: true,
@@ -337,11 +410,14 @@ const DEFAULT_SESSION_DETAIL_FILTERS: SessionDetailFilters = {
 	showRawIo: false,
 };
 
-const DEFAULT_SESSION_DETAIL: SessionDetailSlice = {
-	turnLimits: {},
-	filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
-	filtersDirty: false,
-};
+function createDefaultSessionDetail(): SessionDetailSlice {
+	return {
+		turnLimits: {},
+		filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
+		filtersDirty: false,
+		exportRanges: {},
+	};
+}
 
 export const LEFT_SIDEBAR_MIN_WIDTH = 220;
 export const LEFT_SIDEBAR_MAX_WIDTH = 420;
@@ -376,8 +452,8 @@ export const useAppStore = create<AppState>((set) => ({
 	projectsPage: { ...DEFAULT_PROJECTS },
 	modelsPage: { ...DEFAULT_MODELS },
 	harnessesPage: { ...DEFAULT_HARNESSES },
-	quotasPage: { ...DEFAULT_QUOTAS },
-	sessionDetail: { ...DEFAULT_SESSION_DETAIL },
+	quotasPage: createDefaultQuotas(),
+	sessionDetail: createDefaultSessionDetail(),
 	sessionWorkspace: { ...DEFAULT_SESSION_WORKSPACE },
 
 	setScrollOffset: (path, offset) =>
@@ -550,6 +626,10 @@ export const useAppStore = create<AppState>((set) => ({
 				filter: normalizeQuotaFilterTab(filter),
 			},
 		})),
+	setQuotasQuery: (query) =>
+		set((state) => ({
+			quotasPage: { ...state.quotasPage, query },
+		})),
 
 	setQuotaViewport: (quotaViewport) =>
 		set((state) => ({ quotasPage: { ...state.quotasPage, quotaViewport } })),
@@ -565,6 +645,62 @@ export const useAppStore = create<AppState>((set) => ({
 				focusedQuotaSeries: null,
 			},
 		})),
+	setQuotasValuePeriodDays: (valuePeriodDays) =>
+		set((state) => ({
+			quotasPage: { ...state.quotasPage, valuePeriodDays },
+		})),
+	setQuotasSelectedValueKey: (selectedValueKey) =>
+		set((state) => ({
+			quotasPage: { ...state.quotasPage, selectedValueKey },
+		})),
+	setQuotasSelectedPool: (accountKey, poolKey) =>
+		set((state) => ({
+			quotasPage: {
+				...state.quotasPage,
+				selectedPoolByAccount: {
+					...state.quotasPage.selectedPoolByAccount,
+					[accountKey]: poolKey,
+				},
+			},
+		})),
+	setQuotasPoolTrend: (poolKey, patch) =>
+		set((state) => {
+			const prev = state.quotasPage.trendByPool[poolKey] ?? DEFAULT_QUOTA_TREND;
+			return {
+				quotasPage: {
+					...state.quotasPage,
+					trendByPool: {
+						...state.quotasPage.trendByPool,
+						[poolKey]: { ...prev, ...patch },
+					},
+				},
+			};
+		}),
+	setQuotasModelBreakdownOpen: (poolKey, open) =>
+		set((state) => ({
+			quotasPage: {
+				...state.quotasPage,
+				modelBreakdownOpenByPool: {
+					...state.quotasPage.modelBreakdownOpenByPool,
+					[poolKey]: open,
+				},
+			},
+		})),
+	setQuotasCycleLedger: (accountKey, patch) =>
+		set((state) => {
+			const prev =
+				state.quotasPage.cycleLedgerByAccount[accountKey] ??
+				DEFAULT_QUOTA_CYCLE_LEDGER;
+			return {
+				quotasPage: {
+					...state.quotasPage,
+					cycleLedgerByAccount: {
+						...state.quotasPage.cycleLedgerByAccount,
+						[accountKey]: { ...prev, ...patch },
+					},
+				},
+			};
+		}),
 
 	setSessionTurnLimit: (sessionKey, limit) =>
 		set((state) => ({
@@ -576,6 +712,23 @@ export const useAppStore = create<AppState>((set) => ({
 				},
 			},
 		})),
+
+	setSessionExportRange: (sessionKey, patch) =>
+		set((state) => {
+			const prev = state.sessionDetail.exportRanges[sessionKey] ?? {
+				mode: "all",
+				bounds: null,
+			};
+			return {
+				sessionDetail: {
+					...state.sessionDetail,
+					exportRanges: {
+						...state.sessionDetail.exportRanges,
+						[sessionKey]: { ...prev, ...patch },
+					},
+				},
+			};
+		}),
 
 	toggleSessionFilter: (key) =>
 		set((state) => ({
@@ -808,12 +961,8 @@ export const useAppStore = create<AppState>((set) => ({
 			projectsPage: { ...DEFAULT_PROJECTS },
 			modelsPage: { ...DEFAULT_MODELS },
 			harnessesPage: { ...DEFAULT_HARNESSES },
-			quotasPage: { ...DEFAULT_QUOTAS },
-			sessionDetail: {
-				turnLimits: {},
-				filters: { ...DEFAULT_SESSION_DETAIL_FILTERS },
-				filtersDirty: false,
-			},
+			quotasPage: createDefaultQuotas(),
+			sessionDetail: createDefaultSessionDetail(),
 			sessionWorkspace: { ...DEFAULT_SESSION_WORKSPACE },
 		}),
 }));

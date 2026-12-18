@@ -56,6 +56,7 @@ import {
 } from "~/lib/date-locale";
 import { useT } from "~/lib/i18n";
 import { useQuotaValue, useUpdateQuotaConfig } from "~/lib/queries";
+import { type QuotaCycleLedgerState, useAppStore } from "~/lib/store";
 import { QuotaBrandMark } from "./quota-brand-mark";
 import {
 	buildPoolModelCapacityRows,
@@ -668,13 +669,32 @@ function PoolModelCapacityTable({
 
 export function ModelBreakdownSection({
 	breakdown,
+	poolScope,
 	defaultOpen = false,
 }: {
 	breakdown: PoolCapacityBreakdown;
+	poolScope?: string;
 	defaultOpen?: boolean;
 }) {
 	const t = useT();
-	const [isOpen, setIsOpen] = useState(defaultOpen);
+	const storedOpen = useAppStore((state) =>
+		poolScope
+			? state.quotasPage.modelBreakdownOpenByPool[poolScope]
+			: undefined,
+	);
+	const setModelBreakdownOpen = useAppStore(
+		(state) => state.setQuotasModelBreakdownOpen,
+	);
+	const [localOpen, setLocalOpen] = useState(defaultOpen);
+	const isOpen = poolScope ? (storedOpen ?? defaultOpen) : localOpen;
+
+	const toggleOpen = () => {
+		if (poolScope) {
+			setModelBreakdownOpen(poolScope, !isOpen);
+		} else {
+			setLocalOpen((prev) => !prev);
+		}
+	};
 
 	if (breakdown.rows.length === 0 && breakdown.subWindows.length === 0) {
 		return null;
@@ -685,7 +705,7 @@ export function ModelBreakdownSection({
 			<button
 				type="button"
 				aria-expanded={isOpen}
-				onClick={() => setIsOpen((prev) => !prev)}
+				onClick={toggleOpen}
 				className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-hover/40"
 			>
 				<span className="flex items-center gap-2">
@@ -815,10 +835,14 @@ function PoolWeeklyTrendChart({
 	const t = useT();
 	const dateLocale = useDateLocale();
 	const localeCode = dateLocale.code;
-	const [mode, setMode] = useState<WeeklyTrendMode>("normalized");
-	const [selectedCadence, setSelectedCadence] =
-		useState<QuotaWindowCadence | null>(null);
-	const [selectedModels, setSelectedModels] = useState<string[] | null>(null);
+	const poolScope = `${report.providerId}:${report.accountKey}:${poolKey ?? "default"}`;
+	const trendState = useAppStore(
+		(state) => state.quotasPage.trendByPool[poolScope],
+	);
+	const setPoolTrend = useAppStore((state) => state.setQuotasPoolTrend);
+	const mode = trendState?.mode ?? "normalized";
+	const selectedCadence = trendState?.cadence ?? null;
+	const selectedModels = trendState?.models ?? null;
 
 	const chartModel = useMemo(
 		() =>
@@ -838,9 +862,11 @@ function PoolWeeklyTrendChart({
 			selectedModels === null ? chartModel.selectedModelKeys : selectedModels;
 		if (current.includes(model)) {
 			if (current.length <= 1) return;
-			setSelectedModels(current.filter((item) => item !== model));
+			setPoolTrend(poolScope, {
+				models: current.filter((item) => item !== model),
+			});
 		} else {
-			setSelectedModels([...current, model]);
+			setPoolTrend(poolScope, { models: [...current, model] });
 		}
 	}
 
@@ -862,7 +888,9 @@ function PoolWeeklyTrendChart({
 							value={chartModel.effectiveCadence}
 							onValueChange={(value) => {
 								if (value) {
-									setSelectedCadence(value as QuotaWindowCadence);
+									setPoolTrend(poolScope, {
+										cadence: value as QuotaWindowCadence,
+									});
 								}
 							}}
 							size="sm"
@@ -883,7 +911,7 @@ function PoolWeeklyTrendChart({
 						value={chartModel.effectiveMode}
 						onValueChange={(value) => {
 							if (value === "normalized" || value === "model") {
-								setMode(value);
+								setPoolTrend(poolScope, { mode: value });
 							}
 						}}
 						size="sm"
@@ -1229,25 +1257,23 @@ export function CycleLedgerSection({
 	const dateLocale = useDateLocale();
 	const localeCode = dateLocale.code;
 
-	const [isLedgerOpen, setIsLedgerOpen] = useState(defaultOpen);
-	const [poolFilter, setPoolFilter] = useState<string>("all");
-	const [cadenceFilter, setCadenceFilter] = useState<string>("all");
-	const [modelFilter, setModelFilter] = useState<string>("all");
-	const [offset, setOffset] = useState<number>(0);
-	const [expandedKey, setExpandedKey] = useState<string | null>(null);
-
 	const activeAccountKey = report.accountKey;
 	const accountScope = `${report.providerId}:${activeAccountKey}`;
-	const [prevAccountScope, setPrevAccountScope] = useState(accountScope);
-	if (prevAccountScope !== accountScope) {
-		setPrevAccountScope(accountScope);
-		setIsLedgerOpen(defaultOpen);
-		setPoolFilter("all");
-		setCadenceFilter("all");
-		setModelFilter("all");
-		setOffset(0);
-		setExpandedKey(null);
-	}
+	const storedLedger = useAppStore(
+		(state) => state.quotasPage.cycleLedgerByAccount[accountScope],
+	);
+	const setCycleLedger = useAppStore((state) => state.setQuotasCycleLedger);
+
+	const isLedgerOpen = storedLedger?.isOpen ?? defaultOpen;
+	const poolFilter = storedLedger?.poolFilter ?? "all";
+	const cadenceFilter = storedLedger?.cadenceFilter ?? "all";
+	const modelFilter = storedLedger?.modelFilter ?? "all";
+	const offset = storedLedger?.offset ?? 0;
+	const expandedKey = storedLedger?.expandedKey ?? null;
+
+	const updateLedger = (patch: Partial<QuotaCycleLedgerState>) => {
+		setCycleLedger(accountScope, patch);
+	};
 
 	const availableModels = useMemo(() => {
 		const seen = new Map<string, number>();
@@ -1316,7 +1342,7 @@ export function CycleLedgerSection({
 				<button
 					type="button"
 					aria-expanded={isLedgerOpen}
-					onClick={() => setIsLedgerOpen((prev) => !prev)}
+					onClick={() => updateLedger({ isOpen: !isLedgerOpen })}
 					className="flex items-center gap-2 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-hover/40"
 				>
 					<span className="text-muted-foreground">
@@ -1341,9 +1367,11 @@ export function CycleLedgerSection({
 							<Select
 								value={poolFilter}
 								onValueChange={(value) => {
-									setPoolFilter(value);
-									setOffset(0);
-									setExpandedKey(null);
+									updateLedger({
+										poolFilter: value,
+										offset: 0,
+										expandedKey: null,
+									});
 								}}
 							>
 								<SelectTrigger size="sm" className="h-7 text-[11.5px]">
@@ -1367,9 +1395,11 @@ export function CycleLedgerSection({
 							value={cadenceFilter}
 							onValueChange={(value) => {
 								if (value) {
-									setCadenceFilter(value);
-									setOffset(0);
-									setExpandedKey(null);
+									updateLedger({
+										cadenceFilter: value,
+										offset: 0,
+										expandedKey: null,
+									});
 								}
 							}}
 							size="sm"
@@ -1392,9 +1422,11 @@ export function CycleLedgerSection({
 							<Select
 								value={modelFilter}
 								onValueChange={(value) => {
-									setModelFilter(value);
-									setOffset(0);
-									setExpandedKey(null);
+									updateLedger({
+										modelFilter: value,
+										offset: 0,
+										expandedKey: null,
+									});
 								}}
 							>
 								<SelectTrigger size="sm" className="h-7 max-w-48 text-[11.5px]">
@@ -1462,7 +1494,9 @@ export function CycleLedgerSection({
 											<Fragment key={rowKey}>
 												<tr
 													onClick={() =>
-														setExpandedKey(isExpanded ? null : rowKey)
+														updateLedger({
+															expandedKey: isExpanded ? null : rowKey,
+														})
 													}
 													className={cn(
 														"cursor-pointer transition-colors hover:bg-hover/35",
@@ -1475,7 +1509,9 @@ export function CycleLedgerSection({
 															aria-expanded={isExpanded}
 															onClick={(e) => {
 																e.stopPropagation();
-																setExpandedKey(isExpanded ? null : rowKey);
+																updateLedger({
+																	expandedKey: isExpanded ? null : rowKey,
+																});
 															}}
 															className="flex items-start gap-2 text-left"
 														>
@@ -1593,8 +1629,10 @@ export function CycleLedgerSection({
 										size="xs"
 										disabled={offset <= 0}
 										onClick={() => {
-											setOffset(Math.max(0, offset - CYCLE_PAGE_SIZE));
-											setExpandedKey(null);
+											updateLedger({
+												offset: Math.max(0, offset - CYCLE_PAGE_SIZE),
+												expandedKey: null,
+											});
 										}}
 									>
 										{t("quotas.value.prevPage")}
@@ -1605,8 +1643,10 @@ export function CycleLedgerSection({
 										size="xs"
 										disabled={offset + cycles.length >= total}
 										onClick={() => {
-											setOffset(offset + CYCLE_PAGE_SIZE);
-											setExpandedKey(null);
+											updateLedger({
+												offset: offset + CYCLE_PAGE_SIZE,
+												expandedKey: null,
+											});
 										}}
 									>
 										{t("quotas.value.nextPage")}
@@ -1628,9 +1668,11 @@ export function ProviderValueDetail({
 }) {
 	const t = useT();
 	const pools = useMemo(() => resolveProviderPools(report), [report]);
-	const [selectedPoolKey, setSelectedPoolKey] = useState<string | null>(
-		() => pools[0]?.poolKey ?? null,
+	const accountScope = `${report.providerId}:${report.accountKey}`;
+	const selectedPoolKey = useAppStore(
+		(state) => state.quotasPage.selectedPoolByAccount[accountScope] ?? null,
 	);
+	const setSelectedPool = useAppStore((state) => state.setQuotasSelectedPool);
 
 	const activePool = useMemo(() => {
 		if (pools.length === 0) return null;
@@ -1678,7 +1720,7 @@ export function ProviderValueDetail({
 			{pools.length > 1 && activePool ? (
 				<Tabs
 					value={activePool.poolKey}
-					onValueChange={(value) => setSelectedPoolKey(value)}
+					onValueChange={(value) => setSelectedPool(accountScope, value)}
 				>
 					<TabsList>
 						{pools.map((pool) => (
@@ -1701,6 +1743,7 @@ export function ProviderValueDetail({
 						/>
 						<ModelBreakdownSection
 							key={`models:${activePool.poolKey}`}
+							poolScope={`${accountScope}:${activePool.poolKey}`}
 							breakdown={activeBreakdown}
 						/>
 					</>
@@ -1732,8 +1775,12 @@ export function ProviderValueDetail({
 
 export function QuotaValueSection() {
 	const t = useT();
-	const [periodDays, setPeriodDays] = useState<number>(30);
-	const [selectedKey, setSelectedKey] = useState<string | null>(null);
+	const periodDays = useAppStore((state) => state.quotasPage.valuePeriodDays);
+	const setPeriodDays = useAppStore((state) => state.setQuotasValuePeriodDays);
+	const selectedKey = useAppStore((state) => state.quotasPage.selectedValueKey);
+	const setSelectedKey = useAppStore(
+		(state) => state.setQuotasSelectedValueKey,
+	);
 
 	const query = useQuotaValue({ periodDays, historyDays: 90 });
 	const providers = query.data?.providers ?? [];
@@ -1755,7 +1802,7 @@ export function QuotaValueSection() {
 		if (selectedKey !== key) {
 			setSelectedKey(key);
 		}
-	}, [activeReport, selectedKey]);
+	}, [activeReport, selectedKey, setSelectedKey]);
 
 	if (query.isLoading && !query.data) {
 		return (

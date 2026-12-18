@@ -52,7 +52,8 @@ export function QuotasPage() {
 	const rawFilter = useAppStore((state) => state.quotasPage.filter);
 	const filter = normalizeQuotaFilterTab(rawFilter);
 	const setFilter = useAppStore((state) => state.setQuotasFilter);
-	const [query, setQuery] = useState("");
+	const query = useAppStore((state) => state.quotasPage.query);
+	const setQuery = useAppStore((state) => state.setQuotasQuery);
 	const [configOpen, setConfigOpen] = useState(false);
 	const [configTab, setConfigTab] = useState<QuotaConfigTab>("providers");
 	const [focusProviderId, setFocusProviderId] =

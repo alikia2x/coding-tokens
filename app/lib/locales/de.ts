@@ -404,6 +404,8 @@ export const de: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "Zeitstempel einschließen",
 	"sessions.exportIncludeTokenStats": "Token-Statistiken einschließen",
 	"sessions.exportIncludeSubagents": "Subagenten einschließen",
+	"sessions.exportScopeSubagentsToRange": "Nur Subagenten im Bereich",
+	"sessions.exportSubagentsInRange": "{{matched}} / {{total}} im Bereich",
 	"sessions.exportFilesWithSubagents":
 		"{{formatted}} Dateien exportiert, einschließlich {{subagents}}",
 	"sessions.exportFilesWithSubagents_one":

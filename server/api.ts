@@ -383,6 +383,9 @@ function validateSettingsPatch(
 			case "singleExportIncludeSubagents":
 				patch.singleExportIncludeSubagents = assertBoolean(value, key);
 				break;
+			case "singleExportScopeSubagentsToRange":
+				patch.singleExportScopeSubagentsToRange = assertBoolean(value, key);
+				break;
 			case "liveTrackingEnabled":
 				patch.liveTrackingEnabled = assertBoolean(value, key);
 				break;
@@ -1551,6 +1554,10 @@ export async function handleApi(
 					? body.includeTokenStats
 					: false;
 			const includeSubagents = body.includeSubagents === true;
+			const scopeSubagentsToRange =
+				body.scopeSubagentsToRange === undefined
+					? true
+					: assertBoolean(body.scopeSubagentsToRange, "scopeSubagentsToRange");
 			const turnStart = validateTurnBound(body.turnStart, "turnStart");
 			const turnEnd = validateTurnBound(body.turnEnd, "turnEnd");
 			if (
@@ -1571,6 +1578,7 @@ export async function handleApi(
 						includeTimestamps,
 						includeTokenStats,
 						includeSubagents,
+						scopeSubagentsToRange,
 						turnStart,
 						turnEnd,
 					},
@@ -1606,6 +1614,7 @@ export async function handleApi(
 					includeTimestamps,
 					includeTokenStats,
 					includeSubagents,
+					scopeSubagentsToRange,
 					turnStart,
 					turnEnd,
 				},

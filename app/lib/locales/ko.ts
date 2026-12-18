@@ -398,6 +398,8 @@ export const ko: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "타임스탬프 포함",
 	"sessions.exportIncludeTokenStats": "토큰 통계 포함",
 	"sessions.exportIncludeSubagents": "서브에이전트 포함",
+	"sessions.exportScopeSubagentsToRange": "선택한 범위 내 서브에이전트만",
+	"sessions.exportSubagentsInRange": "범위 내 {{matched}} / {{total}}개",
 	"sessions.exportFilesWithSubagents":
 		"{{subagents}} 포함 {{formatted}}개 파일을 내보냈습니다",
 	"sessions.exportFilesWithSubagents_one":

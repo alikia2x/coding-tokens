@@ -399,6 +399,8 @@ export const ja: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "タイムスタンプを含める",
 	"sessions.exportIncludeTokenStats": "トークン統計を含める",
 	"sessions.exportIncludeSubagents": "サブエージェントを含める",
+	"sessions.exportScopeSubagentsToRange": "選択範囲内のサブエージェントのみ",
+	"sessions.exportSubagentsInRange": "範囲内 {{matched}} / {{total}} 件",
 	"sessions.exportFilesWithSubagents":
 		"{{subagents}}を含めて {{formatted}} 件のファイルをエクスポートしました",
 	"sessions.exportFilesWithSubagents_one":

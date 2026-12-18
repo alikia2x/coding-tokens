@@ -88,6 +88,8 @@ Output Options:
   --no-token-stats       Omit token usage stats
   --include-subagents    Export descendant subagent sessions into subagents/ (default: off)
   --no-subagents         Omit descendant subagent sessions
+  --scope-subagents      Filter exported subagents to the selected --turns window (default: on)
+  --no-scope-subagents   Include all descendant subagents regardless of --turns window
   -f, --format <fmt>     Command output format: text or json (default: text)
   --fresh                Re-sync local index before exporting
   --db <path>            Override local SQLite database path
@@ -356,6 +358,8 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				"no-token-stats": { type: "boolean" },
 				"include-subagents": { type: "boolean" },
 				"no-subagents": { type: "boolean" },
+				"scope-subagents": { type: "boolean" },
+				"no-scope-subagents": { type: "boolean" },
 				format: { type: "string", short: "f" },
 				fresh: { type: "boolean" },
 				db: { type: "string" },
@@ -442,6 +446,14 @@ export async function runExportCommand(args: string[]): Promise<void> {
 	const includeSubagents = values["no-subagents"]
 		? false
 		: Boolean(values["include-subagents"]);
+	if (values["scope-subagents"] && values["no-scope-subagents"]) {
+		throw new CliUsageError(
+			"--scope-subagents cannot be combined with --no-scope-subagents",
+		);
+	}
+	const scopeSubagentsToRange = values["no-scope-subagents"]
+		? false
+		: ((values["scope-subagents"] as boolean | undefined) ?? true);
 	const noColor = Boolean(values["no-color"]);
 	const quiet = Boolean(values.quiet);
 	const style = createStyle({ noColor });
@@ -639,7 +651,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 								.slice(0, 80),
 						};
 					} else {
-						if (turns && item.parentRootKey !== null) {
+						if (turns && scopeSubagentsToRange && item.parentRootKey !== null) {
 							const subWindow = sessionTimestampWindow(
 								session,
 								records,

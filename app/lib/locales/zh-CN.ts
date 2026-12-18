@@ -396,6 +396,8 @@ export const zhCN: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "包含时间戳",
 	"sessions.exportIncludeTokenStats": "包含 Token 统计",
 	"sessions.exportIncludeSubagents": "包含子代理",
+	"sessions.exportScopeSubagentsToRange": "仅导出所选范围内的子代理",
+	"sessions.exportSubagentsInRange": "范围内 {{matched}} / {{total}} 个",
 	"sessions.exportFilesWithSubagents":
 		"已导出 {{formatted}} 个文件，包含 {{subagents}}",
 	"sessions.exportFilesWithSubagents_one":

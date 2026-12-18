@@ -820,6 +820,7 @@ export interface SessionExportOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeSubagents?: boolean;
+	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
 	turnEnd?: number;
 }
@@ -1477,6 +1478,7 @@ export interface AppSettings {
 	singleExportIncludeTimestamps: boolean;
 	singleExportIncludeTokenStats: boolean;
 	singleExportIncludeSubagents?: boolean;
+	singleExportScopeSubagentsToRange?: boolean;
 	liveTrackingEnabled?: boolean;
 	autoUpdateMode?: AutoUpdateMode;
 	syncConcurrency?: number | "auto";
@@ -1535,6 +1537,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	singleExportIncludeTimestamps: true,
 	singleExportIncludeTokenStats: false,
 	singleExportIncludeSubagents: false,
+	singleExportScopeSubagentsToRange: true,
 	liveTrackingEnabled: true,
 	autoUpdateMode: "auto",
 	syncConcurrency: "auto",

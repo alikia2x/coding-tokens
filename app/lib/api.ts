@@ -197,6 +197,7 @@ export interface SingleSessionExportRequestOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeSubagents?: boolean;
+	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
 	turnEnd?: number;
 }
@@ -218,6 +219,9 @@ function buildSingleSessionExportBody(
 			: {}),
 		...(options?.includeSubagents !== undefined
 			? { includeSubagents: options.includeSubagents }
+			: {}),
+		...(options?.scopeSubagentsToRange !== undefined
+			? { scopeSubagentsToRange: options.scopeSubagentsToRange }
 			: {}),
 		...(options?.turnStart !== undefined
 			? { turnStart: options.turnStart }

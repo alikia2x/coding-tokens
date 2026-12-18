@@ -35,6 +35,7 @@ import { SessionUsagePopover } from "~/components/session-usage-panel";
 import { DisplayPreferencesPopover } from "~/components/sessions/display-preferences";
 import { InspectorSidebar } from "~/components/sessions/inspector-sidebar";
 import {
+	type ExportSubagentWindow,
 	type ExportTurnOption,
 	SessionExportPopover,
 	type SingleExportOptions,
@@ -682,13 +683,37 @@ export function SessionDetailPage() {
 				turnItems,
 				t("session.turnNumber", { index: turnNumber }),
 			);
+			let minTs = Infinity;
+			let maxTs = -Infinity;
+			const consider = (ts: number | null | undefined) => {
+				if (ts !== null && ts !== undefined && Number.isFinite(ts)) {
+					if (ts < minTs) minTs = ts;
+					if (ts > maxTs) maxTs = ts;
+				}
+			};
+			consider(turn.startedAt);
+			consider(turn.endedAt);
+			for (const item of turnItems) {
+				consider(item.timestamp);
+			}
 			return {
 				turnNumber,
 				startedAt: preview.startedAt,
+				startMs: minTs <= maxTs ? minTs : preview.startedAt,
+				endMs: minTs <= maxTs ? maxTs : preview.startedAt,
 				promptText: preview.promptText,
 			};
 		});
 	}, [data, t]);
+
+	const exportSubagents = useMemo<ExportSubagentWindow[]>(
+		() =>
+			childSessions.map((child) => ({
+				startedAt: child.startedAt,
+				endedAt: child.lastActivityAt ?? child.startedAt,
+			})),
+		[childSessions],
+	);
 
 	const currentExportTurn =
 		exportTurnOptions.length > 0 && activeTurnIndex >= 0
@@ -1050,6 +1075,9 @@ export function SessionDetailPage() {
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
 				includeSubagents: options.includeSubagents,
+				...(options.scopeSubagentsToRange !== undefined
+					? { scopeSubagentsToRange: options.scopeSubagentsToRange }
+					: {}),
 				...(options.turnStart !== undefined
 					? { turnStart: options.turnStart }
 					: {}),
@@ -1194,10 +1222,12 @@ export function SessionDetailPage() {
 			) : null}
 			<SessionExportPopover
 				key={detailKey}
+				sessionKey={detailKey}
 				defaultDetailLevel={settings.defaultDetailLevel}
 				exporting={exporting}
 				iconOnly
 				subagentCount={childSessions.length}
+				subagents={exportSubagents}
 				turnOptions={exportTurnOptions}
 				currentTurn={currentExportTurn}
 				onExport={exportMarkdown}

@@ -1000,6 +1000,21 @@ describe("CLI Integration Suite (Feature 1)", () => {
 			const helpRes = await execCli(["export", "--help"]);
 			expect(helpRes.exitCode).toBe(0);
 			expect(helpRes.stdout).toContain("--turns <spec>");
+			expect(helpRes.stdout).toContain("--scope-subagents");
+			expect(helpRes.stdout).toContain("--no-scope-subagents");
+			for (const forbidden of ["·", ";", "；", "|", "•"]) {
+				expect(helpRes.stdout).not.toContain(forbidden);
+			}
+
+			const conflictScopeRes = await execCli([
+				"export",
+				"--scope-subagents",
+				"--no-scope-subagents",
+			]);
+			expect(conflictScopeRes.exitCode).toBe(2);
+			expect(conflictScopeRes.stderr).toContain(
+				"--scope-subagents cannot be combined with --no-scope-subagents",
+			);
 
 			// Missing --session fails with usage error
 			const noSessionRes = await execCli(["export", "--turns", "1-2"]);
@@ -1110,6 +1125,73 @@ describe("CLI Integration Suite (Feature 1)", () => {
 				f.endsWith(".md"),
 			);
 			expect(singleFiles[0]).toContain("-turns-2-2.md");
+
+			// Explicit --scope-subagents keeps turn-scoping active (excludes turn 2 subagent on 3-)
+			const explicitScopedDir = path.join(suiteTmp, "exports-turns-3-scoped");
+			const explicitScopedRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-turns",
+				"--turns",
+				"3-",
+				"--include-subagents",
+				"--scope-subagents",
+				"--out",
+				explicitScopedDir,
+				"--format",
+				"json",
+			]);
+			expect(explicitScopedRes.exitCode).toBe(0);
+			const explicitScopedJson = JSON.parse(explicitScopedRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(explicitScopedJson.filesWritten).toBe(1);
+			expect(explicitScopedJson.subagentCount).toBe(0);
+
+			// --no-scope-subagents includes turn 2 subagent even when parent is sliced to 3-
+			const unscopedDir = path.join(suiteTmp, "exports-turns-3-unscoped");
+			const unscopedRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-turns",
+				"--turns",
+				"3-",
+				"--include-subagents",
+				"--no-scope-subagents",
+				"--out",
+				unscopedDir,
+				"--format",
+				"json",
+			]);
+			expect(unscopedRes.exitCode).toBe(0);
+			const unscopedJson = JSON.parse(unscopedRes.stdout) as {
+				filesWritten: number;
+				subagentCount: number;
+			};
+			expect(unscopedJson.filesWritten).toBe(2);
+			expect(unscopedJson.subagentCount).toBe(1);
+			const unscopedParentFiles = readdirSync(unscopedDir).filter((f) =>
+				f.endsWith(".md"),
+			);
+			expect(unscopedParentFiles[0]).toContain("-turns-3-3.md");
+			const unscopedParentMd = readFileSync(
+				path.join(unscopedDir, unscopedParentFiles[0] as string),
+				"utf8",
+			);
+			expect(unscopedParentMd).toContain("Turns: 3-3 / 3");
+			expect(unscopedParentMd).toContain("CLI turn 3 answer.");
+			expect(unscopedParentMd).not.toContain("CLI turn 2 answer.");
+			const unscopedSubDir = path.join(unscopedDir, "subagents");
+			const unscopedSubFiles = readdirSync(unscopedSubDir).filter((f) =>
+				f.endsWith(".md"),
+			);
+			expect(unscopedSubFiles.length).toBe(1);
+			const unscopedSubMd = readFileSync(
+				path.join(unscopedSubDir, unscopedSubFiles[0] as string),
+				"utf8",
+			);
+			expect(unscopedSubMd).toContain("Subagent turn 2 answer.");
 		});
 
 		test("CLI-T3-10: help query documents boolean syntax and field qualifiers", async () => {
