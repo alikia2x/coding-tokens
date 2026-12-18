@@ -20,6 +20,7 @@ export interface ExportWorkerRequest {
 	detail: SessionDetailLevel;
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
+	includeReasoning?: boolean;
 	organization: BatchExportOrganization;
 	pathTemplate?: string;
 }
@@ -320,6 +321,7 @@ export function renderExportSessionItem(
 		detail: SessionDetailLevel;
 		includeTimestamps: boolean;
 		includeTokenStats: boolean;
+		includeReasoning?: boolean;
 		organization: BatchExportOrganization;
 		pathTemplate?: string;
 	},
@@ -338,6 +340,7 @@ export function renderExportSessionItem(
 		detail: options.detail,
 		includeTimestamps: options.includeTimestamps,
 		includeTokenStats: options.includeTokenStats,
+		includeReasoning: options.includeReasoning,
 	});
 	if (!markdown) {
 		return { rawRelative: "", content: null, currentTitle };

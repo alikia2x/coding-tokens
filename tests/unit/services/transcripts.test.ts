@@ -14,6 +14,7 @@ import {
 	extractHarnessSearchTexts,
 	extractSearchText,
 	filterTranscriptSessions,
+	selectItemsForDetail,
 	type TranscriptItem,
 	type TranscriptSession,
 } from "../../../src/transcripts";
@@ -907,5 +908,174 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 				turnEnd: 4,
 			}),
 		).toBeNull();
+	});
+
+	test("selectItemsForDetail and renderSessionMarkdown handle standalone includeReasoning across all detail levels", () => {
+		const sessionWithReasoning: TranscriptSession = {
+			harness: "codex",
+			sessionId: "sess-reasoning-toggle",
+			cwd: "/workspace/demo",
+			startedAt: 1700000000000,
+			title: "Reasoning Toggle",
+			items: [
+				{
+					id: "sys-0",
+					order: 0,
+					turnId: "t1",
+					role: "system",
+					kind: "other",
+					phase: "unknown",
+					text: "System note",
+					timestamp: null,
+				},
+				{
+					id: "u-1",
+					order: 1,
+					turnId: "t1",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "Solve this problem",
+					timestamp: null,
+				},
+				{
+					id: "r-empty",
+					order: 2,
+					turnId: "t1",
+					role: "assistant",
+					kind: "reasoning",
+					phase: "intermediate",
+					text: "   ",
+					timestamp: null,
+				},
+				{
+					id: "r-1",
+					order: 3,
+					turnId: "t1",
+					role: "assistant",
+					kind: "reasoning",
+					phase: "intermediate",
+					text: "First internal thought",
+					timestamp: null,
+				},
+				{
+					id: "a-mid",
+					order: 4,
+					turnId: "t1",
+					role: "assistant",
+					kind: "message",
+					phase: "intermediate",
+					text: "Checking details",
+					timestamp: null,
+				},
+				{
+					id: "tc-1",
+					order: 5,
+					turnId: "t1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "exec",
+					input: { command: "echo hi" },
+					toolCallId: "c1",
+					category: "command",
+					timestamp: null,
+				},
+				{
+					id: "tr-1",
+					order: 6,
+					turnId: "t1",
+					role: "tool",
+					kind: "tool_result",
+					phase: "intermediate",
+					name: "exec",
+					output: "hi",
+					toolCallId: "c1",
+					timestamp: null,
+				},
+				{
+					id: "a-final",
+					order: 7,
+					turnId: "t1",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "Final answer",
+					timestamp: null,
+				},
+			],
+		};
+
+		const allLevels = [
+			"user_only",
+			"chat_compact",
+			"chat",
+			"chat_tools",
+			"agent",
+			"agent_full",
+		] as const;
+
+		// undefined preserves existing detail-level defaults
+		for (const level of allLevels) {
+			const ids = selectItemsForDetail(sessionWithReasoning, level).map(
+				(item) => item.id,
+			);
+			const expectReasoning = level === "agent" || level === "agent_full";
+			expect(ids.includes("r-1")).toBe(expectReasoning);
+			expect(ids.includes("r-empty")).toBe(false);
+		}
+
+		// includeReasoning: true includes non-empty reasoning across EVERY detail level in order
+		for (const level of allLevels) {
+			const selected = selectItemsForDetail(sessionWithReasoning, level, {
+				includeReasoning: true,
+			});
+			expect(selected.some((item) => item.id === "r-1")).toBe(true);
+			expect(selected.some((item) => item.id === "r-empty")).toBe(false);
+			const orders = selected.map((item) => item.order);
+			expect(orders).toEqual([...orders].sort((a, b) => a - b));
+		}
+
+		// includeReasoning: false excludes reasoning across EVERY detail level
+		for (const level of allLevels) {
+			const selected = selectItemsForDetail(sessionWithReasoning, level, {
+				includeReasoning: false,
+			});
+			expect(selected.some((item) => item.kind === "reasoning")).toBe(false);
+		}
+
+		// Markdown rendering respects includeReasoning override
+		const chatWithReasoning = renderSessionMarkdown(sessionWithReasoning, {
+			detail: "chat",
+			includeReasoning: true,
+		});
+		expect(chatWithReasoning).toContain(
+			"[REASONING]:\n> First internal thought",
+		);
+		expect(chatWithReasoning).not.toContain("[TOOL exec]");
+
+		const userOnlyWithReasoning = renderSessionMarkdown(sessionWithReasoning, {
+			detail: "user_only",
+			includeReasoning: true,
+		});
+		expect(userOnlyWithReasoning).toContain("[USER]: Solve this problem");
+		expect(userOnlyWithReasoning).toContain(
+			"[REASONING]:\n> First internal thought",
+		);
+		expect(userOnlyWithReasoning).not.toContain("Final answer");
+
+		const agentWithoutReasoning = renderSessionMarkdown(sessionWithReasoning, {
+			detail: "agent",
+			includeReasoning: false,
+		});
+		expect(agentWithoutReasoning).not.toContain("[REASONING]");
+		expect(agentWithoutReasoning).toContain("[TOOL exec]");
+
+		const fullWithoutReasoning = renderSessionMarkdown(sessionWithReasoning, {
+			detail: "agent_full",
+			includeReasoning: false,
+		});
+		expect(fullWithoutReasoning).not.toContain("[REASONING]");
+		expect(fullWithoutReasoning).toContain("[SYSTEM]: System note");
 	});
 });

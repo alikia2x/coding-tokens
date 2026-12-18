@@ -74,6 +74,9 @@ export function BatchExportDialog({
 	const [includeTokenStats, setIncludeTokenStats] = useState(
 		settings.batchExportIncludeTokenStats,
 	);
+	const [includeReasoning, setIncludeReasoning] = useState(
+		settings.batchExportIncludeReasoning ?? false,
+	);
 	const [includeSubagents, setIncludeSubagents] = useState(
 		settings.batchExportIncludeSubagents ?? false,
 	);
@@ -110,6 +113,7 @@ export function BatchExportDialog({
 			setLevel(settings.batchExportDetailLevel ?? defaultDetailLevel);
 			setIncludeTimestamps(settings.batchExportIncludeTimestamps);
 			setIncludeTokenStats(settings.batchExportIncludeTokenStats);
+			setIncludeReasoning(settings.batchExportIncludeReasoning ?? false);
 			setIncludeSubagents(settings.batchExportIncludeSubagents ?? false);
 			setAsZip(settings.batchExportAsZip);
 			setOrganization(settings.batchExportOrganization);
@@ -125,6 +129,7 @@ export function BatchExportDialog({
 		settings.batchExportDetailLevel,
 		settings.batchExportIncludeTimestamps,
 		settings.batchExportIncludeTokenStats,
+		settings.batchExportIncludeReasoning,
 		settings.batchExportIncludeSubagents,
 		settings.batchExportAsZip,
 		settings.batchExportOrganization,
@@ -179,6 +184,7 @@ export function BatchExportDialog({
 				level,
 				includeTimestamps,
 				includeTokenStats,
+				includeReasoning,
 				includeSubagents,
 				directory: chosenDirectory,
 				asZip,
@@ -430,6 +436,24 @@ export function BatchExportDialog({
 									updateSettings({ batchExportIncludeTokenStats: checked });
 								}}
 								aria-label={t("sessions.exportIncludeTokenStats")}
+							/>
+						</div>
+
+						<div className="flex items-center justify-between gap-4">
+							<Label
+								htmlFor="batch-export-reasoning"
+								className="text-[12px] font-normal text-muted-foreground"
+							>
+								{t("sessions.exportIncludeReasoning")}
+							</Label>
+							<Switch
+								id="batch-export-reasoning"
+								checked={includeReasoning}
+								onCheckedChange={(checked) => {
+									setIncludeReasoning(checked);
+									updateSettings({ batchExportIncludeReasoning: checked });
+								}}
+								aria-label={t("sessions.exportIncludeReasoning")}
 							/>
 						</div>
 

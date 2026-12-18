@@ -400,6 +400,7 @@ export const es: Record<TranslationKey, string> = {
 		"Se exportarán {{formatted}} sesiones coincidentes como archivos Markdown.",
 	"sessions.exportIncludeTimestamps": "Incluir marcas de tiempo",
 	"sessions.exportIncludeTokenStats": "Incluir estadísticas de tokens",
+	"sessions.exportIncludeReasoning": "Incluir razonamiento",
 	"sessions.exportIncludeSubagents": "Incluir subagentes",
 	"sessions.exportScopeSubagentsToRange": "Solo subagentes en el rango",
 	"sessions.exportSubagentsInRange": "{{matched}} / {{total}} en el rango",

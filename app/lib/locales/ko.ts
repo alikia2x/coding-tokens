@@ -397,6 +397,7 @@ export const ko: Record<TranslationKey, string> = {
 		"현재 필터링된 세션 {{formatted}}개를 Markdown 파일로 내보냅니다.",
 	"sessions.exportIncludeTimestamps": "타임스탬프 포함",
 	"sessions.exportIncludeTokenStats": "토큰 통계 포함",
+	"sessions.exportIncludeReasoning": "추론 과정 포함",
 	"sessions.exportIncludeSubagents": "서브에이전트 포함",
 	"sessions.exportScopeSubagentsToRange": "선택한 범위 내 서브에이전트만",
 	"sessions.exportSubagentsInRange": "범위 내 {{matched}} / {{total}}개",

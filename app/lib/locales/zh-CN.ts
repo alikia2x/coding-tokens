@@ -395,6 +395,7 @@ export const zhCN: Record<TranslationKey, string> = {
 		"将把当前筛选的 {{formatted}} 条会话导出为 Markdown 文件。",
 	"sessions.exportIncludeTimestamps": "包含时间戳",
 	"sessions.exportIncludeTokenStats": "包含 Token 统计",
+	"sessions.exportIncludeReasoning": "包含思考过程",
 	"sessions.exportIncludeSubagents": "包含子代理",
 	"sessions.exportScopeSubagentsToRange": "仅导出所选范围内的子代理",
 	"sessions.exportSubagentsInRange": "范围内 {{matched}} / {{total}} 个",

@@ -401,6 +401,49 @@ describe("CLI Integration Suite (Feature 1)", () => {
 				},
 			],
 		);
+		writeCodexRollout("rollout-2026-03-18T11-00-00-codex-cli-reason.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-18T11:00:00.000Z",
+				payload: {
+					id: "codex-cli-reason",
+					timestamp: "2026-03-18T11:00:00.000Z",
+					cwd: "/workspace/sample-project",
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T11:00:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "CLI reasoning prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T11:00:01.500Z",
+				payload: {
+					type: "reasoning",
+					id: "rs-cli-1",
+					summary: [{ type: "summary_text", text: "CLI internal reasoning" }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T11:00:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "CLI reasoning answer." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-18T11:00:03.000Z",
+				payload: { usage: { input_tokens: 110, output_tokens: 30 } },
+			},
+		]);
 	});
 
 	afterAll(() => {
@@ -1192,6 +1235,135 @@ describe("CLI Integration Suite (Feature 1)", () => {
 				"utf8",
 			);
 			expect(unscopedSubMd).toContain("Subagent turn 2 answer.");
+		});
+
+		test("CLI-T3-16: export --include-reasoning and --no-reasoning override detail defaults", async () => {
+			const helpRes = await execCli(["export", "--help"]);
+			expect(helpRes.exitCode).toBe(0);
+			expect(helpRes.stdout).toContain("--include-reasoning");
+			expect(helpRes.stdout).toContain("--no-reasoning");
+			for (const forbidden of ["·", ";", "；", "|", "•"]) {
+				expect(helpRes.stdout).not.toContain(forbidden);
+			}
+
+			// Mutually exclusive flags exit 2
+			const conflictRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-reason",
+				"--include-reasoning",
+				"--no-reasoning",
+				"--out",
+				path.join(suiteTmp, "exports-reason-conflict"),
+			]);
+			expect(conflictRes.exitCode).toBe(2);
+
+			const readExportedMd = (dir: string): string => {
+				const walk = (root: string): string[] => {
+					const found: string[] = [];
+					for (const entry of readdirSync(root, { withFileTypes: true })) {
+						const full = path.join(root, entry.name);
+						if (entry.isDirectory()) {
+							found.push(...walk(full));
+						} else if (entry.name.endsWith(".md")) {
+							found.push(full);
+						}
+					}
+					return found;
+				};
+				const target = walk(dir).find(
+					(f) =>
+						f.includes("cli-reason") ||
+						readFileSync(f, "utf8").includes("CLI reasoning prompt."),
+				);
+				if (!target) throw new Error(`Missing exported markdown in ${dir}`);
+				return readFileSync(target, "utf8");
+			};
+
+			// Omitted flag preserves --detail default (chat excludes reasoning, agent includes reasoning)
+			const chatDefaultDir = path.join(suiteTmp, "exports-reason-chat-default");
+			const chatDefaultRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-reason",
+				"--detail",
+				"chat",
+				"--out",
+				chatDefaultDir,
+			]);
+			expect(chatDefaultRes.exitCode).toBe(0);
+			expect(readExportedMd(chatDefaultDir)).not.toContain("[REASONING]");
+
+			const agentDefaultDir = path.join(
+				suiteTmp,
+				"exports-reason-agent-default",
+			);
+			const agentDefaultRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-reason",
+				"--detail",
+				"agent",
+				"--out",
+				agentDefaultDir,
+			]);
+			expect(agentDefaultRes.exitCode).toBe(0);
+			expect(readExportedMd(agentDefaultDir)).toContain(
+				"CLI internal reasoning",
+			);
+
+			// Explicit --include-reasoning includes reasoning at chat level
+			const chatOnDir = path.join(suiteTmp, "exports-reason-chat-on");
+			const chatOnRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-reason",
+				"--detail",
+				"chat",
+				"--include-reasoning",
+				"--out",
+				chatOnDir,
+			]);
+			expect(chatOnRes.exitCode).toBe(0);
+			expect(readExportedMd(chatOnDir)).toContain("CLI internal reasoning");
+
+			// Explicit --no-reasoning excludes reasoning at agent level
+			const agentOffDir = path.join(suiteTmp, "exports-reason-agent-off");
+			const agentOffRes = await execCli([
+				"export",
+				"--session",
+				"codex-cli-reason",
+				"--detail",
+				"agent",
+				"--no-reasoning",
+				"--out",
+				agentOffDir,
+			]);
+			expect(agentOffRes.exitCode).toBe(0);
+			expect(readExportedMd(agentOffDir)).not.toContain("[REASONING]");
+
+			// Legacy --export-dir supports --include-reasoning and --no-reasoning
+			const legacyOnDir = path.join(suiteTmp, "exports-reason-legacy-on");
+			const legacyOnRes = await execCli([
+				"--export-dir",
+				legacyOnDir,
+				"--detail",
+				"chat",
+				"--include-reasoning",
+			]);
+			expect(legacyOnRes.exitCode).toBe(0);
+			expect(readExportedMd(legacyOnDir)).toContain("CLI internal reasoning");
+
+			const legacyOffDir = path.join(suiteTmp, "exports-reason-legacy-off");
+			const legacyOffRes = await execCli([
+				"--export-dir",
+				legacyOffDir,
+				"--detail",
+				"agent",
+				"--no-reasoning",
+			]);
+			expect(legacyOffRes.exitCode).toBe(0);
+			expect(readExportedMd(legacyOffDir)).not.toContain("[REASONING]");
 		});
 
 		test("CLI-T3-10: help query documents boolean syntax and field qualifiers", async () => {

@@ -400,6 +400,7 @@ export const fr: Record<TranslationKey, string> = {
 		"{{formatted}} sessions correspondantes seront exportées au format Markdown.",
 	"sessions.exportIncludeTimestamps": "Inclure les horodatages",
 	"sessions.exportIncludeTokenStats": "Inclure les statistiques de jetons",
+	"sessions.exportIncludeReasoning": "Inclure le raisonnement",
 	"sessions.exportIncludeSubagents": "Inclure les sous-agents",
 	"sessions.exportScopeSubagentsToRange":
 		"Sous-agents dans la plage uniquement",

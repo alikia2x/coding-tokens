@@ -396,6 +396,7 @@ export const en = {
 		"{{formatted}} matching sessions will be exported as Markdown files.",
 	"sessions.exportIncludeTimestamps": "Include timestamps",
 	"sessions.exportIncludeTokenStats": "Include token statistics",
+	"sessions.exportIncludeReasoning": "Include reasoning",
 	"sessions.exportIncludeSubagents": "Include subagents",
 	"sessions.exportScopeSubagentsToRange": "Only include subagents in range",
 	"sessions.exportSubagentsInRange": "{{matched}} / {{total}} in range",

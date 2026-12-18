@@ -86,6 +86,8 @@ Output Options:
   --no-timestamps        Omit message timestamps
   --include-token-stats  Include conversation and reply token usage (default: off)
   --no-token-stats       Omit token usage stats
+  --include-reasoning    Include reasoning blocks at any detail level (default: follow --detail)
+  --no-reasoning         Omit reasoning blocks at any detail level
   --include-subagents    Export descendant subagent sessions into subagents/ (default: off)
   --no-subagents         Omit descendant subagent sessions
   --scope-subagents      Filter exported subagents to the selected --turns window (default: on)
@@ -136,6 +138,8 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 			detail: { type: "string" },
 			"include-timestamps": { type: "boolean" },
 			"include-token-stats": { type: "boolean" },
+			"include-reasoning": { type: "boolean" },
+			"no-reasoning": { type: "boolean" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
@@ -151,6 +155,17 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 	}
 	if (values["include-token-stats"] && !values["export-dir"]) {
 		throw new CliUsageError("--include-token-stats requires --export-dir");
+	}
+	if (values["include-reasoning"] && !values["export-dir"]) {
+		throw new CliUsageError("--include-reasoning requires --export-dir");
+	}
+	if (values["no-reasoning"] && !values["export-dir"]) {
+		throw new CliUsageError("--no-reasoning requires --export-dir");
+	}
+	if (values["include-reasoning"] && values["no-reasoning"]) {
+		throw new CliUsageError(
+			"--include-reasoning cannot be combined with --no-reasoning",
+		);
 	}
 
 	const window = resolveTimeWindow({
@@ -171,6 +186,11 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 	);
 	const includeTokenStats = values["include-token-stats"] ?? false;
 	const includeTimestamps = values["include-timestamps"] ?? false;
+	const includeReasoning = values["no-reasoning"]
+		? false
+		: values["include-reasoning"]
+			? true
+			: undefined;
 	const detail: ExportDetail = (details?.[0] as ExportDetail) ?? "chat_compact";
 
 	const transcriptSources: TranscriptReadResult[] = [];
@@ -274,6 +294,7 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 		detail,
 		includeTimestamps,
 		includeTokenStats,
+		includeReasoning,
 	});
 	for (const source of [...transcriptSources, ...usageSources]) {
 		for (const warning of source.warnings) {
@@ -356,6 +377,8 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				"no-timestamps": { type: "boolean" },
 				"include-token-stats": { type: "boolean" },
 				"no-token-stats": { type: "boolean" },
+				"include-reasoning": { type: "boolean" },
+				"no-reasoning": { type: "boolean" },
 				"include-subagents": { type: "boolean" },
 				"no-subagents": { type: "boolean" },
 				"scope-subagents": { type: "boolean" },
@@ -438,6 +461,16 @@ export async function runExportCommand(args: string[]): Promise<void> {
 	const includeTokenStats = values["no-token-stats"]
 		? false
 		: ((values["include-token-stats"] as boolean | undefined) ?? false);
+	if (values["include-reasoning"] && values["no-reasoning"]) {
+		throw new CliUsageError(
+			"--include-reasoning cannot be combined with --no-reasoning",
+		);
+	}
+	const includeReasoning = values["no-reasoning"]
+		? false
+		: values["include-reasoning"]
+			? true
+			: undefined;
 	if (values["include-subagents"] && values["no-subagents"]) {
 		throw new CliUsageError(
 			"--include-subagents cannot be combined with --no-subagents",
@@ -621,6 +654,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 							detail,
 							includeTimestamps,
 							includeTokenStats,
+							includeReasoning,
 							turnStart: turns.start ?? undefined,
 							turnEnd: turns.end ?? undefined,
 						});
@@ -669,6 +703,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 								detail,
 								includeTimestamps,
 								includeTokenStats,
+								includeReasoning,
 								organization,
 								pathTemplate,
 							},

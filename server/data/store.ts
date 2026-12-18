@@ -242,10 +242,20 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 			? (raw.traySelectedProvider as QuotaProviderId)
 			: null;
 
+	const batchExportIncludeReasoning =
+		typeof raw.batchExportIncludeReasoning === "boolean"
+			? raw.batchExportIncludeReasoning
+			: (DEFAULT_SETTINGS.batchExportIncludeReasoning ?? false);
+
 	const batchExportIncludeSubagents =
 		typeof raw.batchExportIncludeSubagents === "boolean"
 			? raw.batchExportIncludeSubagents
 			: (DEFAULT_SETTINGS.batchExportIncludeSubagents ?? false);
+
+	const singleExportIncludeReasoning =
+		typeof raw.singleExportIncludeReasoning === "boolean"
+			? raw.singleExportIncludeReasoning
+			: (DEFAULT_SETTINGS.singleExportIncludeReasoning ?? false);
 
 	const singleExportIncludeSubagents =
 		typeof raw.singleExportIncludeSubagents === "boolean"
@@ -259,7 +269,9 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 
 	return {
 		...merged,
+		batchExportIncludeReasoning,
 		batchExportIncludeSubagents,
+		singleExportIncludeReasoning,
 		singleExportIncludeSubagents,
 		singleExportScopeSubagentsToRange,
 		trayHiddenProviders: Array.isArray(raw.trayHiddenProviders)

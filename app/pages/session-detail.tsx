@@ -1074,6 +1074,7 @@ export function SessionDetailPage() {
 			const exportOptions = {
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
+				includeReasoning: options.includeReasoning,
 				includeSubagents: options.includeSubagents,
 				...(options.scopeSubagentsToRange !== undefined
 					? { scopeSubagentsToRange: options.scopeSubagentsToRange }

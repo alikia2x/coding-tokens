@@ -50,6 +50,7 @@ export interface SingleExportOptions {
 	level: SessionDetailLevel;
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
+	includeReasoning: boolean;
 	includeSubagents: boolean;
 	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
@@ -454,6 +455,9 @@ export function SessionExportPopover({
 	const [includeTokenStats, setIncludeTokenStats] = useState(
 		settings.singleExportIncludeTokenStats,
 	);
+	const [includeReasoning, setIncludeReasoning] = useState(
+		settings.singleExportIncludeReasoning ?? false,
+	);
 	const [includeSubagents, setIncludeSubagents] = useState(
 		settings.singleExportIncludeSubagents ?? false,
 	);
@@ -499,6 +503,7 @@ export function SessionExportPopover({
 		setLevel(settings.singleExportDetailLevel ?? defaultDetailLevel);
 		setIncludeTimestamps(settings.singleExportIncludeTimestamps);
 		setIncludeTokenStats(settings.singleExportIncludeTokenStats);
+		setIncludeReasoning(settings.singleExportIncludeReasoning ?? false);
 		setIncludeSubagents(settings.singleExportIncludeSubagents ?? false);
 		setScopeSubagentsToRange(
 			settings.singleExportScopeSubagentsToRange ?? true,
@@ -509,6 +514,7 @@ export function SessionExportPopover({
 		settings.singleExportDetailLevel,
 		settings.singleExportIncludeTimestamps,
 		settings.singleExportIncludeTokenStats,
+		settings.singleExportIncludeReasoning,
 		settings.singleExportIncludeSubagents,
 		settings.singleExportScopeSubagentsToRange,
 	]);
@@ -883,6 +889,24 @@ export function SessionExportPopover({
 					/>
 				</div>
 
+				<div className="flex items-center justify-between gap-3">
+					<Label
+						htmlFor="single-export-reasoning"
+						className="text-[12px] font-normal text-muted-foreground"
+					>
+						{t("sessions.exportIncludeReasoning")}
+					</Label>
+					<Switch
+						id="single-export-reasoning"
+						checked={includeReasoning}
+						onCheckedChange={(checked) => {
+							setIncludeReasoning(checked);
+							updateSettings({ singleExportIncludeReasoning: checked });
+						}}
+						aria-label={t("sessions.exportIncludeReasoning")}
+					/>
+				</div>
+
 				<div className="space-y-2.5">
 					<div className="flex items-center justify-between gap-3">
 						<Label
@@ -957,6 +981,7 @@ export function SessionExportPopover({
 								level,
 								includeTimestamps,
 								includeTokenStats,
+								includeReasoning,
 								includeSubagents,
 								...(includeSubagents && hasCustomRange
 									? { scopeSubagentsToRange }

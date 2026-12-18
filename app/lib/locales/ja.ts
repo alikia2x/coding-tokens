@@ -398,6 +398,7 @@ export const ja: Record<TranslationKey, string> = {
 		"現在の条件に一致する {{formatted}} 件のセッションを Markdown ファイルとして書き出します。",
 	"sessions.exportIncludeTimestamps": "タイムスタンプを含める",
 	"sessions.exportIncludeTokenStats": "トークン統計を含める",
+	"sessions.exportIncludeReasoning": "思考プロセスを含める",
 	"sessions.exportIncludeSubagents": "サブエージェントを含める",
 	"sessions.exportScopeSubagentsToRange": "選択範囲内のサブエージェントのみ",
 	"sessions.exportSubagentsInRange": "範囲内 {{matched}} / {{total}} 件",

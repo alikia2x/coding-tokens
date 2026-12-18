@@ -130,6 +130,9 @@ const { default: i18n } = await import("~/lib/i18n");
 const { api } = await import("~/lib/api");
 const { LOCALE_RESOURCES } = await import("~/lib/locale-resources");
 const { useAppStore } = await import("~/lib/store");
+const { BatchExportDialog } = await import(
+	"~/components/sessions/batch-export-dialog"
+);
 const {
 	SessionExportPopover,
 	clampTurnRange,
@@ -266,8 +269,17 @@ describe("SessionExportPopover UI & API integration", () => {
 						singleExportDetailLevel: "chat",
 						singleExportIncludeTimestamps: true,
 						singleExportIncludeTokenStats: false,
+						singleExportIncludeReasoning: false,
 						singleExportIncludeSubagents: false,
 						singleExportScopeSubagentsToRange: true,
+						batchExportDetailLevel: "chat",
+						batchExportIncludeTimestamps: true,
+						batchExportIncludeTokenStats: false,
+						batchExportIncludeReasoning: false,
+						batchExportIncludeSubagents: false,
+						batchExportAsZip: false,
+						batchExportOrganization: "flat",
+						batchExportPathTemplate: "{harness}/{year}/{month}/{title}-{id}.md",
 					}),
 					{ status: 200, headers: { "Content-Type": "application/json" } },
 				);
@@ -356,6 +368,7 @@ describe("SessionExportPopover UI & API integration", () => {
 				level: "chat",
 				includeTimestamps: true,
 				includeTokenStats: false,
+				includeReasoning: false,
 				includeSubagents: false,
 			},
 		]);
@@ -569,7 +582,7 @@ describe("SessionExportPopover UI & API integration", () => {
 		});
 	});
 
-	test("api.exportSession and api.downloadSessionMarkdown forward turnStart/turnEnd only when defined", async () => {
+	test("api.exportSession, downloadSessionMarkdown, exportSessionsBatch, and exportSessionsBatchStream forward includeReasoning and turn bounds", async () => {
 		const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
 		const origCreateObjectUrl = URL.createObjectURL;
 		const origRevokeObjectUrl = URL.revokeObjectURL;
@@ -591,6 +604,19 @@ describe("SessionExportPopover UI & API integration", () => {
 					},
 				});
 			}
+			if (url === "/api/sessions/export") {
+				return new Response(
+					JSON.stringify({
+						directory: "/tmp/out",
+						outputPath: "/tmp/out",
+						filename: "out",
+						filesWritten: 1,
+						skippedCount: 0,
+						warnings: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			return new Response(
 				JSON.stringify({
 					path: "/tmp/session.md",
@@ -604,6 +630,7 @@ describe("SessionExportPopover UI & API integration", () => {
 		try {
 			await api.exportSession("claude", "s-1", "chat", "/tmp/out", {
 				includeTimestamps: true,
+				includeReasoning: true,
 				includeSubagents: true,
 				scopeSubagentsToRange: false,
 				turnStart: 5,
@@ -614,10 +641,26 @@ describe("SessionExportPopover UI & API integration", () => {
 			});
 			await api.downloadSessionMarkdown("claude", "s-1", "agent", {
 				includeTokenStats: true,
+				includeReasoning: false,
 				includeSubagents: true,
 				scopeSubagentsToRange: true,
 				turnStart: 2,
 				turnEnd: 9,
+			});
+			await api.exportSessionsBatch({
+				keys: ["claude:s-1"],
+				level: "chat",
+				includeReasoning: true,
+				directory: "/tmp/out",
+			});
+			await api.exportSessionsBatchStream({
+				keys: ["claude:s-1"],
+				level: "chat",
+				includeTimestamps: true,
+				includeTokenStats: false,
+				includeReasoning: true,
+				includeSubagents: false,
+				directory: "/tmp/out",
 			});
 
 			expect(requests[0]?.url).toBe("/api/sessions/claude/s-1/export");
@@ -625,6 +668,7 @@ describe("SessionExportPopover UI & API integration", () => {
 				level: "chat",
 				directory: "/tmp/out",
 				includeTimestamps: true,
+				includeReasoning: true,
 				includeSubagents: true,
 				scopeSubagentsToRange: false,
 				turnStart: 5,
@@ -633,14 +677,34 @@ describe("SessionExportPopover UI & API integration", () => {
 			expect(requests[1]?.body).not.toHaveProperty("turnStart");
 			expect(requests[1]?.body).not.toHaveProperty("turnEnd");
 			expect(requests[1]?.body).not.toHaveProperty("scopeSubagentsToRange");
+			expect(requests[1]?.body).not.toHaveProperty("includeReasoning");
 			expect(requests[2]?.body).toEqual({
 				level: "agent",
 				download: true,
 				includeTokenStats: true,
+				includeReasoning: false,
 				includeSubagents: true,
 				scopeSubagentsToRange: true,
 				turnStart: 2,
 				turnEnd: 9,
+			});
+			expect(requests[3]?.url).toBe("/api/sessions/export");
+			expect(requests[3]?.body).toEqual({
+				keys: ["claude:s-1"],
+				level: "chat",
+				includeReasoning: true,
+				directory: "/tmp/out",
+			});
+			expect(requests[4]?.url).toBe("/api/sessions/export");
+			expect(requests[4]?.body).toMatchObject({
+				keys: ["claude:s-1"],
+				level: "chat",
+				includeTimestamps: true,
+				includeTokenStats: false,
+				includeReasoning: true,
+				includeSubagents: false,
+				directory: "/tmp/out",
+				stream: true,
 			});
 		} finally {
 			URL.createObjectURL = origCreateObjectUrl;
@@ -921,8 +985,196 @@ describe("SessionExportPopover UI & API integration", () => {
 		});
 	});
 
+	test("single-session includeReasoning toggle persists setting and forwards option on export", async () => {
+		const exports: SingleExportOptions[] = [];
+		const settingsPatches: Array<Record<string, unknown>> = [];
+		let settingsState = {
+			defaultDetailLevel: "chat",
+			singleExportDetailLevel: "chat",
+			singleExportIncludeTimestamps: true,
+			singleExportIncludeTokenStats: false,
+			singleExportIncludeReasoning: false,
+			singleExportIncludeSubagents: false,
+			singleExportScopeSubagentsToRange: true,
+		};
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url === "/api/settings") {
+				if (init?.method === "PUT" && init.body) {
+					const patch = JSON.parse(String(init.body)) as Record<
+						string,
+						unknown
+					>;
+					settingsPatches.push(patch);
+					settingsState = { ...settingsState, ...patch };
+				}
+				return new Response(JSON.stringify(settingsState), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		renderPopover({
+			sessionKey: "claude:s-reasoning",
+			turnOptions: makeTurnOptions(2),
+			onExport: (opts) => exports.push(opts),
+		});
+		await sleep(40);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+
+		const reasoningSwitch = document.body.querySelector(
+			"#single-export-reasoning",
+		);
+		expect(reasoningSwitch).not.toBeNull();
+		expect(reasoningSwitch?.getAttribute("aria-checked")).toBe("false");
+
+		click(reasoningSwitch);
+		await sleep(40);
+		expect(settingsPatches).toContainEqual({
+			singleExportIncludeReasoning: true,
+		});
+		expect(reasoningSwitch?.getAttribute("aria-checked")).toBe("true");
+
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(30);
+		expect(exports[0]).toMatchObject({ includeReasoning: true });
+	});
+
+	test("BatchExportDialog includeReasoning toggle persists setting and forwards option to stream API", async () => {
+		const settingsPatches: Array<Record<string, unknown>> = [];
+		const exportRequests: Array<Record<string, unknown>> = [];
+		let settingsState = {
+			defaultDetailLevel: "chat",
+			batchExportDetailLevel: "chat",
+			batchExportIncludeTimestamps: true,
+			batchExportIncludeTokenStats: false,
+			batchExportIncludeReasoning: false,
+			batchExportIncludeSubagents: false,
+			batchExportAsZip: false,
+			batchExportOrganization: "flat",
+			batchExportPathTemplate: "{harness}/{year}/{month}/{title}-{id}.md",
+		};
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url === "/api/settings") {
+				if (init?.method === "PUT" && init.body) {
+					const patch = JSON.parse(String(init.body)) as Record<
+						string,
+						unknown
+					>;
+					settingsPatches.push(patch);
+					settingsState = { ...settingsState, ...patch };
+				}
+				return new Response(JSON.stringify(settingsState), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url === "/api/dialog/directory") {
+				return new Response(
+					JSON.stringify({
+						supported: true,
+						path: "/tmp/batch-out",
+						cancelled: false,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url === "/api/sessions/export") {
+				exportRequests.push(JSON.parse(String(init?.body ?? "{}")));
+				return new Response(
+					JSON.stringify({
+						directory: "/tmp/batch-out",
+						outputPath: "/tmp/batch-out",
+						filename: "batch-out",
+						filesWritten: 1,
+						skippedCount: 0,
+						warnings: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		root.render(
+			React.createElement(
+				I18nextProvider,
+				{ i18n },
+				React.createElement(
+					QueryClientProvider,
+					{ client: queryClient },
+					React.createElement(
+						SettingsProvider,
+						null,
+						React.createElement(BatchExportDialog, {
+							open: true,
+							sessionKeys: ["claude:s-1"],
+							defaultDetailLevel: "chat",
+							onOpenChange: () => {},
+						}),
+					),
+				),
+			),
+		);
+		await sleep(50);
+
+		const reasoningSwitch = document.body.querySelector(
+			"#batch-export-reasoning",
+		);
+		expect(reasoningSwitch).not.toBeNull();
+		expect(reasoningSwitch?.getAttribute("aria-checked")).toBe("false");
+
+		click(reasoningSwitch);
+		await sleep(40);
+		expect(settingsPatches).toContainEqual({
+			batchExportIncludeReasoning: true,
+		});
+		expect(reasoningSwitch?.getAttribute("aria-checked")).toBe("true");
+
+		const startBtn = Array.from(document.body.querySelectorAll("button")).find(
+			(btn) => btn.textContent?.includes("Export"),
+		);
+		click(startBtn);
+		await sleep(60);
+
+		expect(exportRequests.length).toBe(1);
+		expect(exportRequests[0]).toMatchObject({
+			keys: ["claude:s-1"],
+			level: "chat",
+			includeTimestamps: true,
+			includeTokenStats: false,
+			includeReasoning: true,
+			includeSubagents: false,
+			directory: "/tmp/batch-out",
+			stream: true,
+		});
+	});
+
 	test("new export range translations across all 8 locales avoid forbidden separator characters", () => {
 		const newKeys = [
+			"sessions.exportIncludeReasoning",
 			"sessions.exportRange",
 			"sessions.exportRangeCustom",
 			"sessions.exportPresetUpToCurrent",

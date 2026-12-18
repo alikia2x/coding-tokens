@@ -196,6 +196,7 @@ function rangeQuery(range: { from: number | null; until: number | null }) {
 export interface SingleSessionExportRequestOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	includeReasoning?: boolean;
 	includeSubagents?: boolean;
 	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
@@ -216,6 +217,9 @@ function buildSingleSessionExportBody(
 			: {}),
 		...(options?.includeTokenStats !== undefined
 			? { includeTokenStats: options.includeTokenStats }
+			: {}),
+		...(options?.includeReasoning !== undefined
+			? { includeReasoning: options.includeReasoning }
 			: {}),
 		...(options?.includeSubagents !== undefined
 			? { includeSubagents: options.includeSubagents }
@@ -497,6 +501,7 @@ export const api = {
 		level: SessionDetailLevel;
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
+		includeReasoning?: boolean;
 		includeSubagents?: boolean;
 		directory?: string;
 	}): Promise<BatchSessionExportResult> =>
@@ -506,6 +511,7 @@ export const api = {
 		level: SessionDetailLevel;
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
+		includeReasoning?: boolean;
 		includeSubagents?: boolean;
 		directory?: string;
 		asZip?: boolean;
@@ -528,6 +534,7 @@ export const api = {
 				level: options.level,
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
+				includeReasoning: options.includeReasoning,
 				includeSubagents: options.includeSubagents,
 				directory: options.directory,
 				asZip: options.asZip,
@@ -553,6 +560,7 @@ export const api = {
 				level: options.level,
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
+				includeReasoning: options.includeReasoning,
 				includeSubagents: options.includeSubagents,
 				directory: options.directory,
 			});

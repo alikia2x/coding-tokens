@@ -819,6 +819,7 @@ export interface RefreshPayload {
 export interface SessionExportOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	includeReasoning?: boolean;
 	includeSubagents?: boolean;
 	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
@@ -1472,11 +1473,13 @@ export interface AppSettings {
 	batchExportPathTemplate: string;
 	batchExportIncludeTimestamps: boolean;
 	batchExportIncludeTokenStats: boolean;
+	batchExportIncludeReasoning?: boolean;
 	batchExportIncludeSubagents?: boolean;
 	batchExportAsZip: boolean;
 	singleExportDetailLevel?: SessionDetailLevel;
 	singleExportIncludeTimestamps: boolean;
 	singleExportIncludeTokenStats: boolean;
+	singleExportIncludeReasoning?: boolean;
 	singleExportIncludeSubagents?: boolean;
 	singleExportScopeSubagentsToRange?: boolean;
 	liveTrackingEnabled?: boolean;
@@ -1532,10 +1535,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	batchExportPathTemplate: "{harness}/{date}/{title}-{id}.md",
 	batchExportIncludeTimestamps: true,
 	batchExportIncludeTokenStats: false,
+	batchExportIncludeReasoning: false,
 	batchExportIncludeSubagents: false,
 	batchExportAsZip: false,
 	singleExportIncludeTimestamps: true,
 	singleExportIncludeTokenStats: false,
+	singleExportIncludeReasoning: false,
 	singleExportIncludeSubagents: false,
 	singleExportScopeSubagentsToRange: true,
 	liveTrackingEnabled: true,

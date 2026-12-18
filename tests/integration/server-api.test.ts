@@ -517,6 +517,104 @@ describe("Server REST API Integration Suite", () => {
 				},
 			},
 		]);
+		writeCodexRollout("rollout-2026-03-18T10-00-00-codex-reason-parent.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-18T10:00:00.000Z",
+				payload: {
+					id: "codex-reason-parent",
+					timestamp: "2026-03-18T10:00:00.000Z",
+					cwd: "/workspace/sample-project",
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T10:00:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Reasoning parent prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T10:00:01.500Z",
+				payload: {
+					type: "reasoning",
+					id: "rs-parent-1",
+					summary: [{ type: "summary_text", text: "Parent internal thought" }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T10:00:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Reasoning parent reply." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-18T10:00:03.000Z",
+				payload: {
+					usage: { input_tokens: 120, output_tokens: 40 },
+				},
+			},
+		]);
+		writeCodexRollout("rollout-2026-03-18T10-01-00-codex-reason-child.jsonl", [
+			{
+				type: "session_meta",
+				timestamp: "2026-03-18T10:01:00.000Z",
+				payload: {
+					id: "codex-reason-child",
+					timestamp: "2026-03-18T10:01:00.000Z",
+					cwd: "/workspace/sample-project",
+					source: {
+						subagent: {
+							thread_spawn: {
+								parent_thread_id: "codex-reason-parent",
+								agent_role: "explorer",
+							},
+						},
+					},
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T10:01:01.000Z",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [{ type: "text", text: "Reasoning child prompt." }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T10:01:01.500Z",
+				payload: {
+					type: "reasoning",
+					id: "rs-child-1",
+					summary: [{ type: "summary_text", text: "Child internal thought" }],
+				},
+			},
+			{
+				type: "response_item",
+				timestamp: "2026-03-18T10:01:02.000Z",
+				payload: {
+					type: "message",
+					role: "assistant",
+					content: [{ type: "text", text: "Reasoning child reply." }],
+				},
+			},
+			{
+				type: "token_usage_record",
+				timestamp: "2026-03-18T10:01:03.000Z",
+				payload: {
+					usage: { input_tokens: 90, output_tokens: 25 },
+				},
+			},
+		]);
 
 		// Configure store and refresh data
 		store.configure({ dbPath });
@@ -685,31 +783,43 @@ describe("Server REST API Integration Suite", () => {
 			expect(fetched.batchExportIncludeTokenStats).toBe(false);
 			expect(fetched.batchExportAsZip).toBe(true);
 			expect(fetched.batchExportIncludeSubagents).toBe(false);
+			expect(fetched.batchExportIncludeReasoning).toBe(false);
 			expect(fetched.singleExportIncludeSubagents).toBe(false);
+			expect(fetched.singleExportIncludeReasoning).toBe(false);
 			expect(fetched.singleExportScopeSubagentsToRange).toBe(true);
 
 			const subPutRes = await dispatchApi("/api/settings", {
 				method: "PUT",
 				body: {
 					batchExportIncludeSubagents: true,
+					batchExportIncludeReasoning: true,
 					singleExportIncludeSubagents: true,
+					singleExportIncludeReasoning: true,
 					singleExportScopeSubagentsToRange: false,
 				},
 			});
 			expect(subPutRes.status).toBe(200);
 			const subUpdated = await subPutRes.json();
 			expect(subUpdated.batchExportIncludeSubagents).toBe(true);
+			expect(subUpdated.batchExportIncludeReasoning).toBe(true);
 			expect(subUpdated.singleExportIncludeSubagents).toBe(true);
+			expect(subUpdated.singleExportIncludeReasoning).toBe(true);
 			expect(subUpdated.singleExportScopeSubagentsToRange).toBe(false);
 
-			const badScopeRes = await dispatchApi("/api/settings", {
-				method: "PUT",
-				body: { singleExportScopeSubagentsToRange: "false" },
-			});
-			expect(badScopeRes.status).toBe(400);
-			const badScopeErr = (await badScopeRes.json()) as { error: string };
-			for (const forbidden of ["·", ";", "；", "|", "•"]) {
-				expect(badScopeErr.error).not.toContain(forbidden);
+			for (const invalidBody of [
+				{ singleExportScopeSubagentsToRange: "false" },
+				{ singleExportIncludeReasoning: "true" },
+				{ batchExportIncludeReasoning: 1 },
+			]) {
+				const badRes = await dispatchApi("/api/settings", {
+					method: "PUT",
+					body: invalidBody,
+				});
+				expect(badRes.status).toBe(400);
+				const badErr = (await badRes.json()) as { error: string };
+				for (const forbidden of ["·", ";", "；", "|", "•"]) {
+					expect(badErr.error).not.toContain(forbidden);
+				}
 			}
 		});
 
@@ -1256,6 +1366,138 @@ describe("Server REST API Integration Suite", () => {
 				"-turns-2-2.zip",
 			);
 		});
+
+		test("API-T1-19: Single and batch exports apply standalone includeReasoning across parent, subagents, and worker", async () => {
+			// Single export default at chat omits reasoning
+			const singleChatDefault = await dispatchApi(
+				"/api/sessions/codex/codex-reason-parent/export",
+				{
+					method: "POST",
+					body: { level: "chat", download: true },
+				},
+			);
+			expect(singleChatDefault.status).toBe(200);
+			expect(await singleChatDefault.text()).not.toContain("[REASONING]");
+
+			// Single export with includeReasoning=true includes reasoning in parent AND child subagent at chat level
+			const singleDir = path.join(suiteTmp, "reason-single-chat-on");
+			const singleOnRes = await dispatchApi(
+				"/api/sessions/codex/codex-reason-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "chat",
+						includeReasoning: true,
+						includeSubagents: true,
+						directory: singleDir,
+					},
+				},
+			);
+			expect(singleOnRes.status).toBe(200);
+			const singleOnData = (await singleOnRes.json()) as {
+				path: string;
+				subagentCount: number;
+			};
+			expect(singleOnData.subagentCount).toBe(1);
+			const parentOnMd = readFileSync(singleOnData.path, "utf8");
+			expect(parentOnMd).toContain("Parent internal thought");
+			const subDir = path.join(path.dirname(singleOnData.path), "subagents");
+			const subFiles = readdirSync(subDir).filter((f) => f.endsWith(".md"));
+			expect(subFiles.length).toBe(1);
+			const childOnMd = readFileSync(
+				path.join(subDir, subFiles[0] as string),
+				"utf8",
+			);
+			expect(childOnMd).toContain("Child internal thought");
+
+			// Single export with includeReasoning=false removes reasoning at agent level for parent AND child
+			const singleOffDir = path.join(suiteTmp, "reason-single-agent-off");
+			const singleOffRes = await dispatchApi(
+				"/api/sessions/codex/codex-reason-parent/export",
+				{
+					method: "POST",
+					body: {
+						level: "agent",
+						includeReasoning: false,
+						includeSubagents: true,
+						directory: singleOffDir,
+					},
+				},
+			);
+			expect(singleOffRes.status).toBe(200);
+			const singleOffData = (await singleOffRes.json()) as {
+				path: string;
+				subagentCount: number;
+			};
+			expect(singleOffData.subagentCount).toBe(1);
+			expect(readFileSync(singleOffData.path, "utf8")).not.toContain(
+				"[REASONING]",
+			);
+			const subOffDir = path.join(
+				path.dirname(singleOffData.path),
+				"subagents",
+			);
+			const subOffFiles = readdirSync(subOffDir).filter((f) =>
+				f.endsWith(".md"),
+			);
+			expect(
+				readFileSync(path.join(subOffDir, subOffFiles[0] as string), "utf8"),
+			).not.toContain("[REASONING]");
+
+			// Batch export (isolated worker path): chat + includeReasoning=true includes reasoning
+			const batchOnDir = path.join(suiteTmp, "reason-batch-chat-on");
+			const batchOnRes = await dispatchApi("/api/sessions/export", {
+				method: "POST",
+				body: {
+					keys: ["codex:codex-reason-parent"],
+					level: "chat",
+					includeReasoning: true,
+					directory: batchOnDir,
+				},
+			});
+			expect(batchOnRes.status).toBe(200);
+			const batchOnData = (await batchOnRes.json()) as {
+				directory: string;
+				filesWritten: number;
+			};
+			expect(batchOnData.filesWritten).toBe(1);
+			const batchOnFile = readdirSync(batchOnData.directory).find((f) =>
+				f.endsWith(".md"),
+			);
+			expect(
+				readFileSync(
+					path.join(batchOnData.directory, batchOnFile as string),
+					"utf8",
+				),
+			).toContain("Parent internal thought");
+
+			// Batch export (isolated worker path): agent + includeReasoning=false omits reasoning
+			const batchOffDir = path.join(suiteTmp, "reason-batch-agent-off");
+			const batchOffRes = await dispatchApi("/api/sessions/export", {
+				method: "POST",
+				body: {
+					keys: ["codex:codex-reason-parent"],
+					level: "agent",
+					includeReasoning: false,
+					directory: batchOffDir,
+				},
+			});
+			expect(batchOffRes.status).toBe(200);
+			const batchOffData = (await batchOffRes.json()) as {
+				directory: string;
+				filesWritten: number;
+			};
+			expect(batchOffData.filesWritten).toBe(1);
+			const batchOffFile = readdirSync(batchOffData.directory).find((f) =>
+				f.endsWith(".md"),
+			);
+			expect(
+				readFileSync(
+					path.join(batchOffData.directory, batchOffFile as string),
+					"utf8",
+				),
+			).not.toContain("[REASONING]");
+		});
 	});
 
 	// =========================================================================
@@ -1273,6 +1515,9 @@ describe("Server REST API Integration Suite", () => {
 				{ scopeSubagentsToRange: "false" },
 				{ scopeSubagentsToRange: 1 },
 				{ scopeSubagentsToRange: null },
+				{ includeReasoning: "true" },
+				{ includeReasoning: 1 },
+				{ includeReasoning: null },
 			];
 			for (const body of invalidPayloads) {
 				const res = await dispatchApi(
@@ -1290,7 +1535,7 @@ describe("Server REST API Integration Suite", () => {
 				}
 			}
 		});
-		test("API-T2-00: POST /api/sessions/export with empty keys returns 400", async () => {
+		test("API-T2-00: POST /api/sessions/export with empty keys or invalid includeReasoning returns 400", async () => {
 			const res = await dispatchApi("/api/sessions/export", {
 				method: "POST",
 				body: { keys: [], level: "chat" },
@@ -1298,6 +1543,22 @@ describe("Server REST API Integration Suite", () => {
 			expect(res.status).toBe(400);
 			const data = await res.json();
 			expect(data.error).toContain("At least one session key is required");
+
+			for (const invalidReasoning of ["true", 1, null]) {
+				const badRes = await dispatchApi("/api/sessions/export", {
+					method: "POST",
+					body: {
+						keys: ["codex:codex-sess-1"],
+						level: "chat",
+						includeReasoning: invalidReasoning,
+					},
+				});
+				expect(badRes.status).toBe(400);
+				const badData = (await badRes.json()) as { error: string };
+				for (const forbidden of ["·", ";", "；", "|", "•"]) {
+					expect(badData.error).not.toContain(forbidden);
+				}
+			}
 		});
 		test("API-T2-01: Non-existent route returns 404 with error payload", async () => {
 			const res = await dispatchApi("/api/unknown_resource");

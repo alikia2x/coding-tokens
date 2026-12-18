@@ -22,6 +22,7 @@ export interface MarkdownExportOptions {
 	detail: ExportDetail;
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
+	includeReasoning?: boolean;
 }
 
 export interface MarkdownExportResult {
@@ -783,6 +784,7 @@ export interface RenderSessionOptions {
 	detail: ExportDetail;
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
+	includeReasoning?: boolean;
 	turnStart?: number;
 	turnEnd?: number;
 }
@@ -796,6 +798,7 @@ export function renderSessionMarkdown(
 		options.detail,
 		options.includeTimestamps ?? true,
 		options.includeTokenStats ?? false,
+		options.includeReasoning,
 		options.turnStart,
 		options.turnEnd,
 	);
@@ -806,6 +809,7 @@ function renderSession(
 	detail: ExportDetail,
 	includeTimestamps: boolean,
 	includeTokenStats: boolean,
+	includeReasoning?: boolean,
 	turnStart?: number,
 	turnEnd?: number,
 ): string | null {
@@ -815,7 +819,9 @@ function renderSession(
 		: null;
 	const targetSession = filtered ? filtered.session : session;
 
-	const items = selectItemsForDetail(targetSession, detail);
+	const items = selectItemsForDetail(targetSession, detail, {
+		includeReasoning,
+	});
 	if (!items.length) return null;
 	const pairedCallByResult = new Map<TranscriptItem, TranscriptItem>();
 	for (const pair of pairToolItems(targetSession.items)) {
@@ -886,6 +892,7 @@ export function exportSessionsToMarkdown(
 			options.detail,
 			options.includeTimestamps,
 			options.includeTokenStats,
+			options.includeReasoning,
 		);
 		if (!content) continue;
 		const relative = sessionRelativePath(session);

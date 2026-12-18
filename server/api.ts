@@ -359,6 +359,9 @@ function validateSettingsPatch(
 			case "batchExportIncludeTokenStats":
 				patch.batchExportIncludeTokenStats = assertBoolean(value, key);
 				break;
+			case "batchExportIncludeReasoning":
+				patch.batchExportIncludeReasoning = assertBoolean(value, key);
+				break;
 			case "batchExportIncludeSubagents":
 				patch.batchExportIncludeSubagents = assertBoolean(value, key);
 				break;
@@ -379,6 +382,9 @@ function validateSettingsPatch(
 				break;
 			case "singleExportIncludeTokenStats":
 				patch.singleExportIncludeTokenStats = assertBoolean(value, key);
+				break;
+			case "singleExportIncludeReasoning":
+				patch.singleExportIncludeReasoning = assertBoolean(value, key);
 				break;
 			case "singleExportIncludeSubagents":
 				patch.singleExportIncludeSubagents = assertBoolean(value, key);
@@ -1409,6 +1415,10 @@ export async function handleApi(
 				typeof body.includeTokenStats === "boolean"
 					? body.includeTokenStats
 					: false;
+			const includeReasoning =
+				body.includeReasoning === undefined
+					? undefined
+					: assertBoolean(body.includeReasoning, "includeReasoning");
 			const includeSubagents = body.includeSubagents === true;
 			const directory = validateExportDirectory(body.directory);
 			const asZip = body.asZip === true;
@@ -1445,6 +1455,7 @@ export async function handleApi(
 									detail: level,
 									includeTimestamps,
 									includeTokenStats,
+									includeReasoning,
 									includeSubagents,
 									organization,
 									pathTemplate,
@@ -1472,6 +1483,7 @@ export async function handleApi(
 									detail: level,
 									includeTimestamps,
 									includeTokenStats,
+									includeReasoning,
 									includeSubagents,
 									directory,
 									asZip,
@@ -1514,6 +1526,7 @@ export async function handleApi(
 				detail: level,
 				includeTimestamps,
 				includeTokenStats,
+				includeReasoning,
 				includeSubagents,
 				directory,
 				asZip,
@@ -1553,6 +1566,10 @@ export async function handleApi(
 				typeof body.includeTokenStats === "boolean"
 					? body.includeTokenStats
 					: false;
+			const includeReasoning =
+				body.includeReasoning === undefined
+					? undefined
+					: assertBoolean(body.includeReasoning, "includeReasoning");
 			const includeSubagents = body.includeSubagents === true;
 			const scopeSubagentsToRange =
 				body.scopeSubagentsToRange === undefined
@@ -1577,6 +1594,7 @@ export async function handleApi(
 					{
 						includeTimestamps,
 						includeTokenStats,
+						includeReasoning,
 						includeSubagents,
 						scopeSubagentsToRange,
 						turnStart,
@@ -1613,6 +1631,7 @@ export async function handleApi(
 				{
 					includeTimestamps,
 					includeTokenStats,
+					includeReasoning,
 					includeSubagents,
 					scopeSubagentsToRange,
 					turnStart,

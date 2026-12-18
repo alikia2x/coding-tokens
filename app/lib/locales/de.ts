@@ -403,6 +403,7 @@ export const de: Record<TranslationKey, string> = {
 		"{{formatted}} passende Sitzungen werden als Markdown-Dateien exportiert.",
 	"sessions.exportIncludeTimestamps": "Zeitstempel einschließen",
 	"sessions.exportIncludeTokenStats": "Token-Statistiken einschließen",
+	"sessions.exportIncludeReasoning": "Denkschritte einschließen",
 	"sessions.exportIncludeSubagents": "Subagenten einschließen",
 	"sessions.exportScopeSubagentsToRange": "Nur Subagenten im Bereich",
 	"sessions.exportSubagentsInRange": "{{matched}} / {{total}} im Bereich",

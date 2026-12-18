@@ -395,6 +395,7 @@ export const zhTW: Record<TranslationKey, string> = {
 		"將把目前篩選的 {{formatted}} 條工作階段匯出為 Markdown 檔案。",
 	"sessions.exportIncludeTimestamps": "包含時間戳記",
 	"sessions.exportIncludeTokenStats": "包含 Token 統計",
+	"sessions.exportIncludeReasoning": "包含思考過程",
 	"sessions.exportIncludeSubagents": "包含子代理",
 	"sessions.exportScopeSubagentsToRange": "僅匯出所選範圍內的子代理",
 	"sessions.exportSubagentsInRange": "範圍內 {{matched}} / {{total}} 個",

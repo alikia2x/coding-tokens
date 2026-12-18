@@ -473,6 +473,10 @@ export function cleanUserMessage(harness: HarnessName, value: string): string {
 	return cleanUserMessageWithQuotes(harness, value).text;
 }
 
+export interface SelectItemsOptions {
+	includeReasoning?: boolean;
+}
+
 /**
  * Selects which transcript items belong to each detail level, shared across UI
  * viewing and Markdown export so every harness behaves consistently.
@@ -480,18 +484,31 @@ export function cleanUserMessage(harness: HarnessName, value: string): string {
 export function selectItemsForDetail(
 	session: TranscriptSession,
 	detail: ExportDetail,
+	options?: SelectItemsOptions,
 ): TranscriptItem[] {
-	const items = session.items.filter(
-		(item) =>
-			(item.role !== "user" ||
-				!isInjectedUserMessage(session.harness, item.text ?? "")) &&
-			((item.kind !== "other" && item.kind !== "reasoning") ||
-				Boolean(item.text?.trim())),
-	);
+	const includeReasoning = options?.includeReasoning;
+	const items = session.items.filter((item) => {
+		if (
+			item.role === "user" &&
+			isInjectedUserMessage(session.harness, item.text ?? "")
+		) {
+			return false;
+		}
+		if (item.kind === "reasoning") {
+			if (includeReasoning === false) return false;
+			return Boolean(item.text?.trim());
+		}
+		return item.kind !== "other" || Boolean(item.text?.trim());
+	});
+
+	const matchesReasoning = (item: TranscriptItem) =>
+		includeReasoning === true && item.kind === "reasoning";
 
 	if (detail === "user_only") {
 		return items.filter(
-			(item) => item.kind === "message" && item.role === "user",
+			(item) =>
+				(item.kind === "message" && item.role === "user") ||
+				matchesReasoning(item),
 		);
 	}
 
@@ -520,16 +537,18 @@ export function selectItemsForDetail(
 		}
 		return items.filter(
 			(item) =>
-				item.kind === "message" &&
-				(item.role === "user" || keepAssistant.has(item)),
+				(item.kind === "message" &&
+					(item.role === "user" || keepAssistant.has(item))) ||
+				matchesReasoning(item),
 		);
 	}
 
 	if (detail === "chat") {
 		return items.filter(
 			(item) =>
-				item.kind === "message" &&
-				(item.role === "user" || item.role === "assistant"),
+				(item.kind === "message" &&
+					(item.role === "user" || item.role === "assistant")) ||
+				matchesReasoning(item),
 		);
 	}
 
@@ -538,7 +557,8 @@ export function selectItemsForDetail(
 			(item) =>
 				(item.kind === "message" &&
 					(item.role === "user" || item.role === "assistant")) ||
-				item.kind === "tool_call",
+				item.kind === "tool_call" ||
+				matchesReasoning(item),
 		);
 	}
 
@@ -547,7 +567,7 @@ export function selectItemsForDetail(
 			(item) =>
 				(item.kind === "message" &&
 					(item.role === "user" || item.role === "assistant")) ||
-				item.kind === "reasoning" ||
+				(includeReasoning !== false && item.kind === "reasoning") ||
 				item.kind === "tool_call" ||
 				item.kind === "tool_result",
 		);
