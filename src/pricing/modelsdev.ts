@@ -665,6 +665,7 @@ export async function fetchAndCacheCatalog(
 		timeoutMs?: number;
 		fetchFn?: typeof fetch;
 		paths?: PlatformPathService;
+		shouldWriteCache?: () => boolean;
 	} = {},
 ): Promise<FetchCatalogResult> {
 	const targetEndpoint =
@@ -716,7 +717,12 @@ export async function fetchAndCacheCatalog(
 			throw new Error("Catalog returned 0 models");
 		}
 		const fetchedAt = Date.now();
-		const wrote = writeCache(data, fetchedAt, options.paths);
+		const skipCacheWrite = options.shouldWriteCache
+			? !options.shouldWriteCache()
+			: false;
+		const wrote = skipCacheWrite
+			? false
+			: writeCache(data, fetchedAt, options.paths);
 		return {
 			catalog: freshCatalog,
 			fetchedAt,
@@ -725,7 +731,10 @@ export async function fetchAndCacheCatalog(
 			modelCount: freshCatalog.byProviderModel.size,
 			providerCount: freshCatalog.providers.size,
 			error: null,
-			cacheWriteError: wrote ? null : "models.dev catalog could not be cached",
+			cacheWriteError:
+				skipCacheWrite || wrote
+					? null
+					: "models.dev catalog could not be cached",
 		};
 	} catch (error) {
 		const message =

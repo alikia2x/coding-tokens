@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CustomModelPriceRule, UsageRecord } from "@shared/types";
@@ -13,7 +13,10 @@ import {
 	searchCatalogEntries,
 	summarizeActiveModelsPricing,
 } from "../../../src/pricing/engine";
-import { readCatalog } from "../../../src/pricing/modelsdev";
+import {
+	getModelsDevCachePath,
+	readCatalog,
+} from "../../../src/pricing/modelsdev";
 
 const sampleCatalog = readCatalog({
 	anthropic: {
@@ -347,6 +350,105 @@ describe("Pricing Engine: Custom Rules, Alias Mapping, Lossless Un-override & Fe
 		expect(reloadedStatus.history[0]?.httpStatus).toBe(404);
 
 		db.close();
+	});
+
+	test("PricingCatalogManager ignores in-flight auto refresh if autoFetch is disabled before resolution", async () => {
+		const dbPath = path.join(tmpDir, "pricing-race.sqlite");
+		const db = openStoreDatabase(dbPath);
+		try {
+			const cachePath = getModelsDevCachePath();
+			const initialCacheMtime = existsSync(cachePath)
+				? statSync(cachePath).mtimeMs
+				: null;
+
+			const manager = new PricingCatalogManager();
+			manager.loadLocalState(db);
+			const initialCatalog = manager.getCatalog();
+			const initialFetchedAt = manager.getFetchedAt();
+
+			manager.saveSettings(db, {
+				...manager.getSettings(),
+				autoFetch: true,
+				endpoint: "https://example.invalid/api.json",
+			});
+
+			let releaseFetch!: (res: Response) => void;
+			const responsePromise = new Promise<Response>((resolve) => {
+				releaseFetch = resolve;
+			});
+			let fetchStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				fetchStarted = resolve;
+			});
+			const deferredFetch = (async () => {
+				fetchStarted();
+				return responsePromise;
+			}) as unknown as typeof fetch;
+
+			let persistCalls = 0;
+			const refreshPromise = manager.refreshCatalog({
+				trigger: "auto",
+				fetchFn: deferredFetch,
+				persistHistory: (h) => {
+					persistCalls += 1;
+					manager.writeHistory(db, h);
+				},
+			});
+
+			await started;
+			// Disable autoFetch while the auto refresh is in flight.
+			manager.saveSettings(db, {
+				...manager.getSettings(),
+				autoFetch: false,
+			});
+
+			releaseFetch(
+				new Response(
+					JSON.stringify({
+						"race-sentinel": {
+							models: {
+								"offline-model": {
+									id: "offline-model",
+									name: "Offline Sentinel Model",
+									cost: { input: 99.0, output: 199.0 },
+								},
+							},
+						},
+					}),
+					{
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+
+			const res = await refreshPromise;
+			expect(res.updated).toBe(false);
+			expect(manager.getCatalog()).toBe(initialCatalog);
+			expect(manager.getFetchedAt()).toBe(initialFetchedAt);
+			expect(
+				manager
+					.getCatalog()
+					?.byProviderModel.has("race-sentinel/offline-model") ?? false,
+			).toBe(false);
+			expect(persistCalls).toBe(0);
+			const afterCacheMtime = existsSync(cachePath)
+				? statSync(cachePath).mtimeMs
+				: null;
+			expect(afterCacheMtime).toBe(initialCacheMtime);
+			const status = manager.buildStatus({
+				activeModels: 0,
+				customModels: 0,
+				catalogModels: 0,
+				recordedOnlyModels: 0,
+				fallbackModels: 0,
+				unpricedModels: 0,
+				unpricedRequests: 0,
+			});
+			expect(status.history).toHaveLength(0);
+		} finally {
+			db.close();
+		}
 	});
 
 	test("custom rule keyed by catalog canonical display name preserves identity and matches rawModel records", () => {

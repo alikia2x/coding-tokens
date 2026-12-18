@@ -448,6 +448,7 @@ export class DataStore {
 			this.hydratePromise = null;
 			this.refreshQueued = false;
 			this.pendingRefreshOptions = null;
+			this.pricingRefreshInFlight = null;
 			this.ready = false;
 			this.hydrated = false;
 			this.started = false;
@@ -1341,6 +1342,7 @@ export class DataStore {
 		if (
 			!this.error &&
 			!this.skipAutoPricingRefresh &&
+			this.pricingManager.getSettings().autoFetch &&
 			this.pricingManager.needsAutoRefresh()
 		) {
 			void this.refreshPricingCatalog("auto");
@@ -1489,16 +1491,20 @@ export class DataStore {
 		}> | null = null;
 		task = (async () => {
 			this.ensurePricingLoaded();
+			const canApply = () =>
+				this.generation === myGen &&
+				(trigger !== "auto" || this.pricingManager.getSettings().autoFetch);
 			const { attempt, updated } = await this.pricingManager.refreshCatalog({
 				trigger,
+				shouldApply: canApply,
 				persistHistory: (history) => {
-					if (this.generation !== myGen) return;
+					if (!canApply()) return;
 					try {
 						this.pricingManager.writeHistory(this.getDb(), history);
 					} catch {}
 				},
 			});
-			if (this.generation === myGen) {
+			if (canApply()) {
 				if (updated) {
 					this.warnings = this.warnings.filter(
 						(w) => !w.toLowerCase().includes("models.dev"),

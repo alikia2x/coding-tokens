@@ -773,17 +773,22 @@ export class PricingCatalogManager {
 		persistHistory?: (history: PricingFetchAttempt[]) => void;
 		fetchFn?: typeof fetch;
 		timeoutMs?: number;
+		shouldApply?: () => boolean;
 	}): Promise<{ attempt: PricingFetchAttempt; updated: boolean }> {
 		if (this.inFlight) return this.inFlight;
 		const run = (async () => {
 			this.fetching = true;
 			const targetEndpoint =
 				this.settings.endpoint || DEFAULT_MODELS_DEV_ENDPOINT;
+			const canApply = () =>
+				(options.trigger !== "auto" || this.settings.autoFetch) &&
+				(options.shouldApply ? options.shouldApply() : true);
 			try {
 				const res = await fetchAndCacheCatalog({
 					endpoint: targetEndpoint,
 					timeoutMs: options.timeoutMs ?? 8000,
 					fetchFn: options.fetchFn,
+					shouldWriteCache: canApply,
 				});
 				const attempt: PricingFetchAttempt = {
 					timestamp: Date.now(),
@@ -796,6 +801,9 @@ export class PricingCatalogManager {
 					providerCount: res.catalog ? res.providerCount : null,
 					error: res.catalog ? res.cacheWriteError : res.error,
 				};
+				if (!canApply()) {
+					return { attempt, updated: false };
+				}
 				this.history = [attempt, ...this.history].slice(0, MAX_FETCH_HISTORY);
 				options.persistHistory?.(this.history);
 				if (res.catalog) {

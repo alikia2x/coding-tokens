@@ -617,7 +617,7 @@ describe("Server REST API Integration Suite", () => {
 		]);
 
 		// Configure store and refresh data
-		store.configure({ dbPath });
+		store.configure({ dbPath, skipAutoPricingRefresh: true });
 		await store.start();
 		await store.ensureReady();
 
@@ -634,6 +634,7 @@ describe("Server REST API Integration Suite", () => {
 		if (serverInstance?.server) {
 			serverInstance.server.stop();
 		}
+		store.configure({ skipAutoPricingRefresh: false });
 		store.close();
 		for (const [key, val] of Object.entries(originalEnv)) {
 			if (val === undefined) {
@@ -1755,7 +1756,10 @@ describe("Server REST API Integration Suite", () => {
 
 			const partialStore = new DataStore();
 			try {
-				partialStore.configure({ dbPath: partialDbPath });
+				partialStore.configure({
+					dbPath: partialDbPath,
+					skipAutoPricingRefresh: true,
+				});
 				await partialStore.start();
 
 				const summaries = partialStore.sessionSummaries({
