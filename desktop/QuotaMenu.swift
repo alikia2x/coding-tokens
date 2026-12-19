@@ -47,12 +47,11 @@ private struct Model: Decodable {
 }
 
 private enum CardLayout {
-    static let width: CGFloat = 310
-    static let horizontalPadding: CGFloat = 20
-    static let contentWidth: CGFloat = width - horizontalPadding * 2
+    static let baseWidth: CGFloat = 310
+    static let horizontalPadding: CGFloat = 16
     static let sectionTopPadding: CGFloat = 6
-    static let headerContentSpacing: CGFloat = 8
-    static let usageSectionTopPadding: CGFloat = 12
+    static let headerContentSpacing: CGFloat = 6
+    static let usageSectionTopPadding: CGFloat = 10
     static let sectionBottomPadding: CGFloat = 6
     static let headerLineSpacing: CGFloat = 4
     static let headerColumnSpacing: CGFloat = 12
@@ -183,16 +182,17 @@ private struct ProviderHeaderView: View {
 private struct MetricRowView: View {
     let row: Model.Provider.Row
     let accent: Color
+    let contentWidth: CGFloat
 
     private var titleText: String {
         row.value.isEmpty ? row.title : row.title + " " + row.value
     }
 
     private var wrapsReset: Bool {
-        Self.shouldWrapReset(titleText: titleText, resetText: row.reset)
+        Self.shouldWrapReset(titleText: titleText, resetText: row.reset, contentWidth: contentWidth)
     }
 
-    private static func shouldWrapReset(titleText: String, resetText: String) -> Bool {
+    private static func shouldWrapReset(titleText: String, resetText: String, contentWidth: CGFloat) -> Bool {
         guard !resetText.isEmpty else { return false }
         let titleFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         let resetFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
@@ -200,7 +200,7 @@ private struct MetricRowView: View {
         let resetWidth = ceil((resetText as NSString).size(withAttributes: [.font: resetFont]).width)
         let minGap: CGFloat = 8
         let safetyMargin: CGFloat = 4
-        return titleWidth + minGap + resetWidth + safetyMargin > CardLayout.contentWidth
+        return titleWidth + minGap + resetWidth + safetyMargin > contentWidth
     }
 
     private var titleLabel: some View {
@@ -330,9 +330,11 @@ private struct DetailRowView: View {
 
 private struct ProviderCardView: View {
     let provider: Model.Provider
+    let width: CGFloat
 
     var body: some View {
         let hasBody = !provider.rows.isEmpty || !provider.details.isEmpty
+        let contentWidth = max(0, width - CardLayout.horizontalPadding * 2)
         VStack(alignment: .leading, spacing: 0) {
             ProviderHeaderView(provider: provider)
 
@@ -344,7 +346,7 @@ private struct ProviderCardView: View {
                 VStack(alignment: .leading, spacing: CardLayout.metricGroupSpacing) {
                     if !provider.rows.isEmpty {
                         ForEach(Array(provider.rows.enumerated()), id: \.offset) { _, row in
-                            MetricRowView(row: row, accent: provider.accent)
+                            MetricRowView(row: row, accent: provider.accent, contentWidth: contentWidth)
                         }
                     }
 
@@ -365,7 +367,7 @@ private struct ProviderCardView: View {
         .padding(.horizontal, CardLayout.horizontalPadding)
         .padding(.top, CardLayout.sectionTopPadding)
         .padding(.bottom, CardLayout.sectionBottomPadding)
-        .frame(width: CardLayout.width, alignment: .leading)
+        .frame(width: width, alignment: .leading)
     }
 }
 
@@ -390,18 +392,33 @@ private final class MenuCardMenuItem: NSMenuItem {
 }
 
 private final class MenuHostingView<Content: View>: NSHostingView<Content> {
-    private let fixedWidth: CGFloat
+    private var fixedWidth: CGFloat
     private var cachedHeight: CGFloat?
     private var isMeasuring = false
+    private let makeRootView: (CGFloat) -> Content
 
     override var allowsVibrancy: Bool { true }
 
-    init(rootView: Content, width: CGFloat) {
+    init(width: CGFloat, rootView: @escaping (CGFloat) -> Content) {
         self.fixedWidth = width
-        super.init(rootView: rootView)
+        self.makeRootView = rootView
+        super.init(rootView: rootView(width))
+        autoresizingMask = [.width]
         let height = computeHeight()
         cachedHeight = height
         frame = NSRect(origin: .zero, size: NSSize(width: width, height: height))
+    }
+
+    func updateWidth(_ newWidth: CGFloat) {
+        let targetWidth = ceil(newWidth)
+        guard targetWidth > fixedWidth + 0.5 else { return }
+        fixedWidth = targetWidth
+        cachedHeight = nil
+        rootView = makeRootView(targetWidth)
+        let height = computeHeight()
+        cachedHeight = height
+        frame = NSRect(origin: .zero, size: NSSize(width: targetWidth, height: height))
+        invalidateIntrinsicContentSize()
     }
 
     @available(*, unavailable)
@@ -454,8 +471,13 @@ private final class ProviderSwitcherView: NSView {
     }
 
     private let onSelect: (Int) -> Void
-    private let preferredWidth: CGFloat
+    private let columns: Int
+    private let gap: CGFloat = 4
+    private let tabHeight: CGFloat
+    private let rowSpacing: CGFloat
     private let preferredHeight: CGFloat
+    private var preferredWidth: CGFloat
+    private var lastLayoutWidth: CGFloat = 0
     private var buttons = [NSButton]()
     private var indicators = [ObjectIdentifier: Indicator]()
     private var hoverTrackingArea: NSTrackingArea?
@@ -479,18 +501,20 @@ private final class ProviderSwitcherView: NSView {
 
         let segmentCount = data.providers.count + 1
         let stacked = data.providers.count > 2
-        let gap: CGFloat = 4
         let rows = max(1, Int(ceil(Double(segmentCount) / 4.0)))
         let columns = max(1, Int(ceil(Double(segmentCount) / Double(rows))))
-        let outerPad = Self.outerPadding(for: width, columns: columns, gap: gap)
-        let tabHeight: CGFloat = stacked ? 38 : 32
-        let topPad: CGFloat = 8
-        let bottomPad: CGFloat = 6
-        let tabWidth = (width - outerPad * 2 - gap * CGFloat(max(0, columns - 1))) / CGFloat(columns)
-        let totalHeight = topPad + CGFloat(rows) * tabHeight + CGFloat(max(0, rows - 1)) * gap + bottomPad
+        let tabHeight: CGFloat = stacked ? 36 : 30
+        let rowSpacing: CGFloat = stacked ? 4 : 2
+        let topPad: CGFloat = 0
+        let bottomPad: CGFloat = 0
+        let totalHeight = topPad + CGFloat(rows) * tabHeight + CGFloat(max(0, rows - 1)) * rowSpacing + bottomPad
+        self.columns = columns
+        self.tabHeight = tabHeight
+        self.rowSpacing = rowSpacing
         self.preferredHeight = totalHeight
 
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: totalHeight))
+        autoresizingMask = [.width]
         wantsLayer = true
         layer?.masksToBounds = false
 
@@ -500,12 +524,8 @@ private final class ProviderSwitcherView: NSView {
         for index in 0..<segmentCount {
             let provider = index == 0 ? nil : data.providers[index - 1]
             let title = provider?.name ?? data.overview
-            let row = index / columns
-            let col = index % columns
-            let y = totalHeight - topPad - CGFloat(row + 1) * tabHeight - CGFloat(row) * gap
-            let x = outerPad + CGFloat(col) * (tabWidth + gap)
 
-            let button = NSButton(frame: NSRect(x: x, y: y, width: tabWidth, height: tabHeight))
+            let button = NSButton(frame: .zero)
             button.tag = index
             button.title = ""
             button.isBordered = false
@@ -621,6 +641,7 @@ private final class ProviderSwitcherView: NSView {
             addSubview(button)
         }
 
+        layoutButtons(for: width)
         updateButtonStyles()
     }
 
@@ -629,8 +650,37 @@ private final class ProviderSwitcherView: NSView {
         fatalError()
     }
 
+    func updateWidth(_ newWidth: CGFloat) {
+        let targetWidth = ceil(newWidth)
+        guard targetWidth > preferredWidth + 0.5 else { return }
+        preferredWidth = targetWidth
+        frame.size = NSSize(width: targetWidth, height: preferredHeight)
+        layoutButtons(for: targetWidth)
+        invalidateIntrinsicContentSize()
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 0, abs(bounds.width - lastLayoutWidth) > 0.5 else { return }
+        layoutButtons(for: bounds.width)
+    }
+
+    private func layoutButtons(for width: CGFloat) {
+        guard width > 0, columns > 0 else { return }
+        lastLayoutWidth = width
+        let outerPad = Self.outerPadding(for: width, columns: columns, gap: gap)
+        let tabWidth = max(0, (width - outerPad * 2 - gap * CGFloat(max(0, columns - 1))) / CGFloat(columns))
+        for (index, button) in buttons.enumerated() {
+            let row = index / columns
+            let col = index % columns
+            let y = preferredHeight - CGFloat(row + 1) * tabHeight - CGFloat(row) * rowSpacing
+            let x = outerPad + CGFloat(col) * (tabWidth + gap)
+            button.frame = NSRect(x: x, y: y, width: tabWidth, height: tabHeight)
+        }
+    }
+
     private static func outerPadding(for width: CGFloat, columns: Int, gap: CGFloat) -> CGFloat {
-        let preferred: CGFloat = 16
+        let preferred: CGFloat = 14
         let reduced: CGFloat = 10
         let minimal: CGFloat = 6
         let minimumComfortable: CGFloat = columns >= 5 ? 50 : 54
@@ -784,6 +834,8 @@ private final class QuotaMenu: NSObject {
     var selected = 0
     weak var slot: StatusSlot?
     var switcher: ProviderSwitcherView?
+    var cardViews = [MenuHostingView<ProviderCardView>]()
+    var resolvedWidth: CGFloat = CardLayout.baseWidth
     var groups = [(Int, NSMenuItem)]()
 
     init(_ data: Model, slot: StatusSlot) {
@@ -794,35 +846,9 @@ private final class QuotaMenu: NSObject {
         selected = data.providers.firstIndex { $0.id == (slot.merged ? data.selected : slot.key) }.map { $0 + 1 } ?? 0
         if data.providers.count == 1 { selected = 1 }
 
-        if slot.merged && data.providers.count > 1 {
-            let view = ProviderSwitcherView(
-                data: data,
-                selected: selected,
-                width: CardLayout.width
-            ) { [weak self] tag in
-                self?.selectTab(tag)
-            }
-            switcher = view
-            menu.addItem(MenuCardMenuItem(view: view, isEnabled: true))
-        }
-
         if data.providers.isEmpty {
             let item = menu.addItem(withTitle: data.empty, action: nil, keyEquivalent: "")
             item.isEnabled = false
-        }
-
-        for (index, provider) in data.providers.enumerated() {
-            let group = index + 1
-            if switcher != nil {
-                divider(group)
-            }
-            let hosting = MenuHostingView(
-                rootView: ProviderCardView(provider: provider),
-                width: CardLayout.width
-            )
-            let item = MenuCardMenuItem(view: hosting, isEnabled: false)
-            menu.addItem(item)
-            groups.append((group, item))
         }
 
         for (i, command) in data.actions.enumerated() {
@@ -835,7 +861,51 @@ private final class QuotaMenu: NSObject {
             item.isEnabled = command.disabled != true
         }
 
+        resolvedWidth = max(CardLayout.baseWidth, ceil(menu.size.width))
+
+        var insertIndex = 0
+        if slot.merged && data.providers.count > 1 {
+            let view = ProviderSwitcherView(
+                data: data,
+                selected: selected,
+                width: resolvedWidth
+            ) { [weak self] tag in
+                self?.selectTab(tag)
+            }
+            switcher = view
+            menu.insertItem(MenuCardMenuItem(view: view, isEnabled: true), at: insertIndex)
+            insertIndex += 1
+        }
+
+        for (index, provider) in data.providers.enumerated() {
+            let group = index + 1
+            if switcher != nil {
+                let separator = NSMenuItem.separator()
+                menu.insertItem(separator, at: insertIndex)
+                groups.append((group, separator))
+                insertIndex += 1
+            }
+            let hosting = MenuHostingView(width: resolvedWidth) { width in
+                ProviderCardView(provider: provider, width: width)
+            }
+            let item = MenuCardMenuItem(view: hosting, isEnabled: false)
+            menu.insertItem(item, at: insertIndex)
+            groups.append((group, item))
+            cardViews.append(hosting)
+            insertIndex += 1
+        }
+
         update()
+    }
+
+    func refreshWidthIfNeeded() {
+        let measured = ceil(menu.size.width)
+        guard measured > resolvedWidth else { return }
+        resolvedWidth = measured
+        switcher?.updateWidth(measured)
+        for view in cardViews {
+            view.updateWidth(measured)
+        }
     }
 
     private func divider(_ group: Int) {
@@ -932,7 +1002,10 @@ private final class StatusSlot: NSObject, NSMenuDelegate {
         display(readout)
     }
 
-    func menuWillOpen(_ menu: NSMenu) { tracking = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        tracking = true
+        content?.refreshWidthIfNeeded()
+    }
 
     func menuDidClose(_ menu: NSMenu) {
         tracking = false
