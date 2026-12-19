@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { shouldShowMacDockIcon } from "../../../desktop/dock";
-import {
+import patchMacOsPlist, {
 	ensureLsUiElementInPlist,
 	patchPlistFile,
 	resolvePlistPathsFromEnv,
@@ -185,6 +185,38 @@ describe("patch-macos-plist", () => {
 				),
 			).toEqual([]);
 		} finally {
+			rmSync(tempRoot, { recursive: true, force: true });
+		}
+	});
+
+	test("default export hook patches Info.plist when invoked without import.meta.main", () => {
+		const tempRoot = mkdtempSync(path.join(tmpdir(), "ct-hook-"));
+		const prevOs = process.env.ELECTROBUN_OS;
+		const prevWrapper = process.env.ELECTROBUN_WRAPPER_BUNDLE_PATH;
+		const prevBuildDir = process.env.ELECTROBUN_BUILD_DIR;
+		try {
+			const appDir = path.join(tempRoot, "Coding Tokens.app");
+			const contentsDir = path.join(appDir, "Contents");
+			mkdirSync(contentsDir, { recursive: true });
+			const plistPath = path.join(contentsDir, "Info.plist");
+			writeFileSync(plistPath, SAMPLE_PLIST, "utf8");
+
+			process.env.ELECTROBUN_OS = "macos";
+			process.env.ELECTROBUN_WRAPPER_BUNDLE_PATH = appDir;
+			delete process.env.ELECTROBUN_BUILD_DIR;
+
+			patchMacOsPlist();
+			expect(readFileSync(plistPath, "utf8")).toContain(
+				"<key>LSUIElement</key>\n    <true/>",
+			);
+		} finally {
+			if (prevOs === undefined) delete process.env.ELECTROBUN_OS;
+			else process.env.ELECTROBUN_OS = prevOs;
+			if (prevWrapper === undefined)
+				delete process.env.ELECTROBUN_WRAPPER_BUNDLE_PATH;
+			else process.env.ELECTROBUN_WRAPPER_BUNDLE_PATH = prevWrapper;
+			if (prevBuildDir === undefined) delete process.env.ELECTROBUN_BUILD_DIR;
+			else process.env.ELECTROBUN_BUILD_DIR = prevBuildDir;
 			rmSync(tempRoot, { recursive: true, force: true });
 		}
 	});

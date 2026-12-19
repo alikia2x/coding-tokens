@@ -87,6 +87,7 @@ const config = {
 		exitOnLastWindowClosed: false,
 	},
 	scripts: {
+		postBuild: "./scripts/patch-macos-plist.ts",
 		postWrap: "./scripts/patch-macos-plist.ts",
 	},
 	...(releaseBaseUrl

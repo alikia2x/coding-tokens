@@ -82,7 +82,12 @@ export function resolvePlistPathsFromEnv(
 	return found;
 }
 
-if (import.meta.main) {
+/**
+ * Electrobun/Hutch lifecycle hook entrypoint.
+ * Hutch executes hooks by importing the module and calling its default export,
+ * not by running the file as `import.meta.main`.
+ */
+export default function patchMacOsPlist(): void {
 	const plistPaths = resolvePlistPathsFromEnv();
 	for (const plistPath of plistPaths) {
 		const changed = patchPlistFile(plistPath);
@@ -92,4 +97,8 @@ if (import.meta.main) {
 				: `LSUIElement=true already present in ${plistPath}`,
 		);
 	}
+}
+
+if (import.meta.main) {
+	patchMacOsPlist();
 }

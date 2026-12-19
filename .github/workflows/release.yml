@@ -166,6 +166,12 @@ jobs:
           grep -q "Authority=Developer ID Application" "$RUNNER_TEMP/codesign.txt"
           spctl -a -vvv -t exec "$APP"
           xcrun stapler validate "$APP"
+          LSUI="$(plutil -extract LSUIElement raw -o - "$APP/Contents/Info.plist" 2>/dev/null || true)"
+          if [ "$LSUI" != "true" ]; then
+            echo "::error::Expected LSUIElement=true in $APP/Contents/Info.plist, got '${LSUI:-<missing>}'"
+            exit 1
+          fi
+          echo "Verified LSUIElement=true in $APP/Contents/Info.plist"
 
       - name: Verify notarization ticket on installer
         if: runner.os == 'macOS' && matrix.name != 'macOS x64'
