@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-19
+
 ### Added
 
 - Default-hidden macOS Dock icon when resident in the menu bar (`hideDockIcon` setting defaulting to `true`, `LSUIElement` patched via `scripts/patch-macos-plist.ts` in the `electrobun.config.ts` `postWrap` hook), safe fallback showing the Dock icon when the tray is unavailable, Dock visibility sync on `reopen` and window lifecycle events, foreground activation on menu actions in `desktop/QuotaMenu.swift`, and a macOS-only Settings switch localized in all eight languages.
@@ -15,6 +17,10 @@ All notable changes to this project are documented here. The format follows
 - Refactored native macOS menu bar quota cards in `desktop/QuotaMenu.swift` to SwiftUI views hosted in `NSMenu` via `NSHostingView` (keeping the AppKit tab switcher), and aligned the webview tray popover width, heading scale, metadata sizing, and row spacing in `app/pages/tray-popover.tsx` and `app/components/quota-meter-bar.tsx`.
 - Restored minimized main windows via `unminimize()` before showing and activating across platforms, and switched Linux to the native AppIndicator tray menu fallback (`usePopover: false`).
 - Refined menu bar and tray popover typography and spacing across `desktop/QuotaMenu.swift`, `app/pages/tray-popover.tsx`, and `app/components/quota-meter-bar.tsx`, including wider horizontal insets, an inset hairline divider below provider headings, balanced font sizes and weights with tabular numerals, baseline-aligned metric rows, more open vertical spacing, and tighter action row height.
+
+### Fixed
+
+- Aligned the native macOS quota menu note and forecast row side by side, switched the selected provider tab indicator bar to white for contrast, and synced card horizontal padding and dynamic width with the native `NSMenu` frame (`desktop/QuotaMenu.swift`).
 
 ## [0.10.0] - 2026-12-18
 
