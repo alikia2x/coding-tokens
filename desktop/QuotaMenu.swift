@@ -1,4 +1,6 @@
 import AppKit
+import QuartzCore
+import SwiftUI
 
 private struct Model: Decodable {
     struct Provider: Decodable {
@@ -7,20 +9,36 @@ private struct Model: Decodable {
             let fill, marker: CGFloat?
             let warning: Bool
         }
-        struct Detail: Decodable { let title, value, time: String }
+        struct Detail: Decodable {
+            let title, value, time: String
+        }
         let token: Int
         let id, name, plan, status, color: String
         let fill: CGFloat?
         let rows: [Row]
         let details: [Detail]
-        var accent: NSColor {
+
+        var nsAccent: NSColor {
             let hex = Int(color.dropFirst(), radix: 16) ?? 0
-            return NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
-                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 255) / 255,
+                green: CGFloat((hex >> 8) & 255) / 255,
+                blue: CGFloat(hex & 255) / 255,
+                alpha: 1
+            )
+        }
+
+        var accent: Color {
+            Color(nsColor: nsAccent)
         }
     }
-    struct Command: Decodable { let label, key: String; let disabled: Bool? }
-    struct Readout: Decodable { let key, title, imagePath: String }
+    struct Command: Decodable {
+        let label, key: String
+        let disabled: Bool?
+    }
+    struct Readout: Decodable {
+        let key, title, imagePath: String
+    }
     let providers: [Provider]
     let overview, empty, icons: String
     let selected: String?
@@ -28,120 +46,719 @@ private struct Model: Decodable {
     let actions: [Command]
 }
 
-private final class Meter: NSView {
-    var isTabIndicator = false
-    var fill: CGFloat = 0
-    var marker: CGFloat?
-    var warning = false
-    var accent = NSColor.controlAccentColor
-    override func draw(_ dirtyRect: NSRect) {
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let clampedFill = max(0, min(100, fill))
-        NSColor.labelColor.withAlphaComponent(0.12).setFill()
-        let radius = bounds.height / 2
-        let track = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
-        track.fill()
-        track.addClip()
-        if clampedFill > 0 {
-            accent.setFill()
-            let filled = NSRect(x: 0, y: 0, width: bounds.width * clampedFill / 100, height: bounds.height)
-            if isTabIndicator {
-                filled.fill()
+private enum CardLayout {
+    static let width: CGFloat = 310
+    static let horizontalPadding: CGFloat = 20
+    static let contentWidth: CGFloat = width - horizontalPadding * 2
+    static let sectionTopPadding: CGFloat = 6
+    static let headerContentSpacing: CGFloat = 6
+    static let usageSectionTopPadding: CGFloat = 10
+    static let sectionBottomPadding: CGFloat = 6
+    static let headerLineSpacing: CGFloat = 4
+    static let headerColumnSpacing: CGFloat = 12
+    static let metricGroupSpacing: CGFloat = 12
+    static let metricRowSpacing: CGFloat = 6
+    static let detailGroupSpacing: CGFloat = 10
+    static let noteSpacing: CGFloat = 2
+    static let barHeight: CGFloat = 6
+    static let paceCutoutWidth: CGFloat = 6
+    static let paceStrokeWidth: CGFloat = 2
+}
+
+// MARK: - SwiftUI Card Views (macOS 12+)
+
+private struct UsageProgressBar: View {
+    let fill: CGFloat
+    let marker: CGFloat?
+    let warning: Bool
+    let accent: Color
+
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let scale = max(displayScale, 1)
+            let align: (CGFloat) -> CGFloat = { ($0 * scale).rounded() / scale }
+            let clampedFill = max(0, min(100, fill))
+            let renderedFill: CGFloat
+            if clampedFill.rounded() <= 0 {
+                renderedFill = 0
+            } else if clampedFill.rounded() >= 100 {
+                renderedFill = 100
             } else {
-                NSBezierPath(roundedRect: filled, xRadius: radius, yRadius: radius).fill()
+                renderedFill = clampedFill
+            }
+            let radius = size.height / 2
+            let trackRect = CGRect(origin: .zero, size: size)
+            let trackPath = Path { path in
+                path.addRoundedRect(in: trackRect, cornerSize: CGSize(width: radius, height: radius))
+            }
+
+            context.clip(to: trackPath)
+            context.fill(trackPath, with: .color(Color.primary.opacity(0.12)))
+
+            if renderedFill > 0 {
+                let fillWidth = min(size.width, size.width * renderedFill / 100)
+                let fillRadius = min(radius, fillWidth / 2)
+                let fillRect = CGRect(x: 0, y: 0, width: fillWidth, height: size.height)
+                let fillPath = Path { path in
+                    path.addRoundedRect(in: fillRect, cornerSize: CGSize(width: fillRadius, height: fillRadius))
+                }
+                context.fill(fillPath, with: .color(accent))
+            }
+
+            if let marker {
+                let clampedMarker = max(0, min(100, marker))
+                let rawX = size.width * clampedMarker / 100
+                let cutoutWidth = CardLayout.paceCutoutWidth
+                let strokeWidth = CardLayout.paceStrokeWidth
+                let strokeX = max(0, min(size.width - strokeWidth, align(rawX - strokeWidth / 2)))
+                let cutoutX = align(strokeX - (cutoutWidth - strokeWidth) / 2)
+                let extend = size.height * 2
+
+                let cutoutRect = CGRect(
+                    x: cutoutX,
+                    y: -extend,
+                    width: cutoutWidth,
+                    height: size.height + extend * 2
+                )
+                let strokeRect = CGRect(
+                    x: strokeX,
+                    y: -extend,
+                    width: strokeWidth,
+                    height: size.height + extend * 2
+                )
+
+                context.blendMode = .destinationOut
+                context.fill(Path(cutoutRect), with: .color(.white.opacity(0.9)))
+                context.blendMode = .normal
+                context.fill(
+                    Path(strokeRect),
+                    with: .color(Color(nsColor: warning ? .systemRed : .systemGreen))
+                )
             }
         }
-        if let marker {
-            let clampedMarker = max(0, min(100, marker))
-            let x = round(bounds.width * clampedMarker / 100)
-            NSColor.windowBackgroundColor.setFill()
-            NSRect(x: x - 2, y: 0, width: 4, height: bounds.height).fill()
-            (warning ? NSColor.systemRed : .systemGreen).setFill()
-            NSRect(x: x - 1, y: 0, width: 2, height: bounds.height).fill()
-        }
+        .frame(height: CardLayout.barHeight)
     }
 }
 
-private final class Hairline: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let scale = max(window?.backingScaleFactor ?? 2, 1)
-        let thickness = 1 / scale
-        let rect = NSRect(x: 0, y: (bounds.height - thickness) / 2, width: bounds.width, height: thickness)
-        NSColor.separatorColor.withAlphaComponent(0.7).setFill()
-        rect.fill()
+private struct ProviderHeaderView: View {
+    let provider: Model.Provider
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CardLayout.headerLineSpacing) {
+            Text(provider.name)
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if !provider.status.isEmpty || !provider.plan.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: CardLayout.headerColumnSpacing) {
+                    if !provider.status.isEmpty {
+                        Text(provider.status)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                    }
+                    Spacer(minLength: 0)
+                    if !provider.plan.isEmpty {
+                        Text(provider.plan)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(2)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private let width: CGFloat = 316
-private let horizontalInset: CGFloat = 20
-private let contentWidth: CGFloat = width - horizontalInset * 2
-private let tabMargin: CGFloat = 16
-private let tabGap: CGFloat = 4
+private struct MetricRowView: View {
+    let row: Model.Provider.Row
+    let accent: Color
 
-private final class Section: NSView {
-    override var isFlipped: Bool { true }
-    init(_ height: CGFloat) { super.init(frame: NSRect(x: 0, y: 0, width: width, height: height)) }
-    required init?(coder: NSCoder) { fatalError() }
-
-    @discardableResult
-    func line(
-        _ values: [String],
-        y: CGFloat,
-        fontSize: CGFloat = 13,
-        weight: NSFont.Weight = .medium,
-        secondary: Bool = false
-    ) -> CGFloat {
-        let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
-        let secondaryFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        var built: [(index: Int, label: NSTextField, primary: Bool)] = []
-        for (i, text) in values.enumerated().reversed() where !text.isEmpty {
-            let primary = i == 0 && !secondary
-            let label = NSTextField(labelWithString: text)
-            label.font = primary ? primaryFont : secondaryFont
-            label.textColor = primary ? .labelColor : .secondaryLabelColor
-            label.lineBreakMode = .byTruncatingTail
-            label.toolTip = text
-            label.sizeToFit()
-            built.append((i, label, primary))
-        }
-        guard !built.isEmpty else { return 0 }
-        let baselineOffset = built.first(where: { $0.primary })?.label.firstBaselineOffsetFromTop
-            ?? built.map(\.label.firstBaselineOffsetFromTop).max()
-            ?? 0
-        let baselineY = y + baselineOffset
-        var right = width - horizontalInset
-        var maxHeight: CGFloat = 0
-        for entry in built {
-            let avail = max(0, right - horizontalInset)
-            let length = entry.index == 0
-                ? avail
-                : min(ceil(entry.label.frame.width), avail * 0.52)
-            let height = ceil(entry.label.frame.height)
-            let labelY = round(baselineY - entry.label.firstBaselineOffsetFromTop)
-            entry.label.frame = NSRect(x: right - length, y: labelY, width: length, height: height)
-            addSubview(entry.label)
-            right -= length + 8
-            maxHeight = max(maxHeight, height)
-        }
-        return maxHeight
+    private var titleText: String {
+        row.value.isEmpty ? row.title : row.title + " " + row.value
     }
 
-    func hairline(y: CGFloat) {
-        let line = Hairline(frame: NSRect(x: horizontalInset, y: y, width: contentWidth, height: 1))
-        addSubview(line)
+    private var notes: [String] {
+        [row.note, row.forecast, row.hint].filter { !$0.isEmpty }
+    }
+
+    private var wrapsReset: Bool {
+        Self.shouldWrapReset(titleText: titleText, resetText: row.reset)
+    }
+
+    private static func shouldWrapReset(titleText: String, resetText: String) -> Bool {
+        guard !resetText.isEmpty else { return false }
+        let titleFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        let resetFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        let titleWidth = ceil((titleText as NSString).size(withAttributes: [.font: titleFont]).width)
+        let resetWidth = ceil((resetText as NSString).size(withAttributes: [.font: resetFont]).width)
+        let minGap: CGFloat = 8
+        let safetyMargin: CGFloat = 4
+        return titleWidth + minGap + resetWidth + safetyMargin > CardLayout.contentWidth
+    }
+
+    private var titleLabel: some View {
+        Text(titleText)
+            .font(.body.weight(.medium).monospacedDigit())
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var resetLabel: some View {
+        Text(row.reset)
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CardLayout.metricRowSpacing) {
+            if row.reset.isEmpty {
+                titleLabel
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if wrapsReset {
+                VStack(alignment: .leading, spacing: 2) {
+                    titleLabel
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    resetLabel
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    titleLabel
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
+                    resetLabel
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let fill = row.fill {
+                UsageProgressBar(
+                    fill: fill,
+                    marker: row.marker,
+                    warning: row.warning,
+                    accent: accent
+                )
+            }
+
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: CardLayout.noteSpacing) {
+                    ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                        Text(note)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+private struct DetailRowView: View {
+    let detail: Model.Provider.Detail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(detail.title)
+                .font(.body.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if !detail.value.isEmpty || !detail.time.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if !detail.value.isEmpty {
+                        Text(detail.value)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
+                    if !detail.time.isEmpty {
+                        Text(detail.time)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ProviderCardView: View {
+    let provider: Model.Provider
+
+    var body: some View {
+        let hasBody = !provider.rows.isEmpty || !provider.details.isEmpty
+        VStack(alignment: .leading, spacing: 0) {
+            ProviderHeaderView(provider: provider)
+
+            if hasBody {
+                Divider()
+                    .padding(.top, CardLayout.headerContentSpacing)
+                    .padding(.bottom, CardLayout.usageSectionTopPadding)
+
+                VStack(alignment: .leading, spacing: CardLayout.metricGroupSpacing) {
+                    if !provider.rows.isEmpty {
+                        ForEach(Array(provider.rows.enumerated()), id: \.offset) { _, row in
+                            MetricRowView(row: row, accent: provider.accent)
+                        }
+                    }
+
+                    if !provider.rows.isEmpty && !provider.details.isEmpty {
+                        Divider()
+                    }
+
+                    if !provider.details.isEmpty {
+                        VStack(alignment: .leading, spacing: CardLayout.detailGroupSpacing) {
+                            ForEach(Array(provider.details.enumerated()), id: \.offset) { _, detail in
+                                DetailRowView(detail: detail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, CardLayout.horizontalPadding)
+        .padding(.top, CardLayout.sectionTopPadding)
+        .padding(.bottom, CardLayout.sectionBottomPadding)
+        .frame(width: CardLayout.width, alignment: .leading)
+    }
+}
+
+// MARK: - AppKit Menu Hosting Bridge
+
+private final class MenuCardMenuItem: NSMenuItem {
+    override var isHighlighted: Bool {
+        get { false }
+        set {}
+    }
+
+    init(view: NSView, isEnabled: Bool = false) {
+        super.init(title: "", action: nil, keyEquivalent: "")
+        self.view = view
+        self.isEnabled = isEnabled
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError()
+    }
+}
+
+private final class MenuHostingView<Content: View>: NSHostingView<Content> {
+    private let fixedWidth: CGFloat
+    private var cachedHeight: CGFloat?
+    private var isMeasuring = false
+
+    override var allowsVibrancy: Bool { true }
+
+    init(rootView: Content, width: CGFloat) {
+        self.fixedWidth = width
+        super.init(rootView: rootView)
+        let height = computeHeight()
+        cachedHeight = height
+        frame = NSRect(origin: .zero, size: NSSize(width: width, height: height))
+    }
+
+    @available(*, unavailable)
+    required init(rootView: Content) {
+        fatalError()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+
+    override var intrinsicContentSize: NSSize {
+        if let cachedHeight {
+            return NSSize(width: fixedWidth, height: cachedHeight)
+        }
+        if isMeasuring {
+            return NSSize(width: fixedWidth, height: super.intrinsicContentSize.height)
+        }
+        let height = computeHeight()
+        cachedHeight = height
+        return NSSize(width: fixedWidth, height: height)
+    }
+
+    private func computeHeight() -> CGFloat {
+        isMeasuring = true
+        defer { isMeasuring = false }
+        let saved = cachedHeight
+        cachedHeight = nil
+        frame = NSRect(origin: .zero, size: NSSize(width: fixedWidth, height: 1))
+        layoutSubtreeIfNeeded()
+        let height = fittingSize.height
+        cachedHeight = saved
+        return max(1, ceil(height) + 1)
+    }
+}
+
+// MARK: - AppKit Provider Switcher
 
 private final class TabContent: NSStackView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
+
+private final class ProviderSwitcherView: NSView {
+    private struct Indicator {
+        let track: NSView
+        let fill: NSView
+        let fillColor: NSColor
+        let ratio: CGFloat
+    }
+
+    private let onSelect: (Int) -> Void
+    private let preferredWidth: CGFloat
+    private let preferredHeight: CGFloat
+    private var buttons = [NSButton]()
+    private var indicators = [ObjectIdentifier: Indicator]()
+    private var hoverTrackingArea: NSTrackingArea?
+    private var selectedTag: Int
+    private var hoveredTag: Int?
+    private var pressedTag: Int?
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: preferredWidth, height: preferredHeight)
+    }
+
+    init(
+        data: Model,
+        selected: Int,
+        width: CGFloat,
+        onSelect: @escaping (Int) -> Void
+    ) {
+        self.selectedTag = selected
+        self.onSelect = onSelect
+        self.preferredWidth = width
+
+        let segmentCount = data.providers.count + 1
+        let stacked = data.providers.count > 2
+        let gap: CGFloat = 4
+        let rows = max(1, Int(ceil(Double(segmentCount) / 4.0)))
+        let columns = max(1, Int(ceil(Double(segmentCount) / Double(rows))))
+        let outerPad = Self.outerPadding(for: width, columns: columns, gap: gap)
+        let tabHeight: CGFloat = stacked ? 38 : 32
+        let topPad: CGFloat = 8
+        let bottomPad: CGFloat = 6
+        let tabWidth = (width - outerPad * 2 - gap * CGFloat(max(0, columns - 1))) / CGFloat(columns)
+        let totalHeight = topPad + CGFloat(rows) * tabHeight + CGFloat(max(0, rows - 1)) * gap + bottomPad
+        self.preferredHeight = totalHeight
+
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: totalHeight))
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        let iconSize: CGFloat = 16
+        let labelFontSize: CGFloat = stacked ? 9 : 11
+
+        for index in 0..<segmentCount {
+            let provider = index == 0 ? nil : data.providers[index - 1]
+            let title = provider?.name ?? data.overview
+            let row = index / columns
+            let col = index % columns
+            let y = totalHeight - topPad - CGFloat(row + 1) * tabHeight - CGFloat(row) * gap
+            let x = outerPad + CGFloat(col) * (tabWidth + gap)
+
+            let button = NSButton(frame: NSRect(x: x, y: y, width: tabWidth, height: tabHeight))
+            button.tag = index
+            button.title = ""
+            button.isBordered = false
+            button.bezelStyle = .regularSquare
+            button.setButtonType(.toggle)
+            button.controlSize = .small
+            button.toolTip = title
+            button.setAccessibilityRole(.button)
+            button.setAccessibilityLabel(title)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 6
+
+            let icon = NSImageView()
+            let loadedImage = provider.flatMap {
+                NSImage(contentsOfFile: data.icons + "/" + $0.id + "Template@2x.png")
+            } ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: title)
+            loadedImage?.size = NSSize(width: iconSize, height: iconSize)
+            loadedImage?.isTemplate = true
+            icon.image = loadedImage
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.translatesAutoresizingMaskIntoConstraints = false
+
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: labelFontSize, weight: .regular)
+            label.lineBreakMode = .byTruncatingTail
+            label.alignment = stacked ? .center : .left
+            label.maximumNumberOfLines = 1
+            label.usesSingleLineMode = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+            let content = TabContent(views: [icon, label])
+            content.orientation = stacked ? .vertical : .horizontal
+            content.alignment = stacked ? .centerX : .centerY
+            content.spacing = stacked ? 1 : 4
+            content.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(content)
+
+            let hasBar = provider?.fill != nil
+            let centerYConstraint: NSLayoutConstraint
+            if stacked {
+                centerYConstraint = content.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: -2)
+                centerYConstraint.priority = .defaultHigh
+                NSLayoutConstraint.activate([
+                    icon.widthAnchor.constraint(equalToConstant: iconSize),
+                    icon.heightAnchor.constraint(equalToConstant: iconSize),
+                    content.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                    content.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: 2),
+                    content.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: hasBar ? -6 : -3),
+                    content.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: 3),
+                    content.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -3),
+                    centerYConstraint,
+                ])
+            } else {
+                centerYConstraint = content.centerYAnchor.constraint(
+                    equalTo: button.centerYAnchor,
+                    constant: hasBar ? -1.5 : 0
+                )
+                centerYConstraint.priority = .defaultHigh
+                NSLayoutConstraint.activate([
+                    icon.widthAnchor.constraint(equalToConstant: iconSize),
+                    icon.heightAnchor.constraint(equalToConstant: iconSize),
+                    content.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                    content.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: 2),
+                    content.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: hasBar ? -6 : -2),
+                    content.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: 5),
+                    content.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -5),
+                    centerYConstraint,
+                ])
+            }
+
+            if let provider, let fillValue = provider.fill {
+                let ratio = CGFloat(max(0, min(1, fillValue / 100)))
+                let track = NSView()
+                track.wantsLayer = true
+                track.layer?.cornerRadius = 1
+                track.layer?.masksToBounds = true
+                track.translatesAutoresizingMaskIntoConstraints = false
+                button.addSubview(track)
+
+                let fillView = NSView()
+                fillView.wantsLayer = true
+                fillView.layer?.backgroundColor = provider.nsAccent.cgColor
+                fillView.layer?.cornerRadius = 1
+                fillView.isHidden = ratio <= 0
+                fillView.translatesAutoresizingMaskIntoConstraints = false
+                track.addSubview(fillView)
+
+                let fillWidthConstraint = ratio > 0
+                    ? fillView.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: ratio)
+                    : fillView.widthAnchor.constraint(equalToConstant: 0)
+
+                NSLayoutConstraint.activate([
+                    track.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 8),
+                    track.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -8),
+                    track.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -2),
+                    track.heightAnchor.constraint(equalToConstant: 2),
+                    fillView.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+                    fillView.topAnchor.constraint(equalTo: track.topAnchor),
+                    fillView.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+                    fillWidthConstraint,
+                ])
+
+                indicators[ObjectIdentifier(button)] = Indicator(
+                    track: track,
+                    fill: fillView,
+                    fillColor: provider.nsAccent,
+                    ratio: ratio
+                )
+            }
+
+            buttons.append(button)
+            addSubview(button)
+        }
+
+        updateButtonStyles()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+
+    private static func outerPadding(for width: CGFloat, columns: Int, gap: CGFloat) -> CGFloat {
+        let preferred: CGFloat = 16
+        let reduced: CGFloat = 10
+        let minimal: CGFloat = 6
+        let minimumComfortable: CGFloat = columns >= 5 ? 50 : 54
+
+        func averageWidth(_ padding: CGFloat) -> CGFloat {
+            guard columns > 0 else { return 0 }
+            return (width - padding * 2 - gap * CGFloat(max(0, columns - 1))) / CGFloat(columns)
+        }
+
+        if averageWidth(preferred) >= minimumComfortable { return preferred }
+        if averageWidth(reduced) >= minimumComfortable { return reduced }
+        return minimal
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateButtonStyles()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            window.acceptsMouseMovedEvents = true
+        } else if hoveredTag != nil {
+            hoveredTag = nil
+            updateButtonStyles()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit != nil, hit !== self {
+            return self
+        }
+        return hit
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        let tag = button(at: location)?.tag
+        guard tag != hoveredTag else { return }
+        hoveredTag = tag
+        updateButtonStyles()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard hoveredTag != nil else { return }
+        hoveredTag = nil
+        updateButtonStyles()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.type == .leftMouseDown else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        pressedTag = button(at: location)?.tag
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard event.type == .leftMouseUp else { return }
+        defer { pressedTag = nil }
+        guard let pressedTag else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        guard let releasedTag = button(at: location)?.tag, releasedTag == pressedTag else { return }
+        guard selectedTag != pressedTag else { return }
+        selectedTag = pressedTag
+        updateButtonStyles()
+        onSelect(pressedTag)
+    }
+
+    private func button(at location: NSPoint) -> NSButton? {
+        buttons.first { $0.frame.contains(location) }
+    }
+
+    private func isLightMode() -> Bool {
+        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+    }
+
+    private func hoverPlateColor() -> CGColor {
+        if isLightMode() {
+            return NSColor.black.withAlphaComponent(0.095).cgColor
+        }
+        return NSColor.labelColor.withAlphaComponent(0.06).cgColor
+    }
+
+    func updateSelection(_ tag: Int) {
+        selectedTag = tag
+        updateButtonStyles()
+    }
+
+    private func updateButtonStyles() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        for button in buttons {
+            let active = button.tag == selectedTag
+            let hovered = button.tag == hoveredTag
+            button.state = active ? .on : .off
+            button.layer?.backgroundColor = active
+                ? NSColor.controlAccentColor.cgColor
+                : (hovered ? hoverPlateColor() : NSColor.clear.cgColor)
+            let tint: NSColor = active ? .white : .secondaryLabelColor
+            for content in button.subviews.compactMap({ $0 as? TabContent }) {
+                for view in content.arrangedSubviews {
+                    (view as? NSTextField)?.textColor = tint
+                    (view as? NSImageView)?.contentTintColor = tint
+                }
+            }
+            if let indicator = indicators[ObjectIdentifier(button)] {
+                indicator.track.layer?.backgroundColor = (
+                    active
+                        ? NSColor.black.withAlphaComponent(0.22)
+                        : NSColor.tertiaryLabelColor.withAlphaComponent(0.22)
+                ).cgColor
+                indicator.fill.layer?.backgroundColor = indicator.fillColor.cgColor
+                indicator.fill.isHidden = indicator.ratio <= 0
+            }
+            button.setAccessibilitySelected(active)
+        }
+    }
+}
+
+// MARK: - QuotaMenu Controller
 
 private final class QuotaMenu: NSObject {
     let menu = NSMenu()
     let model: Model
     var selected = 0
     weak var slot: StatusSlot?
-    var tabs = [NSButton]()
+    var switcher: ProviderSwitcherView?
     var groups = [(Int, NSMenuItem)]()
 
     init(_ data: Model, slot: StatusSlot) {
@@ -151,158 +768,59 @@ private final class QuotaMenu: NSObject {
         menu.autoenablesItems = false
         selected = data.providers.firstIndex { $0.id == (slot.merged ? data.selected : slot.key) }.map { $0 + 1 } ?? 0
         if data.providers.count == 1 { selected = 1 }
+
         if slot.merged && data.providers.count > 1 {
-            let columns = min(4, data.providers.count + 1)
-            let stacked = data.providers.count > 2
-            let tabHeight: CGFloat = stacked ? 38 : 32
-            let topPad: CGFloat = 8
-            let bottomPad: CGFloat = 6
-            let rowCount = data.providers.count / columns + 1
-            let tabWidth = (width - tabMargin * 2 - tabGap * CGFloat(columns - 1)) / CGFloat(columns)
-            let headerHeight = topPad + CGFloat(rowCount) * tabHeight + CGFloat(max(0, rowCount - 1)) * tabGap + bottomPad
-            let header = Section(headerHeight)
-            let iconSize: CGFloat = stacked ? 15 : 14
-            for index in 0...data.providers.count {
-                let provider = index == 0 ? nil : data.providers[index - 1]
-                let tab = NSButton(title: provider?.name ?? data.overview, target: self, action: #selector(selectTab))
-                tab.tag = index
-                let col = CGFloat(index % columns)
-                let row = CGFloat(index / columns)
-                tab.frame = NSRect(
-                    x: tabMargin + col * (tabWidth + tabGap),
-                    y: topPad + row * (tabHeight + tabGap),
-                    width: tabWidth,
-                    height: tabHeight
-                )
-                tab.isBordered = false
-                let title = tab.title
-                tab.toolTip = title
-                tab.setAccessibilityLabel(title)
-                tab.title = ""
-                let icon = NSImageView()
-                icon.image = provider.flatMap { NSImage(contentsOfFile: data.icons + "/" + $0.id + "Template@2x.png") }
-                    ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: title)
-                icon.image?.isTemplate = true
-                icon.imageScaling = .scaleProportionallyUpOrDown
-                let label = NSTextField(labelWithString: title)
-                label.font = .systemFont(ofSize: stacked ? 9.5 : 11.5, weight: .medium)
-                label.lineBreakMode = .byTruncatingTail
-                label.alignment = stacked ? .center : .left
-                let content = TabContent(views: [icon, label])
-                content.orientation = stacked ? .vertical : .horizontal
-                content.alignment = stacked ? .centerX : .centerY
-                content.spacing = stacked ? 2 : 4
-                content.translatesAutoresizingMaskIntoConstraints = false
-                tab.addSubview(content)
-                let hasBar = provider?.fill != nil
-                NSLayoutConstraint.activate([
-                    icon.widthAnchor.constraint(equalToConstant: iconSize),
-                    icon.heightAnchor.constraint(equalToConstant: iconSize),
-                    content.centerXAnchor.constraint(equalTo: tab.centerXAnchor),
-                    content.centerYAnchor.constraint(equalTo: tab.centerYAnchor, constant: stacked ? -1.5 : (hasBar ? -1 : 0)),
-                    content.widthAnchor.constraint(lessThanOrEqualTo: tab.widthAnchor, constant: stacked ? -6 : -10)
-                ])
-                tab.wantsLayer = true
-                tab.layer?.cornerRadius = 7
-                if let provider, let fill = provider.fill {
-                    let bar = Meter()
-                    bar.isTabIndicator = true
-                    bar.translatesAutoresizingMaskIntoConstraints = false
-                    bar.fill = fill
-                    bar.accent = provider.accent
-                    tab.addSubview(bar)
-                    NSLayoutConstraint.activate([
-                        bar.leadingAnchor.constraint(equalTo: tab.leadingAnchor, constant: 8),
-                        bar.trailingAnchor.constraint(equalTo: tab.trailingAnchor, constant: -8),
-                        bar.bottomAnchor.constraint(equalTo: tab.bottomAnchor, constant: -2),
-                        bar.heightAnchor.constraint(equalToConstant: 2)
-                    ])
-                }
-                tabs.append(tab)
-                header.addSubview(tab)
+            let view = ProviderSwitcherView(
+                data: data,
+                selected: selected,
+                width: CardLayout.width
+            ) { [weak self] tag in
+                self?.selectTab(tag)
             }
-            add(header)
+            switcher = view
+            menu.addItem(MenuCardMenuItem(view: view, isEnabled: true))
         }
+
         if data.providers.isEmpty {
             let item = menu.addItem(withTitle: data.empty, action: nil, keyEquivalent: "")
             item.isEnabled = false
         }
-        let headerTitleHeight: CGFloat = 17
-        let secondaryLineHeight: CGFloat = 14
-        let metricTitleHeight: CGFloat = 16
-        let barHeight: CGFloat = 6
+
         for (index, provider) in data.providers.enumerated() {
             let group = index + 1
-            if !tabs.isEmpty { divider(group) }
-            // Heading: 6pt top, 14pt .semibold title, 4pt gap, 11pt .regular row 2,
-            // 8pt bottom padding, inset hairline (20pt H inset), 4pt trailing (+ 6pt top on next row = 10pt gap).
-            let hasRows = !provider.rows.isEmpty
-            let heading = Section(6 + headerTitleHeight + 4 + secondaryLineHeight + 8 + (hasRows ? 1 + 4 : 0))
-            heading.line([provider.name], y: 6, fontSize: 14, weight: .semibold)
-            heading.line([provider.status, provider.plan], y: 6 + headerTitleHeight + 4, secondary: true)
-            if hasRows {
-                heading.hairline(y: 6 + headerTitleHeight + 4 + secondaryLineHeight + 8)
-            }
-            add(heading, group)
-            for row in provider.rows {
-                let notes = [row.note, row.forecast, row.hint]
-                let hasNotes = notes.contains { !$0.isEmpty }
-                let barY: CGFloat = 6 + metricTitleHeight + 7
-                let notesY: CGFloat = row.fill == nil
-                    ? 6 + metricTitleHeight + 4
-                    : barY + barHeight + 7
-                let contentBottom: CGFloat
-                if hasNotes {
-                    contentBottom = notesY + secondaryLineHeight
-                } else if row.fill != nil {
-                    contentBottom = barY + barHeight
-                } else {
-                    contentBottom = 6 + metricTitleHeight
-                }
-                let section = Section(contentBottom + 8)
-                section.line([row.title + " " + row.value, row.reset], y: 6, fontSize: 13, weight: .medium)
-                if let fill = row.fill {
-                    let bar = Meter(frame: NSRect(x: horizontalInset, y: barY, width: contentWidth, height: barHeight))
-                    bar.fill = fill
-                    bar.marker = row.marker
-                    bar.warning = row.warning
-                    bar.accent = provider.accent
-                    section.addSubview(bar)
-                }
-                if hasNotes {
-                    section.line(notes, y: notesY, secondary: true)
-                }
-                add(section, group)
-            }
-            for detail in provider.details {
+            if switcher != nil {
                 divider(group)
-                let section = Section(6 + metricTitleHeight + 4 + secondaryLineHeight + 8)
-                section.line([detail.title], y: 6, fontSize: 13, weight: .medium)
-                section.line([detail.value, detail.time], y: 6 + metricTitleHeight + 4, secondary: true)
-                add(section, group)
             }
+            let hosting = MenuHostingView(
+                rootView: ProviderCardView(provider: provider),
+                width: CardLayout.width
+            )
+            let item = MenuCardMenuItem(view: hosting, isEnabled: false)
+            menu.addItem(item)
+            groups.append((group, item))
         }
+
         for (i, command) in data.actions.enumerated() {
-            if i == 0 || i == 4 || i == 5 { divider(0) }
+            if i == 0 || i == 4 || i == 5 {
+                divider(0)
+            }
             let item = menu.addItem(withTitle: command.label, action: #selector(run), keyEquivalent: command.key)
             item.target = self
             item.tag = i + 1
             item.isEnabled = command.disabled != true
         }
+
         update()
     }
 
-    func add(_ view: NSView, _ group: Int = 0) {
-        let item = NSMenuItem()
-        item.view = view
-        menu.addItem(item)
-        if group > 0 { groups.append((group, item)) }
-    }
-    func divider(_ group: Int) {
+    private func divider(_ group: Int) {
         let item = NSMenuItem.separator()
         menu.addItem(item)
-        if group > 0 { groups.append((group, item)) }
+        if group > 0 {
+            groups.append((group, item))
+        }
     }
+
     private var provider: Model.Provider? {
         selected == 0 ? nil : model.providers[selected - 1]
     }
@@ -326,9 +844,10 @@ private final class QuotaMenu: NSObject {
             }
         }
     }
-    @objc func selectTab(_ sender: NSButton) {
-        guard selected != sender.tag else { return }
-        selected = sender.tag
+
+    private func selectTab(_ tag: Int) {
+        guard selected != tag else { return }
+        selected = tag
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             update()
@@ -338,22 +857,16 @@ private final class QuotaMenu: NSObject {
         }
         sendEvent(0, provider)
     }
-    func update() {
-        for tab in tabs {
-            let active = tab.tag == selected
-            tab.layer?.backgroundColor = active ? NSColor.controlAccentColor.cgColor : nil
-            let tint: NSColor = active ? .white : .secondaryLabelColor
-            for content in tab.subviews.compactMap({ $0 as? TabContent }) {
-                for view in content.arrangedSubviews {
-                    (view as? NSTextField)?.textColor = tint
-                    (view as? NSImageView)?.contentTintColor = tint
-                }
-            }
-            tab.setAccessibilitySelected(active)
+
+    private func update() {
+        switcher?.updateSelection(selected)
+        for (group, item) in groups {
+            item.isHidden = selected != 0 && group != selected
         }
-        for (group, item) in groups { item.isHidden = selected != 0 && group != selected }
     }
 }
+
+// MARK: - Status Bar Slot & C ABI
 
 // Keep the system status item alive across readout changes. AppKit owns positioning,
 // display selection and menu tracking, including when a tab changes the menu height.

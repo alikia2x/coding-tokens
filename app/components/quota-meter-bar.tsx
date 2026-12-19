@@ -203,7 +203,7 @@ export function QuotaMeterRow({
 			: null;
 
 	return (
-		<div className="space-y-2">
+		<div className="space-y-1.5">
 			<div className="flex items-baseline justify-between gap-2.5">
 				<div className="flex min-w-0 items-baseline gap-2">
 					<span className="truncate text-[13px] font-medium text-foreground tabular-nums">
@@ -214,7 +214,7 @@ export function QuotaMeterRow({
 					</span>
 				</div>
 				{resetLabel ? (
-					<span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
+					<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
 						{resetLabel}
 					</span>
 				) : null}
@@ -237,7 +237,7 @@ export function QuotaMeterRow({
 
 			{!compact &&
 			(pace || showSessionEquivalent || dailyTargetText || showAmountLine) ? (
-				<div className="space-y-0.5 text-[11.5px] text-muted-foreground">
+				<div className="space-y-0.5 text-[11px] text-muted-foreground">
 					{pace && paceLeftText ? (
 						<div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 tabular-nums">
 							<span
@@ -369,7 +369,7 @@ export function ResetCreditsSection({
 	return (
 		<div
 			className={cn(
-				"flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11.5px]",
+				"flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]",
 				bordered && "border-t border-border-subtle/60 pt-2.5",
 				className,
 			)}

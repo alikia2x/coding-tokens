@@ -345,7 +345,7 @@ export function TrayPopoverPage() {
 	return (
 		<div
 			ref={rootRef}
-			className="w-full select-none overflow-hidden rounded-2xl border border-border/80 bg-popover/95 text-popover-foreground shadow-2xl backdrop-blur-xl"
+			className="mx-auto w-[316px] max-w-full select-none overflow-hidden rounded-2xl border border-border/80 bg-popover/95 text-popover-foreground shadow-2xl backdrop-blur-xl"
 		>
 			{activeProviders.length > 1 ? (
 				<nav
@@ -443,7 +443,7 @@ export function TrayPopoverPage() {
 						<p className="text-[13px] font-medium text-foreground">
 							{t("quotas.popover.empty")}
 						</p>
-						<p className="text-[11.5px] leading-relaxed text-muted-foreground">
+						<p className="text-[11px] leading-relaxed text-muted-foreground">
 							{t("quotas.popover.emptyHint")}
 						</p>
 						<Button
@@ -557,11 +557,11 @@ function OverviewProviderSection({
 			<div className="flex items-start justify-between gap-2.5">
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-center gap-2">
-						<span className="truncate text-[14px] font-semibold text-foreground">
+						<span className="truncate text-[13px] font-semibold text-foreground">
 							{snapshot.displayName}
 						</span>
 					</div>
-					<p className="mt-1 text-[11.5px] text-muted-foreground tabular">
+					<p className="mt-1 text-[11px] text-muted-foreground tabular">
 						{updatedLabel}
 					</p>
 				</div>
@@ -571,12 +571,12 @@ function OverviewProviderSection({
 						<div className="flex flex-col items-end text-right">
 							<div className="flex items-baseline gap-2">
 								{planLabel ? (
-									<span className="text-[11.5px] font-medium text-muted-foreground">
+									<span className="text-[11px] font-medium text-muted-foreground">
 										{planLabel}
 									</span>
 								) : null}
 								{spendSummary ? (
-									<span className="text-[11.5px] text-muted-foreground tabular">
+									<span className="text-[11px] text-muted-foreground tabular">
 										{spendSummary}
 									</span>
 								) : null}
@@ -591,7 +591,7 @@ function OverviewProviderSection({
 				<div className="my-2.5 h-px bg-border-subtle/70" />
 			) : null}
 
-			<div className="space-y-3.5">
+			<div className="space-y-3">
 				{visibleWindows.map((window) => (
 					<QuotaMeterRow
 						key={window.id}
@@ -665,11 +665,11 @@ function ProviderDetailSection({
 							harnessId={snapshot.harnessId}
 							className="size-4 shrink-0"
 						/>
-						<h2 className="truncate text-[14px] font-semibold text-foreground">
+						<h2 className="truncate text-[13px] font-semibold text-foreground">
 							{snapshot.displayName}
 						</h2>
 					</div>
-					<div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
+					<div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
 						<span className="tabular">{updatedLabel}</span>
 						{snapshot.accountLabel ? (
 							<span className="min-w-0 select-text truncate">
@@ -683,12 +683,12 @@ function ProviderDetailSection({
 					{planLabel || spendSummary ? (
 						<div className="flex flex-col items-end text-right">
 							{planLabel ? (
-								<span className="text-[11.5px] font-medium text-muted-foreground">
+								<span className="text-[11px] font-medium text-muted-foreground">
 									{planLabel}
 								</span>
 							) : null}
 							{spendSummary ? (
-								<span className="select-text text-[11.5px] text-muted-foreground tabular">
+								<span className="select-text text-[11px] text-muted-foreground tabular">
 									{spendSummary}
 								</span>
 							) : null}
@@ -710,7 +710,7 @@ function ProviderDetailSection({
 
 			<div className="my-2.5 h-px bg-border-subtle/70" />
 
-			<div className="space-y-3.5">
+			<div className="space-y-3">
 				{visibleWindows.map((window) => (
 					<QuotaMeterRow
 						key={window.id}
@@ -724,7 +724,7 @@ function ProviderDetailSection({
 				))}
 
 				{hasExtraUsage && snapshot.extraUsage ? (
-					<div className="flex items-center justify-between gap-3 border-t border-border-subtle/60 pt-2.5 text-[11.5px]">
+					<div className="flex items-center justify-between gap-3 border-t border-border-subtle/60 pt-2.5 text-[11px]">
 						<span className="min-w-0 truncate text-muted-foreground">
 							{localizeExtraUsageLabel(t, snapshot.extraUsage)}
 						</span>
@@ -744,7 +744,7 @@ function ProviderDetailSection({
 				) : null}
 
 				{snapshot.stale || diagnosticDetail ? (
-					<div className="flex items-start gap-1.5 border-t border-border-subtle/60 pt-2.5 text-[11.5px] text-warning">
+					<div className="flex items-start gap-1.5 border-t border-border-subtle/60 pt-2.5 text-[11px] text-warning">
 						<AlertTriangle className="mt-0.5 size-3 shrink-0" />
 						<span className="min-w-0 select-text leading-snug">
 							{snapshot.stale ? staleText : diagnosticDetail}

@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Refactored native macOS menu bar quota cards in `desktop/QuotaMenu.swift` to SwiftUI views hosted in `NSMenu` via `NSHostingView` (keeping the AppKit tab switcher), and aligned the webview tray popover width, heading scale, metadata sizing, and row spacing in `app/pages/tray-popover.tsx` and `app/components/quota-meter-bar.tsx`.
 - Restored minimized main windows via `unminimize()` before showing and activating across platforms, and switched Linux to the native AppIndicator tray menu fallback (`usePopover: false`).
 - Refined menu bar and tray popover typography and spacing across `desktop/QuotaMenu.swift`, `app/pages/tray-popover.tsx`, and `app/components/quota-meter-bar.tsx`, including wider horizontal insets, an inset hairline divider below provider headings, balanced font sizes and weights with tabular numerals, baseline-aligned metric rows, more open vertical spacing, and tighter action row height.
 
