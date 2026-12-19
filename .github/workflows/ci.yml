@@ -84,6 +84,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build app bundle
+        if: matrix.name != 'macOS x64'
         run: bun run build:app
         env:
           CREATE_DMG: "false"
