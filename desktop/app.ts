@@ -132,23 +132,72 @@ const { server, port } = startServer({
 	},
 });
 
-mainWindow = new BrowserWindow({
-	title: "Coding Tokens",
-	url: `http://127.0.0.1:${port}`,
-	frame: {
-		width: 1360,
-		height: 900,
-	},
-	titleBarStyle: isMac ? "hiddenInset" : "default",
-	trafficLightOffset: isMac ? { x: 14, y: 5 } : undefined,
-});
+const createMainWindow = (): BrowserWindow => {
+	const win = new BrowserWindow({
+		title: "Coding Tokens",
+		url: `http://127.0.0.1:${port}`,
+		frame: {
+			width: 1360,
+			height: 900,
+		},
+		titleBarStyle: isMac ? "hiddenInset" : "default",
+		trafficLightOffset: isMac ? { x: 14, y: 5 } : undefined,
+		hidden: true,
+	});
+	attachWindowMinSizeGuard(win, DEFAULT_MIN_WINDOW_SIZE);
 
-attachWindowMinSizeGuard(mainWindow, DEFAULT_MIN_WINDOW_SIZE);
+	win.on("will-close", (event) => {
+		const closeEvent = event as { response?: { allow: boolean } } | undefined;
+		const shouldHideToTray =
+			!isQuitting &&
+			trayController.isAvailable() &&
+			store.readSettings().closeToTray !== false;
+		if (shouldHideToTray) {
+			if (closeEvent) {
+				closeEvent.response = { allow: false };
+			}
+			hideMainWindow();
+			return;
+		}
+		if (closeEvent) {
+			closeEvent.response = { allow: true };
+		}
+	});
+
+	win.on("close", () => {
+		if (mainWindow === win) {
+			mainWindow = undefined;
+		}
+		mainWindowVisible = false;
+		trayController.setWindowVisible(false);
+		if (
+			isQuitting ||
+			store.readSettings().closeToTray === false ||
+			!trayController.isAvailable()
+		) {
+			quitDesktopApp();
+		} else {
+			syncDockIconVisibility(undefined, { activateWindow: false });
+		}
+	});
+
+	return win;
+};
 
 let isQuitting = false;
-let mainWindowVisible = true;
+let mainWindowVisible = false;
 let serverStopped = false;
 let unsubscribeEvents: (() => void) | null = null;
+let pendingFullscreenHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+const clearPendingFullscreenHide = () => {
+	if (pendingFullscreenHideTimer) {
+		clearTimeout(pendingFullscreenHideTimer);
+		pendingFullscreenHideTimer = null;
+	}
+};
+
+mainWindow = createMainWindow();
 
 const stopDesktopServer = () => {
 	if (serverStopped) return;
@@ -172,45 +221,106 @@ const readInitialQuotas = () => {
 	}
 };
 
-const syncDockIconVisibility = (settings = store.readSettings()) => {
+const syncDockIconVisibility = (
+	settings = store.readSettings(),
+	options?: { activateWindow?: boolean },
+) => {
 	if (!isMac) return;
+	const shouldShow = shouldShowMacDockIcon({
+		alwaysHideDockIcon: settings.alwaysHideDockIcon,
+		mainWindowVisible,
+		trayAvailable: trayController.isAvailable(),
+	});
+	const activateWindow = options?.activateWindow ?? false;
 	try {
-		Utils.setDockIconVisible(
-			shouldShowMacDockIcon({
-				hideDockIcon: settings.hideDockIcon,
-				mainWindowVisible,
-				trayAvailable: trayController.isAvailable(),
-			}),
-		);
+		if (nativeStatusBar?.syncAppActivation(shouldShow, activateWindow)) {
+			return;
+		}
+		if (Utils.isDockIconVisible() !== shouldShow) {
+			Utils.setDockIconVisible(shouldShow);
+		}
 	} catch (error) {
 		console.error("Failed to sync macOS Dock icon visibility", error);
 	}
 };
 
 const showMainWindow = () => {
-	if (!mainWindow) return;
+	clearPendingFullscreenHide();
+	let win = mainWindow;
+	if (!win) {
+		win = createMainWindow();
+		mainWindow = win;
+	}
 	try {
-		if (mainWindow.isMinimized()) {
-			mainWindow.unminimize();
+		if (win.isMinimized()) {
+			win.unminimize();
 		}
-	} catch {}
-	mainWindow.show();
-	mainWindow.activate();
+		win.show();
+		win.activate();
+	} catch {
+		mainWindow = undefined;
+		win = createMainWindow();
+		mainWindow = win;
+		try {
+			win.show();
+			win.activate();
+		} catch {}
+	}
 	mainWindowVisible = true;
 	trayController.setWindowVisible(true);
-	syncDockIconVisibility();
+	syncDockIconVisibility(undefined, { activateWindow: true });
+};
+
+const finishHideMainWindow = (win: BrowserWindow) => {
+	clearPendingFullscreenHide();
+	if (mainWindow !== win) return;
+	try {
+		win.hide();
+	} catch {}
+	mainWindowVisible = false;
+	trayController.setWindowVisible(false);
+	syncDockIconVisibility(undefined, { activateWindow: false });
 };
 
 const hideMainWindow = () => {
-	if (!mainWindow) return;
-	mainWindow.hide();
-	mainWindowVisible = false;
-	trayController.setWindowVisible(false);
-	syncDockIconVisibility();
+	const win = mainWindow;
+	if (!win) return;
+	clearPendingFullscreenHide();
+	let isFullScreen = false;
+	try {
+		isFullScreen = win.isFullScreen();
+	} catch {}
+	if (isFullScreen) {
+		try {
+			win.setFullScreen(false);
+		} catch {}
+		const deadline = Date.now() + 1200;
+		const waitForExit = () => {
+			if (mainWindow !== win) {
+				clearPendingFullscreenHide();
+				return;
+			}
+			let stillFullScreen = false;
+			try {
+				stillFullScreen = win.isFullScreen();
+			} catch {}
+			if (!stillFullScreen || Date.now() >= deadline) {
+				finishHideMainWindow(win);
+				return;
+			}
+			pendingFullscreenHideTimer = setTimeout(waitForExit, 50);
+			pendingFullscreenHideTimer.unref?.();
+		};
+		pendingFullscreenHideTimer = setTimeout(waitForExit, 50);
+		pendingFullscreenHideTimer.unref?.();
+		return;
+	}
+	finishHideMainWindow(win);
 };
 
 const quitDesktopApp = () => {
 	isQuitting = true;
+	clearPendingFullscreenHide();
 	popoverController?.dispose();
 	trayController.remove();
 	stopDesktopServer();
@@ -242,11 +352,7 @@ const handlePopoverAction = (action: DesktopPopoverAction) => {
 			break;
 		case "toggle-window":
 			popoverController?.hide();
-			if (mainWindowVisible) {
-				hideMainWindow();
-			} else {
-				showMainWindow();
-			}
+			showMainWindow();
 			break;
 		case "select-provider":
 			store.writeSettings({
@@ -271,11 +377,7 @@ const handlePopoverAction = (action: DesktopPopoverAction) => {
 const handleTrayAction = (action: TrayAction) => {
 	switch (action.type) {
 		case "toggle-window":
-			if (mainWindowVisible) {
-				hideMainWindow();
-			} else {
-				showMainWindow();
-			}
+			showMainWindow();
 			break;
 		case "open-quotas":
 			navigateMainWindow("/quotas");
@@ -321,7 +423,7 @@ const nativeStatusBar = loadNativeMenu(VIEWS_FOLDER, (command, provider) => {
 			handleTrayAction({ type: "open-tray-settings" });
 			break;
 		case 4:
-			handleTrayAction({ type: "toggle-window" });
+			showMainWindow();
 			break;
 		case 5:
 			showMainWindow();
@@ -360,7 +462,7 @@ const trayController = createDesktopTrayController({
 	},
 });
 
-syncDockIconVisibility();
+showMainWindow();
 
 const trayRefreshInterval = setInterval(() => trayController.update({}), 30000);
 trayRefreshInterval.unref();
@@ -370,7 +472,7 @@ unsubscribeEvents = store.subscribeEvents((event) => {
 		trayController.update({ payload: event.data });
 	} else if (event.event === "settings:updated") {
 		trayController.update({ settings: event.data });
-		syncDockIconVisibility(event.data);
+		syncDockIconVisibility(event.data, { activateWindow: mainWindowVisible });
 	}
 });
 
@@ -378,48 +480,13 @@ void updater.init().catch((error) => {
 	console.error("Failed to initialize updater", error);
 });
 
-mainWindow.on("will-close", (event) => {
-	const closeEvent = event as { response?: { allow: boolean } } | undefined;
-	const shouldHideToTray =
-		!isQuitting &&
-		trayController.isAvailable() &&
-		store.readSettings().closeToTray !== false;
-	if (shouldHideToTray) {
-		if (closeEvent) {
-			closeEvent.response = { allow: false };
-		}
-		hideMainWindow();
-		return;
-	}
-	if (closeEvent) {
-		closeEvent.response = { allow: true };
-	}
-});
-
-mainWindow.on("close", () => {
-	mainWindowVisible = false;
-	trayController.setWindowVisible(false);
-	if (
-		isQuitting ||
-		store.readSettings().closeToTray === false ||
-		!trayController.isAvailable()
-	) {
-		quitDesktopApp();
-	} else {
-		syncDockIconVisibility();
-	}
-});
-
 Electrobun.events.on("reopen", () => {
-	if (mainWindow) {
-		showMainWindow();
-	} else {
-		syncDockIconVisibility();
-	}
+	showMainWindow();
 });
 
 Electrobun.events.on("before-quit", (event) => {
 	isQuitting = true;
+	clearPendingFullscreenHide();
 	const quitEvent = event as { response?: { allow: boolean } } | undefined;
 	if (quitEvent) {
 		quitEvent.response = { allow: true };
@@ -435,4 +502,4 @@ process.on("SIGTERM", quitDesktopApp);
 console.log(`Coding Tokens window: http://127.0.0.1:${port}`);
 console.log(`Views: ${staticDir}`);
 console.log(`Database: ${databasePath}`);
-console.log(`Window: ${mainWindow.id}`);
+console.log(`Window: ${mainWindow?.id}`);

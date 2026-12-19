@@ -849,32 +849,33 @@ describe("Server REST API Integration Suite", () => {
 			});
 		});
 
-		test("API-T1-07d: PUT /api/settings validates and persists hideDockIcon", async () => {
+		test("API-T1-07d: PUT /api/settings validates and persists alwaysHideDockIcon", async () => {
 			const defaultRes = await dispatchApi("/api/settings");
 			const defaults = await defaultRes.json();
-			expect(defaults.hideDockIcon).toBe(true);
+			expect(defaults.alwaysHideDockIcon).toBe(false);
+			expect("hideDockIcon" in defaults).toBe(false);
 
 			const putRes = await dispatchApi("/api/settings", {
 				method: "PUT",
-				body: { hideDockIcon: false },
+				body: { alwaysHideDockIcon: true },
 			});
 			expect(putRes.status).toBe(200);
 			const updated = await putRes.json();
-			expect(updated.hideDockIcon).toBe(false);
+			expect(updated.alwaysHideDockIcon).toBe(true);
 
 			const badRes = await dispatchApi("/api/settings", {
 				method: "PUT",
-				body: { hideDockIcon: "no" },
+				body: { alwaysHideDockIcon: "no" },
 			});
 			expect(badRes.status).toBe(400);
 
 			const getRes = await dispatchApi("/api/settings");
 			const persisted = await getRes.json();
-			expect(persisted.hideDockIcon).toBe(false);
+			expect(persisted.alwaysHideDockIcon).toBe(true);
 
 			await dispatchApi("/api/settings", {
 				method: "PUT",
-				body: { hideDockIcon: true },
+				body: { alwaysHideDockIcon: false },
 			});
 		});
 

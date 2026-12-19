@@ -481,8 +481,8 @@ function validateSettingsPatch(
 			case "closeToTray":
 				patch.closeToTray = assertBoolean(value, key);
 				break;
-			case "hideDockIcon":
-				patch.hideDockIcon = assertBoolean(value, key);
+			case "alwaysHideDockIcon":
+				patch.alwaysHideDockIcon = assertBoolean(value, key);
 				break;
 			case "showTrayWindowTitle":
 				patch.showTrayWindowTitle = assertBoolean(value, key);

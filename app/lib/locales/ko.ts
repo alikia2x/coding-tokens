@@ -894,8 +894,7 @@ export const ko: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "할당량 새로고침 중...",
 	"quotas.popover.refreshNow": "지금 새로고침",
 	"quotas.popover.menuBarSettings": "메뉴 막대 설정...",
-	"quotas.popover.showWindow": "기본 창 표시",
-	"quotas.popover.hideWindow": "기본 창 숨기기",
+	"quotas.popover.openWindow": "기본 창 열기",
 	"quotas.popover.quit": "종료",
 	"quotas.popover.quitApp": "Coding Tokens 종료",
 	"quotas.popover.empty": "표시할 할당량이 없습니다",
@@ -1043,9 +1042,9 @@ export const ko: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "창을 닫아도 계속 실행",
 	"settings.tray.closeToTrayHint":
 		"기본 창을 닫은 후에도 메뉴 막대나 시스템 트레이에서 다시 열 수 있습니다.",
-	"settings.tray.hideDockIcon": "Dock 아이콘 숨기기",
-	"settings.tray.hideDockIconHint":
-		"Dock에 아이콘을 표시하지 않고 메뉴 막대에서만 실행합니다.",
+	"settings.tray.alwaysHideDockIcon": "항상 Dock 아이콘 숨기기",
+	"settings.tray.alwaysHideDockIconHint":
+		"기본적으로 기본 창을 닫으면 Dock 아이콘이 자동으로 숨겨집니다. 이 옵션을 켜면 창이 열려 있을 때도 계속 숨깁니다.",
 	"settings.tray.quotaAutoRefresh": "자동 새로고침 주기",
 	"settings.tray.quotaAutoRefreshHint":
 		"백그라운드에서 할당량을 얼마나 자주 새로고칠지 선택합니다.",

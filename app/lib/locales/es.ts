@@ -907,8 +907,7 @@ export const es: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "Actualizando cuotas...",
 	"quotas.popover.refreshNow": "Actualizar ahora",
 	"quotas.popover.menuBarSettings": "Ajustes de la barra de menús...",
-	"quotas.popover.showWindow": "Mostrar ventana principal",
-	"quotas.popover.hideWindow": "Ocultar ventana principal",
+	"quotas.popover.openWindow": "Abrir ventana principal",
 	"quotas.popover.quit": "Salir",
 	"quotas.popover.quitApp": "Salir de Coding Tokens",
 	"quotas.popover.empty": "No hay cuotas que mostrar",
@@ -1058,9 +1057,9 @@ export const es: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "Mantener la aplicación en segundo plano",
 	"settings.tray.closeToTrayHint":
 		"Al cerrar la ventana principal, puedes volver a abrirla desde la barra de menús o la bandeja del sistema.",
-	"settings.tray.hideDockIcon": "Ocultar icono del Dock",
-	"settings.tray.hideDockIconHint":
-		"Ejecuta la aplicación solo en la barra de menús, sin mostrar su icono en el Dock.",
+	"settings.tray.alwaysHideDockIcon": "Ocultar siempre el icono del Dock",
+	"settings.tray.alwaysHideDockIconHint":
+		"De forma predeterminada, el icono del Dock se oculta automáticamente al cerrar la ventana principal. Activa esta opción para mantenerlo oculto incluso con la ventana abierta.",
 	"settings.tray.quotaAutoRefresh": "Frecuencia de actualización",
 	"settings.tray.quotaAutoRefreshHint":
 		"Elige cada cuánto se actualizan las cuotas en segundo plano.",

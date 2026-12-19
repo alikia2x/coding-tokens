@@ -911,8 +911,7 @@ export const de: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "Kontingente werden aktualisiert...",
 	"quotas.popover.refreshNow": "Jetzt aktualisieren",
 	"quotas.popover.menuBarSettings": "Einstellungen für die Menüleiste...",
-	"quotas.popover.showWindow": "Hauptfenster anzeigen",
-	"quotas.popover.hideWindow": "Hauptfenster ausblenden",
+	"quotas.popover.openWindow": "Hauptfenster öffnen",
 	"quotas.popover.quit": "Beenden",
 	"quotas.popover.quitApp": "Coding Tokens beenden",
 	"quotas.popover.empty": "Keine Kontingente zum Anzeigen",
@@ -1062,9 +1061,9 @@ export const de: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "Im Hintergrund weiterlaufen",
 	"settings.tray.closeToTrayHint":
 		"Nach dem Schließen können Sie das Hauptfenster über die Menüleiste oder den Infobereich wieder öffnen.",
-	"settings.tray.hideDockIcon": "Dock-Symbol ausblenden",
-	"settings.tray.hideDockIconHint":
-		"Nur in der Menüleiste ausführen, ohne ein Symbol im Dock anzuzeigen.",
+	"settings.tray.alwaysHideDockIcon": "Dock-Symbol immer ausblenden",
+	"settings.tray.alwaysHideDockIconHint":
+		"Standardmäßig wird das Dock-Symbol automatisch ausgeblendet, wenn das Hauptfenster geschlossen ist. Aktivieren Sie diese Option, um es auch bei geöffnetem Fenster auszublenden.",
 	"settings.tray.quotaAutoRefresh": "Aktualisierungsintervall",
 	"settings.tray.quotaAutoRefreshHint":
 		"Legen Sie fest, wie oft die Kontingente im Hintergrund aktualisiert werden.",

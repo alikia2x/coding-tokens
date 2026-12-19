@@ -921,23 +921,7 @@ private final class QuotaMenu: NSObject {
     }
 
     @objc func run(_ sender: NSMenuItem) {
-        let shouldActivate: Bool
-        switch sender.tag {
-        case 1, 3, 5:
-            shouldActivate = true
-        case 4:
-            shouldActivate = !NSApp.windows.contains {
-                $0.isVisible && !$0.isMiniaturized && $0.level == .normal && $0.canBecomeMain
-            }
-        default:
-            shouldActivate = false
-        }
         sendEvent(sender.tag, provider)
-        if shouldActivate {
-            DispatchQueue.main.async {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-        }
     }
 
     private func selectTab(_ tag: Int) {
@@ -1054,6 +1038,33 @@ public func nextMenuEvent() -> Int32 {
     lock.lock()
     defer { lock.unlock() }
     return events.isEmpty ? -1 : events.removeFirst()
+}
+
+private func applyAppActivation(regular: Bool, activateWindow: Bool) {
+    let target: NSApplication.ActivationPolicy = regular ? .regular : .accessory
+    if NSApp.activationPolicy() != target {
+        NSApp.setActivationPolicy(target)
+    }
+    if activateWindow {
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: {
+            $0.level == .normal && $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized
+        }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+}
+
+@_cdecl("syncAppActivation")
+public func syncAppActivation(_ regular: Bool, _ activateWindow: Bool) {
+    if Thread.isMainThread {
+        applyAppActivation(regular: regular, activateWindow: activateWindow)
+    } else {
+        DispatchQueue.main.async {
+            applyAppActivation(regular: regular, activateWindow: activateWindow)
+        }
+    }
 }
 
 @_cdecl("removeStatusItems")

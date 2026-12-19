@@ -59,7 +59,6 @@ type PopoverTab = "overview" | QuotaProviderId;
 interface PopoverOpenEventDetail {
 	providerId?: QuotaProviderId | null;
 	tab?: PopoverTab | null;
-	mainWindowVisible?: boolean;
 }
 
 const MAX_OVERVIEW_PROVIDERS = 6;
@@ -104,7 +103,6 @@ export function TrayPopoverPage() {
 	const refreshQuotas = useRefreshQuotas();
 	const { settings } = useSettings();
 	const [activeTab, setActiveTab] = useState<PopoverTab>(resolveInitialTab);
-	const [mainWindowVisible, setMainWindowVisible] = useState(true);
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	const [refreshingProvider, setRefreshingProvider] =
 		useState<QuotaProviderId | null>(null);
@@ -208,9 +206,6 @@ export function TrayPopoverPage() {
 			} else {
 				setActiveTab("overview");
 			}
-			if (typeof detail?.mainWindowVisible === "boolean") {
-				setMainWindowVisible(detail.mainWindowVisible);
-			}
 			lastReportedHeightRef.current = 0;
 			setNowMs(Date.now());
 			window.requestAnimationFrame(() => {
@@ -256,8 +251,7 @@ export function TrayPopoverPage() {
 		[isRefreshing, refreshQuotas],
 	);
 
-	const handleToggleWindow = useCallback(() => {
-		setMainWindowVisible((prev) => !prev);
+	const handleOpenWindow = useCallback(() => {
 		firePopoverAction({ type: "toggle-window" });
 	}, []);
 
@@ -506,12 +500,8 @@ export function TrayPopoverPage() {
 					onClick={() => firePopoverAction({ type: "open-tray-settings" })}
 				/>
 				<PopoverActionRow
-					label={
-						mainWindowVisible
-							? t("quotas.popover.hideWindow")
-							: t("quotas.popover.showWindow")
-					}
-					onClick={handleToggleWindow}
+					label={t("quotas.popover.openWindow")}
+					onClick={handleOpenWindow}
 				/>
 				<div className="my-1 h-px bg-border-subtle/70" />
 				<PopoverActionRow

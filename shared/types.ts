@@ -1498,7 +1498,7 @@ export interface AppSettings {
 	quotaAutoRefreshMinutes?: number;
 	quotaHistoryRetentionDays?: number;
 	closeToTray?: boolean;
-	hideDockIcon?: boolean;
+	alwaysHideDockIcon?: boolean;
 	showTrayWindowTitle?: boolean;
 	trayDisplayMode?: TrayDisplayMode;
 	trayPrimaryProvider?: QuotaProviderId | null;
@@ -1560,7 +1560,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	quotaAutoRefreshMinutes: 5,
 	quotaHistoryRetentionDays: 90,
 	closeToTray: true,
-	hideDockIcon: true,
+	alwaysHideDockIcon: false,
 	showTrayWindowTitle: true,
 	trayDisplayMode: "auto",
 	trayPrimaryProvider: null,

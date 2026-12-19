@@ -1,5 +1,5 @@
 export interface MacDockVisibilityInput {
-	hideDockIcon?: boolean;
+	alwaysHideDockIcon?: boolean;
 	mainWindowVisible: boolean;
 	trayAvailable: boolean;
 }
@@ -7,18 +7,18 @@ export interface MacDockVisibilityInput {
 /**
  * Determine whether the macOS Dock icon should be visible.
  * - Always show the Dock icon if the tray/menu bar item failed to initialize.
- * - Hide the Dock icon when `hideDockIcon` is enabled (the default).
- * - When `hideDockIcon` is explicitly `false`, tie Dock visibility to the main window.
+ * - Keep the Dock icon hidden when `alwaysHideDockIcon` is enabled.
+ * - By default, tie Dock visibility to whether the main window is open.
  */
 export function shouldShowMacDockIcon({
-	hideDockIcon,
+	alwaysHideDockIcon,
 	mainWindowVisible,
 	trayAvailable,
 }: MacDockVisibilityInput): boolean {
 	if (!trayAvailable) {
 		return true;
 	}
-	if (hideDockIcon !== false) {
+	if (alwaysHideDockIcon === true) {
 		return false;
 	}
 	return mainWindowVisible;

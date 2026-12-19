@@ -31,55 +31,62 @@ describe("shouldShowMacDockIcon", () => {
 	test("always shows Dock icon when tray is unavailable", () => {
 		expect(
 			shouldShowMacDockIcon({
-				hideDockIcon: true,
+				alwaysHideDockIcon: true,
 				mainWindowVisible: false,
 				trayAvailable: false,
 			}),
 		).toBe(true);
 		expect(
 			shouldShowMacDockIcon({
-				hideDockIcon: undefined,
+				alwaysHideDockIcon: undefined,
 				mainWindowVisible: true,
 				trayAvailable: false,
 			}),
 		).toBe(true);
 	});
 
-	test("hides Dock icon by default when tray is available", () => {
+	test("follows main window visibility by default when tray is available", () => {
 		expect(
 			shouldShowMacDockIcon({
-				hideDockIcon: undefined,
-				mainWindowVisible: true,
-				trayAvailable: true,
-			}),
-		).toBe(false);
-		expect(
-			shouldShowMacDockIcon({
-				hideDockIcon: true,
-				mainWindowVisible: true,
-				trayAvailable: true,
-			}),
-		).toBe(false);
-		expect(
-			shouldShowMacDockIcon({
-				hideDockIcon: true,
-				mainWindowVisible: false,
-				trayAvailable: true,
-			}),
-		).toBe(false);
-	});
-
-	test("follows main window visibility when hideDockIcon is explicitly false", () => {
-		expect(
-			shouldShowMacDockIcon({
-				hideDockIcon: false,
+				alwaysHideDockIcon: undefined,
 				mainWindowVisible: true,
 				trayAvailable: true,
 			}),
 		).toBe(true);
 		expect(
 			shouldShowMacDockIcon({
-				hideDockIcon: false,
+				alwaysHideDockIcon: undefined,
+				mainWindowVisible: false,
+				trayAvailable: true,
+			}),
+		).toBe(false);
+		expect(
+			shouldShowMacDockIcon({
+				alwaysHideDockIcon: false,
+				mainWindowVisible: true,
+				trayAvailable: true,
+			}),
+		).toBe(true);
+		expect(
+			shouldShowMacDockIcon({
+				alwaysHideDockIcon: false,
+				mainWindowVisible: false,
+				trayAvailable: true,
+			}),
+		).toBe(false);
+	});
+
+	test("always hides Dock icon when alwaysHideDockIcon is true and tray is available", () => {
+		expect(
+			shouldShowMacDockIcon({
+				alwaysHideDockIcon: true,
+				mainWindowVisible: true,
+				trayAvailable: true,
+			}),
+		).toBe(false);
+		expect(
+			shouldShowMacDockIcon({
+				alwaysHideDockIcon: true,
 				mainWindowVisible: false,
 				trayAvailable: true,
 			}),

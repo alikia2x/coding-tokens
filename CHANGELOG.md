@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced the macOS `hideDockIcon` setting with `alwaysHideDockIcon` (defaulting to `false`), so the Dock icon now follows main window visibility automatically when resident in the menu bar and hides only when closed unless always-hidden mode is enabled. Updated the macOS-only Settings switch across all eight locales.
+- Standardized the tray popover and native menu window action to a consistent `Open Main Window` label (`quotas.popover.openWindow` across all eight locales) instead of alternating between show and hide.
+
+### Fixed
+
+- Unified macOS activation policy and window focus synchronization through `syncAppActivation` in `desktop/QuotaMenu.swift`, recreated or restored the main window reliably on menu and `reopen` actions, and exited fullscreen gracefully before hiding the main window to the menu bar.
+
 ## [0.10.1] - 2026-12-19
 
 ### Added

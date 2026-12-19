@@ -908,8 +908,7 @@ export const ja: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "クォータを更新中...",
 	"quotas.popover.refreshNow": "今すぐ更新",
 	"quotas.popover.menuBarSettings": "メニューバーの設定...",
-	"quotas.popover.showWindow": "メインウインドウを表示",
-	"quotas.popover.hideWindow": "メインウインドウを隠す",
+	"quotas.popover.openWindow": "メインウインドウを開く",
 	"quotas.popover.quit": "終了",
 	"quotas.popover.quitApp": "Coding Tokens を終了",
 	"quotas.popover.empty": "表示できるクォータがありません",
@@ -1056,9 +1055,9 @@ export const ja: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "ウインドウを閉じても実行を続ける",
 	"settings.tray.closeToTrayHint":
 		"メインウインドウを閉じても、メニューバーやシステムトレイから開き直せます。",
-	"settings.tray.hideDockIcon": "Dockアイコンを隠す",
-	"settings.tray.hideDockIconHint":
-		"Dockにアイコンを表示せず、メニューバーだけで動作させます。",
+	"settings.tray.alwaysHideDockIcon": "Dockアイコンを常に隠す",
+	"settings.tray.alwaysHideDockIconHint":
+		"既定では、メインウインドウを閉じるとDockアイコンは自動的に隠れます。オンにすると、ウインドウを開いている間も隠したままにします。",
 	"settings.tray.quotaAutoRefresh": "自動更新の間隔",
 	"settings.tray.quotaAutoRefreshHint":
 		"バックグラウンドでクォータを更新する頻度を選びます。",

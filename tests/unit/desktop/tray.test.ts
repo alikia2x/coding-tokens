@@ -720,11 +720,11 @@ describe("buildTrayTitle", () => {
 describe("buildTrayMenu", () => {
 	const nowMs = 1_700_000_000_000;
 
-	test("reflects window visibility and empty provider state in en and zh-CN", () => {
+	test("shows Open Main Window regardless of visibility and empty provider state in en and zh-CN", () => {
 		const visibleMenu = buildTrayMenu(null, true, nowMs, "en");
 		expect(visibleMenu[0]).toEqual({
 			type: "normal",
-			label: "Hide Main Window",
+			label: "Open Main Window",
 			action: "toggle-window",
 		});
 		expect(visibleMenu[1]).toEqual({
@@ -746,7 +746,7 @@ describe("buildTrayMenu", () => {
 		);
 		expect(hiddenMenu[0]).toEqual({
 			type: "normal",
-			label: "Show Main Window",
+			label: "Open Main Window",
 			action: "toggle-window",
 		});
 		const refreshItem = hiddenMenu.find(
@@ -762,7 +762,7 @@ describe("buildTrayMenu", () => {
 		const zhMenu = buildTrayMenu(null, true, nowMs, "zh-CN");
 		expect(zhMenu[0]).toEqual({
 			type: "normal",
-			label: "隐藏主窗口",
+			label: "打开主窗口",
 			action: "toggle-window",
 		});
 		expect(zhMenu[1]).toEqual({
@@ -1420,7 +1420,7 @@ describe("buildTrayMenu", () => {
 			),
 		).toEqual({
 			type: "normal",
-			label: "Show Main Window",
+			label: "Open Main Window",
 			action: "toggle-window",
 		});
 		expect(
@@ -1572,7 +1572,7 @@ describe("parseTrayAction & createDesktopTrayController", () => {
 			expect(controller.getTrayId()).toBe(42);
 			expect(createdTrays[0]?.menus[0]?.[0]).toEqual({
 				type: "normal",
-				label: "Hide Main Window",
+				label: "Open Main Window",
 				action: "toggle-window",
 			});
 
@@ -1582,7 +1582,7 @@ describe("parseTrayAction & createDesktopTrayController", () => {
 			expect(createdTrays[0]?.setImageCalls).toEqual([]);
 			expect(createdTrays[0]?.menus[1]?.[0]).toEqual({
 				type: "normal",
-				label: "Show Main Window",
+				label: "Open Main Window",
 				action: "toggle-window",
 			});
 
@@ -1629,7 +1629,7 @@ describe("parseTrayAction & createDesktopTrayController", () => {
 			expect(createdTrays[1]?.titles.at(-1)).toBe("5h 67%");
 			expect(createdTrays[1]?.menus.at(-1)?.[0]).toEqual({
 				type: "normal",
-				label: "显示主窗口",
+				label: "打开主窗口",
 				action: "toggle-window",
 			});
 			expect(createdTrays[1]?.menus.at(-1)?.[1]).toEqual({
@@ -2637,6 +2637,14 @@ test("native quota menu uses the chosen meter direction and excludes expired res
 		{ title: "Reset credits", value: "1 available", time: "1h" },
 	]);
 	expect(model.actions.find((item) => item.key === "r")?.disabled).toBe(true);
+	expect(model.actions[3]).toEqual({ label: "Open Main Window", key: "" });
+	const hiddenModel = nativeMenuModel(
+		makePayload([snapshot], [], false),
+		makeSettings({ locale: "zh-CN", trayShowUsed: false }),
+		false,
+		now,
+	);
+	expect(hiddenModel.actions[3]).toEqual({ label: "打开主窗口", key: "" });
 });
 
 test("the native status item gets per-tab readouts and follows selection without recreating the tray", () => {

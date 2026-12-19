@@ -895,8 +895,7 @@ export const en = {
 	"quotas.popover.refreshingQuotas": "Refreshing Quotas...",
 	"quotas.popover.refreshNow": "Refresh Now",
 	"quotas.popover.menuBarSettings": "Menu Bar Settings...",
-	"quotas.popover.showWindow": "Show Main Window",
-	"quotas.popover.hideWindow": "Hide Main Window",
+	"quotas.popover.openWindow": "Open Main Window",
 	"quotas.popover.quit": "Quit",
 	"quotas.popover.quitApp": "Quit Coding Tokens",
 	"quotas.popover.empty": "No quotas to show",
@@ -1041,9 +1040,9 @@ export const en = {
 	"settings.tray.closeToTray": "Keep running in the background",
 	"settings.tray.closeToTrayHint":
 		"After you close the main window, you can reopen it from the menu bar or system tray.",
-	"settings.tray.hideDockIcon": "Hide Dock icon",
-	"settings.tray.hideDockIconHint":
-		"Run as a menu bar app without showing an icon in the Dock.",
+	"settings.tray.alwaysHideDockIcon": "Always hide Dock icon",
+	"settings.tray.alwaysHideDockIconHint":
+		"By default, the Dock icon hides automatically when the main window is closed. Turn this on to keep it hidden even while the window is open.",
 	"settings.tray.quotaAutoRefresh": "Refresh interval",
 	"settings.tray.quotaAutoRefreshHint":
 		"Choose how often to refresh quotas in the background.",

@@ -909,8 +909,7 @@ export const fr: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "Actualisation des quotas...",
 	"quotas.popover.refreshNow": "Actualiser maintenant",
 	"quotas.popover.menuBarSettings": "Réglages de la barre des menus...",
-	"quotas.popover.showWindow": "Afficher la fenêtre principale",
-	"quotas.popover.hideWindow": "Masquer la fenêtre principale",
+	"quotas.popover.openWindow": "Ouvrir la fenêtre principale",
 	"quotas.popover.quit": "Quitter",
 	"quotas.popover.quitApp": "Quitter Coding Tokens",
 	"quotas.popover.empty": "Aucun quota à afficher",
@@ -1061,9 +1060,9 @@ export const fr: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "Garder l’application en arrière-plan",
 	"settings.tray.closeToTrayHint":
 		"Après avoir fermé la fenêtre principale, vous pouvez la rouvrir depuis la barre des menus ou la zone de notification.",
-	"settings.tray.hideDockIcon": "Masquer l’icône du Dock",
-	"settings.tray.hideDockIconHint":
-		"Exécuter uniquement dans la barre des menus, sans afficher d’icône dans le Dock.",
+	"settings.tray.alwaysHideDockIcon": "Toujours masquer l’icône du Dock",
+	"settings.tray.alwaysHideDockIconHint":
+		"Par défaut, l’icône du Dock se masque automatiquement lorsque la fenêtre principale est fermée. Activez cette option pour la masquer même lorsque la fenêtre est ouverte.",
 	"settings.tray.quotaAutoRefresh": "Fréquence d’actualisation",
 	"settings.tray.quotaAutoRefreshHint":
 		"Choisissez à quelle fréquence actualiser les quotas en arrière-plan.",

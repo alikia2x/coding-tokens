@@ -886,8 +886,7 @@ export const zhTW: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "正在重新整理額度...",
 	"quotas.popover.refreshNow": "立即重新整理",
 	"quotas.popover.menuBarSettings": "選單列設定...",
-	"quotas.popover.showWindow": "顯示主視窗",
-	"quotas.popover.hideWindow": "隱藏主視窗",
+	"quotas.popover.openWindow": "開啟主視窗",
 	"quotas.popover.quit": "結束",
 	"quotas.popover.quitApp": "結束 Coding Tokens",
 	"quotas.popover.empty": "目前沒有可顯示的額度",
@@ -1023,8 +1022,9 @@ export const zhTW: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "關閉視窗後繼續執行",
 	"settings.tray.closeToTrayHint":
 		"關閉主視窗後，應用程式會在背景執行。可從選單列或系統匣重新開啟視窗。",
-	"settings.tray.hideDockIcon": "隱藏 Dock 圖示",
-	"settings.tray.hideDockIconHint": "僅在選單列執行，不在 Dock 中顯示圖示。",
+	"settings.tray.alwaysHideDockIcon": "始終隱藏 Dock 圖示",
+	"settings.tray.alwaysHideDockIconHint":
+		"預設情況下，關閉主視窗後 Dock 圖示會自動隱藏。開啟後，即使主視窗開啟也保持隱藏。",
 	"settings.tray.quotaAutoRefresh": "額度更新間隔",
 	"settings.tray.quotaAutoRefreshHint":
 		"選擇應用程式在背景自動更新額度的頻率。",

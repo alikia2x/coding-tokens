@@ -29,12 +29,16 @@ import {
 	sortQuotaWindows,
 } from "../app/components/quota-format";
 import { createLocaleTranslator } from "../app/lib/locale-resources";
-import type { NativeStatusBar } from "./tray";
+import { getOpenMainWindowLabel, type NativeStatusBar } from "./tray";
+
+export interface NativeStatusBarHandle extends NativeStatusBar {
+	syncAppActivation(regular: boolean, activateWindow: boolean): boolean;
+}
 
 export function nativeMenuModel(
 	payload: QuotaStatusPayload | null,
 	settings: AppSettings,
-	visible: boolean,
+	_visible: boolean,
 	now = Date.now(),
 ) {
 	const locale = normalizeAppLocale(settings.locale);
@@ -174,9 +178,7 @@ export function nativeMenuModel(
 			},
 			{ label: t("quotas.popover.menuBarSettings"), key: "," },
 			{
-				label: t(
-					visible ? "quotas.popover.hideWindow" : "quotas.popover.showWindow",
-				),
+				label: getOpenMainWindowLabel(locale),
 				key: "",
 			},
 			{ label: t("updates.checkNow"), key: "" },
@@ -188,14 +190,28 @@ export function nativeMenuModel(
 export function loadNativeMenu(
 	views: string,
 	dispatch: (command: number, provider: QuotaProviderId | null) => void,
-): NativeStatusBar | null {
+): NativeStatusBarHandle | null {
 	if (process.platform !== "darwin") return null;
 	try {
-		const { symbols } = dlopen(path.join(views, "../quota-menu.dylib"), {
+		const dylibPath = path.join(views, "../quota-menu.dylib");
+		const { symbols } = dlopen(dylibPath, {
 			syncStatusItems: { args: [FFIType.ptr], returns: FFIType.bool },
 			nextMenuEvent: { args: [], returns: FFIType.i32 },
 			removeStatusItems: { args: [], returns: FFIType.void },
 		});
+		let syncAppActivationSymbol:
+			| ((regular: boolean, activateWindow: boolean) => void)
+			| null = null;
+		try {
+			syncAppActivationSymbol = dlopen(dylibPath, {
+				syncAppActivation: {
+					args: [FFIType.bool, FFIType.bool],
+					returns: FFIType.void,
+				},
+			}).symbols.syncAppActivation;
+		} catch {
+			syncAppActivationSymbol = null;
+		}
 		const events = setInterval(() => {
 			for (
 				let value = symbols.nextMenuEvent();
@@ -207,7 +223,7 @@ export function loadNativeMenu(
 					QUOTA_PROVIDER_IDS[Math.floor(value / 100) - 1] ?? null,
 				);
 			}
-		}, 100);
+		}, 30);
 		let lastPayloadJson = "";
 		return {
 			sync(payload, settings, visible, items, choices) {
@@ -227,6 +243,16 @@ export function loadNativeMenu(
 					lastPayloadJson = json;
 				}
 				return ok;
+			},
+			syncAppActivation(regular, activateWindow) {
+				if (!syncAppActivationSymbol) return false;
+				try {
+					syncAppActivationSymbol(regular, activateWindow);
+					return true;
+				} catch (error) {
+					console.warn("Native app activation sync failed", error);
+					return false;
+				}
 			},
 			remove() {
 				clearInterval(events);

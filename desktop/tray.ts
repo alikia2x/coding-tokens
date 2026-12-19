@@ -122,6 +122,10 @@ export interface DesktopTrayController {
 	remove: () => void;
 }
 
+export function getOpenMainWindowLabel(locale?: string | null): string {
+	return createLocaleTranslator(locale)("quotas.popover.openWindow");
+}
+
 export function sanitizeTrayText(value: string): string {
 	return value
 		.replace(FORBIDDEN_TRAY_CHARS_RE, " ")
@@ -615,7 +619,7 @@ function buildProviderSubmenu(
 
 export function buildProviderTrayMenu(
 	snapshot: QuotaProviderSnapshot,
-	windowVisible: boolean,
+	_windowVisible: boolean,
 	nowMs: number = Date.now(),
 	locale: AppLocale | string = "en",
 	options: TrayMenuDisplayOptions & { refreshing?: boolean } = {},
@@ -680,9 +684,7 @@ export function buildProviderTrayMenu(
 		{ type: "divider" },
 		{
 			type: "normal",
-			label: windowVisible
-				? t("quotas.popover.hideWindow")
-				: t("quotas.popover.showWindow"),
+			label: t("quotas.popover.openWindow"),
 			action: "toggle-window",
 		},
 		{ type: "normal", label: t("quotas.popover.quitApp"), action: "quit" },
@@ -704,7 +706,7 @@ function getMenuProviderSortKey(snapshot: QuotaProviderSnapshot) {
 
 export function buildTrayMenu(
 	payload: QuotaStatusPayload | null,
-	windowVisible: boolean,
+	_windowVisible: boolean,
 	nowMs: number = Date.now(),
 	locale: AppLocale | string = "en",
 	options: TrayMenuDisplayOptions = {},
@@ -713,9 +715,7 @@ export function buildTrayMenu(
 	const items: MenuItemConfig[] = [
 		{
 			type: "normal",
-			label: windowVisible
-				? t("quotas.popover.hideWindow")
-				: t("quotas.popover.showWindow"),
+			label: t("quotas.popover.openWindow"),
 			action: "toggle-window",
 		},
 		{

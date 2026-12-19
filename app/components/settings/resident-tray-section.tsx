@@ -708,16 +708,18 @@ export function buildResidentTrayEntries({
 		...(isMac
 			? [
 					{
-						id: "hide-dock-icon",
-						label: t("settings.tray.hideDockIcon"),
-						description: t("settings.tray.hideDockIconHint"),
+						id: "always-hide-dock-icon",
+						label: t("settings.tray.alwaysHideDockIcon"),
+						description: t("settings.tray.alwaysHideDockIconHint"),
 						keywords:
-							"dock icon macos hide tray menu bar 程序坞 图标 隐藏 常驻 托盘 菜单栏",
+							"dock icon macos always hide tray menu bar 程序坞 图标 始终 隐藏 常驻 托盘 菜单栏",
 						control: (
 							<Switch
-								checked={settings.hideDockIcon ?? true}
-								onCheckedChange={(checked) => update({ hideDockIcon: checked })}
-								aria-label={t("settings.tray.hideDockIcon")}
+								checked={settings.alwaysHideDockIcon ?? false}
+								onCheckedChange={(checked) =>
+									update({ alwaysHideDockIcon: checked })
+								}
+								aria-label={t("settings.tray.alwaysHideDockIcon")}
 							/>
 						),
 					},

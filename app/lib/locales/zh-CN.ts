@@ -882,8 +882,7 @@ export const zhCN: Record<TranslationKey, string> = {
 	"quotas.popover.refreshingQuotas": "正在刷新额度...",
 	"quotas.popover.refreshNow": "立即刷新",
 	"quotas.popover.menuBarSettings": "菜单栏设置...",
-	"quotas.popover.showWindow": "显示主窗口",
-	"quotas.popover.hideWindow": "隐藏主窗口",
+	"quotas.popover.openWindow": "打开主窗口",
 	"quotas.popover.quit": "退出",
 	"quotas.popover.quitApp": "退出 Coding Tokens",
 	"quotas.popover.empty": "暂无可显示的额度",
@@ -1019,8 +1018,9 @@ export const zhCN: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "关闭窗口后继续运行",
 	"settings.tray.closeToTrayHint":
 		"关闭主窗口后，应用会在后台运行。可从菜单栏或系统托盘重新打开窗口。",
-	"settings.tray.hideDockIcon": "隐藏程序坞图标",
-	"settings.tray.hideDockIconHint": "仅在菜单栏运行，不在程序坞中显示图标。",
+	"settings.tray.alwaysHideDockIcon": "始终隐藏程序坞图标",
+	"settings.tray.alwaysHideDockIconHint":
+		"默认情况下，关闭主窗口后程序坞图标会自动隐藏。开启后，即使主窗口打开也保持隐藏。",
 	"settings.tray.quotaAutoRefresh": "额度刷新间隔",
 	"settings.tray.quotaAutoRefreshHint": "选择应用在后台自动刷新额度的频率。",
 	"settings.tray.desktopOnlyNote": "这些设置仅适用于桌面应用。",
