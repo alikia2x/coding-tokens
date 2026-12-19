@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-19
+
 ### Changed
 
 - Replaced the macOS `hideDockIcon` setting with `alwaysHideDockIcon` (defaulting to `false`), so the Dock icon now follows main window visibility automatically when resident in the menu bar and hides only when closed unless always-hidden mode is enabled. Updated the macOS-only Settings switch across all eight locales.
