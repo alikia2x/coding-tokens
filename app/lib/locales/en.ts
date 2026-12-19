@@ -1041,6 +1041,9 @@ export const en = {
 	"settings.tray.closeToTray": "Keep running in the background",
 	"settings.tray.closeToTrayHint":
 		"After you close the main window, you can reopen it from the menu bar or system tray.",
+	"settings.tray.hideDockIcon": "Hide Dock icon",
+	"settings.tray.hideDockIconHint":
+		"Run as a menu bar app without showing an icon in the Dock.",
 	"settings.tray.quotaAutoRefresh": "Refresh interval",
 	"settings.tray.quotaAutoRefreshHint":
 		"Choose how often to refresh quotas in the background.",

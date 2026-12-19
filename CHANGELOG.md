@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Default-hidden macOS Dock icon when resident in the menu bar (`hideDockIcon` setting defaulting to `true`, `LSUIElement` patched via `scripts/patch-macos-plist.ts` in the `electrobun.config.ts` `postWrap` hook), safe fallback showing the Dock icon when the tray is unavailable, Dock visibility sync on `reopen` and window lifecycle events, foreground activation on menu actions in `desktop/QuotaMenu.swift`, and a macOS-only Settings switch localized in all eight languages.
+
+### Changed
+
+- Restored minimized main windows via `unminimize()` before showing and activating across platforms, and switched Linux to the native AppIndicator tray menu fallback (`usePopover: false`).
+- Refined menu bar and tray popover typography and spacing across `desktop/QuotaMenu.swift`, `app/pages/tray-popover.tsx`, and `app/components/quota-meter-bar.tsx`, including wider horizontal insets, an inset hairline divider below provider headings, balanced font sizes and weights with tabular numerals, baseline-aligned metric rows, more open vertical spacing, and tighter action row height.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

@@ -1058,6 +1058,9 @@ export const es: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "Mantener la aplicación en segundo plano",
 	"settings.tray.closeToTrayHint":
 		"Al cerrar la ventana principal, puedes volver a abrirla desde la barra de menús o la bandeja del sistema.",
+	"settings.tray.hideDockIcon": "Ocultar icono del Dock",
+	"settings.tray.hideDockIconHint":
+		"Ejecuta la aplicación solo en la barra de menús, sin mostrar su icono en el Dock.",
 	"settings.tray.quotaAutoRefresh": "Frecuencia de actualización",
 	"settings.tray.quotaAutoRefreshHint":
 		"Elige cada cuánto se actualizan las cuotas en segundo plano.",

@@ -1043,6 +1043,9 @@ export const ko: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "창을 닫아도 계속 실행",
 	"settings.tray.closeToTrayHint":
 		"기본 창을 닫은 후에도 메뉴 막대나 시스템 트레이에서 다시 열 수 있습니다.",
+	"settings.tray.hideDockIcon": "Dock 아이콘 숨기기",
+	"settings.tray.hideDockIconHint":
+		"Dock에 아이콘을 표시하지 않고 메뉴 막대에서만 실행합니다.",
 	"settings.tray.quotaAutoRefresh": "자동 새로고침 주기",
 	"settings.tray.quotaAutoRefreshHint":
 		"백그라운드에서 할당량을 얼마나 자주 새로고칠지 선택합니다.",

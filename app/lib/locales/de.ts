@@ -1062,6 +1062,9 @@ export const de: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "Im Hintergrund weiterlaufen",
 	"settings.tray.closeToTrayHint":
 		"Nach dem Schließen können Sie das Hauptfenster über die Menüleiste oder den Infobereich wieder öffnen.",
+	"settings.tray.hideDockIcon": "Dock-Symbol ausblenden",
+	"settings.tray.hideDockIconHint":
+		"Nur in der Menüleiste ausführen, ohne ein Symbol im Dock anzuzeigen.",
 	"settings.tray.quotaAutoRefresh": "Aktualisierungsintervall",
 	"settings.tray.quotaAutoRefreshHint":
 		"Legen Sie fest, wie oft die Kontingente im Hintergrund aktualisiert werden.",

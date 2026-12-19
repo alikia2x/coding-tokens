@@ -849,6 +849,35 @@ describe("Server REST API Integration Suite", () => {
 			});
 		});
 
+		test("API-T1-07d: PUT /api/settings validates and persists hideDockIcon", async () => {
+			const defaultRes = await dispatchApi("/api/settings");
+			const defaults = await defaultRes.json();
+			expect(defaults.hideDockIcon).toBe(true);
+
+			const putRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { hideDockIcon: false },
+			});
+			expect(putRes.status).toBe(200);
+			const updated = await putRes.json();
+			expect(updated.hideDockIcon).toBe(false);
+
+			const badRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { hideDockIcon: "no" },
+			});
+			expect(badRes.status).toBe(400);
+
+			const getRes = await dispatchApi("/api/settings");
+			const persisted = await getRes.json();
+			expect(persisted.hideDockIcon).toBe(false);
+
+			await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { hideDockIcon: true },
+			});
+		});
+
 		test("API-T1-07c: GET /api/update and update endpoints handle non-desktop fallback", async () => {
 			const res = await dispatchApi("/api/update");
 			expect(res.status).toBe(200);

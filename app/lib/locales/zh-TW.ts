@@ -1023,6 +1023,8 @@ export const zhTW: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "關閉視窗後繼續執行",
 	"settings.tray.closeToTrayHint":
 		"關閉主視窗後，應用程式會在背景執行。可從選單列或系統匣重新開啟視窗。",
+	"settings.tray.hideDockIcon": "隱藏 Dock 圖示",
+	"settings.tray.hideDockIconHint": "僅在選單列執行，不在 Dock 中顯示圖示。",
 	"settings.tray.quotaAutoRefresh": "額度更新間隔",
 	"settings.tray.quotaAutoRefreshHint":
 		"選擇應用程式在背景自動更新額度的頻率。",

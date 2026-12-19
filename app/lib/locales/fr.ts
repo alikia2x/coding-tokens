@@ -1061,6 +1061,9 @@ export const fr: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "Garder l’application en arrière-plan",
 	"settings.tray.closeToTrayHint":
 		"Après avoir fermé la fenêtre principale, vous pouvez la rouvrir depuis la barre des menus ou la zone de notification.",
+	"settings.tray.hideDockIcon": "Masquer l’icône du Dock",
+	"settings.tray.hideDockIconHint":
+		"Exécuter uniquement dans la barre des menus, sans afficher d’icône dans le Dock.",
 	"settings.tray.quotaAutoRefresh": "Fréquence d’actualisation",
 	"settings.tray.quotaAutoRefreshHint":
 		"Choisissez à quelle fréquence actualiser les quotas en arrière-plan.",

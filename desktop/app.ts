@@ -16,6 +16,7 @@ import pkg from "../package.json";
 import { resolveDatabasePath } from "../server/data/database";
 import { store } from "../server/data/store";
 import { startServer } from "../server/start";
+import { shouldShowMacDockIcon } from "./dock";
 import { loadNativeMenu } from "./native-menu";
 import { createDesktopTrayController, type TrayAction } from "./tray";
 import {
@@ -171,12 +172,33 @@ const readInitialQuotas = () => {
 	}
 };
 
+const syncDockIconVisibility = (settings = store.readSettings()) => {
+	if (!isMac) return;
+	try {
+		Utils.setDockIconVisible(
+			shouldShowMacDockIcon({
+				hideDockIcon: settings.hideDockIcon,
+				mainWindowVisible,
+				trayAvailable: trayController.isAvailable(),
+			}),
+		);
+	} catch (error) {
+		console.error("Failed to sync macOS Dock icon visibility", error);
+	}
+};
+
 const showMainWindow = () => {
 	if (!mainWindow) return;
+	try {
+		if (mainWindow.isMinimized()) {
+			mainWindow.unminimize();
+		}
+	} catch {}
 	mainWindow.show();
 	mainWindow.activate();
 	mainWindowVisible = true;
 	trayController.setWindowVisible(true);
+	syncDockIconVisibility();
 };
 
 const hideMainWindow = () => {
@@ -184,6 +206,7 @@ const hideMainWindow = () => {
 	mainWindow.hide();
 	mainWindowVisible = false;
 	trayController.setWindowVisible(false);
+	syncDockIconVisibility();
 };
 
 const quitDesktopApp = () => {
@@ -314,7 +337,7 @@ const trayController = createDesktopTrayController({
 	createTray: (options) => new Tray(options),
 	platform: process.platform,
 	viewsDir: staticDir,
-	usePopover: true,
+	usePopover: process.platform !== "linux",
 	initialPayload: readInitialQuotas(),
 	initialSettings: store.readSettings(),
 	initialWindowVisible: mainWindowVisible,
@@ -337,6 +360,8 @@ const trayController = createDesktopTrayController({
 	},
 });
 
+syncDockIconVisibility();
+
 const trayRefreshInterval = setInterval(() => trayController.update({}), 30000);
 trayRefreshInterval.unref();
 
@@ -345,6 +370,7 @@ unsubscribeEvents = store.subscribeEvents((event) => {
 		trayController.update({ payload: event.data });
 	} else if (event.event === "settings:updated") {
 		trayController.update({ settings: event.data });
+		syncDockIconVisibility(event.data);
 	}
 });
 
@@ -379,11 +405,17 @@ mainWindow.on("close", () => {
 		!trayController.isAvailable()
 	) {
 		quitDesktopApp();
+	} else {
+		syncDockIconVisibility();
 	}
 });
 
 Electrobun.events.on("reopen", () => {
-	showMainWindow();
+	if (mainWindow) {
+		showMainWindow();
+	} else {
+		syncDockIconVisibility();
+	}
 });
 
 Electrobun.events.on("before-quit", (event) => {

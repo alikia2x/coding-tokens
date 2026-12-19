@@ -1019,6 +1019,8 @@ export const zhCN: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "关闭窗口后继续运行",
 	"settings.tray.closeToTrayHint":
 		"关闭主窗口后，应用会在后台运行。可从菜单栏或系统托盘重新打开窗口。",
+	"settings.tray.hideDockIcon": "隐藏程序坞图标",
+	"settings.tray.hideDockIconHint": "仅在菜单栏运行，不在程序坞中显示图标。",
 	"settings.tray.quotaAutoRefresh": "额度刷新间隔",
 	"settings.tray.quotaAutoRefreshHint": "选择应用在后台自动刷新额度的频率。",
 	"settings.tray.desktopOnlyNote": "这些设置仅适用于桌面应用。",

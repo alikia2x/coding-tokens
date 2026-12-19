@@ -1056,6 +1056,9 @@ export const ja: Record<TranslationKey, string> = {
 	"settings.tray.closeToTray": "ウインドウを閉じても実行を続ける",
 	"settings.tray.closeToTrayHint":
 		"メインウインドウを閉じても、メニューバーやシステムトレイから開き直せます。",
+	"settings.tray.hideDockIcon": "Dockアイコンを隠す",
+	"settings.tray.hideDockIconHint":
+		"Dockにアイコンを表示せず、メニューバーだけで動作させます。",
 	"settings.tray.quotaAutoRefresh": "自動更新の間隔",
 	"settings.tray.quotaAutoRefreshHint":
 		"バックグラウンドでクォータを更新する頻度を選びます。",

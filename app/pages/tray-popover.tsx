@@ -350,14 +350,14 @@ export function TrayPopoverPage() {
 			{activeProviders.length > 1 ? (
 				<nav
 					aria-label={t("quotas.popover.overview")}
-					className="flex items-stretch gap-1 overflow-x-auto border-b border-border-subtle/70 px-2 pt-2 pb-1.5 no-scrollbar"
+					className="flex items-stretch gap-1 overflow-x-auto border-b border-border-subtle/70 px-4 pt-3 pb-2 no-scrollbar"
 				>
 					<button
 						type="button"
 						onClick={() => handleSelectTab("overview")}
 						aria-current={effectiveTab === "overview" ? "page" : undefined}
 						className={cn(
-							"flex min-w-0 shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors",
+							"flex min-w-0 shrink-0 flex-col items-center justify-center gap-1 rounded-[7px] px-2.5 py-1.5 text-[11px] font-medium transition-colors",
 							effectiveTab === "overview"
 								? "bg-[#0A84FF] text-white"
 								: "text-muted-foreground hover:bg-foreground/8 hover:text-foreground",
@@ -396,7 +396,7 @@ export function TrayPopoverPage() {
 								onClick={() => handleSelectTab(snapshot.providerId)}
 								aria-current={isSelected ? "page" : undefined}
 								className={cn(
-									"flex min-w-[54px] shrink-0 flex-col items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors",
+									"flex min-w-[54px] shrink-0 flex-col items-center justify-between gap-1 rounded-[7px] px-2 py-1.5 text-[11px] font-medium transition-colors",
 									isSelected
 										? "bg-[#0A84FF] text-white"
 										: "text-muted-foreground hover:bg-foreground/8 hover:text-foreground",
@@ -433,7 +433,7 @@ export function TrayPopoverPage() {
 
 			<div className="max-h-[400px] overflow-y-auto">
 				{quotas.isLoading && !quotas.data ? (
-					<div className="space-y-3 p-3.5">
+					<div className="space-y-3.5 px-5 py-4">
 						<Skeleton className="h-4 w-28 rounded-md" />
 						<Skeleton className="h-12 w-full rounded-lg" />
 						<Skeleton className="h-12 w-full rounded-lg" />
@@ -485,7 +485,7 @@ export function TrayPopoverPage() {
 				) : null}
 			</div>
 
-			<div className="border-t border-border-subtle/70 p-1.5">
+			<div className="border-t border-border-subtle/70 px-2 py-1.5">
 				<PopoverActionRow
 					label={t("quotas.popover.openQuotas")}
 					onClick={() => firePopoverAction({ type: "open-quotas" })}
@@ -552,16 +552,16 @@ function OverviewProviderSection({
 		<button
 			type="button"
 			onClick={onSelect}
-			className="block w-full px-3.5 py-3 text-left transition-colors hover:bg-foreground/[0.04]"
+			className="block w-full px-5 py-3.5 text-left transition-colors hover:bg-foreground/[0.04]"
 		>
 			<div className="flex items-start justify-between gap-2.5">
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-center gap-2">
-						<span className="truncate text-[13.5px] font-semibold text-foreground">
+						<span className="truncate text-[14px] font-semibold text-foreground">
 							{snapshot.displayName}
 						</span>
 					</div>
-					<p className="mt-0.5 text-[11px] text-muted-foreground tabular">
+					<p className="mt-1 text-[11.5px] text-muted-foreground tabular">
 						{updatedLabel}
 					</p>
 				</div>
@@ -576,7 +576,7 @@ function OverviewProviderSection({
 									</span>
 								) : null}
 								{spendSummary ? (
-									<span className="text-[11px] text-muted-foreground tabular">
+									<span className="text-[11.5px] text-muted-foreground tabular">
 										{spendSummary}
 									</span>
 								) : null}
@@ -587,7 +587,11 @@ function OverviewProviderSection({
 				</div>
 			</div>
 
-			<div className="mt-2.5 space-y-2.5">
+			{visibleWindows.length > 0 || hasResetCredits ? (
+				<div className="my-2.5 h-px bg-border-subtle/70" />
+			) : null}
+
+			<div className="space-y-3.5">
 				{visibleWindows.map((window) => (
 					<QuotaMeterRow
 						key={window.id}
@@ -652,7 +656,7 @@ function ProviderDetailSection({
 				: t("quotas.hint.stale");
 
 	return (
-		<div className="space-y-3 px-3.5 py-3">
+		<div className="px-5 py-3.5">
 			<div className="flex items-start justify-between gap-2.5">
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-center gap-2">
@@ -665,7 +669,7 @@ function ProviderDetailSection({
 							{snapshot.displayName}
 						</h2>
 					</div>
-					<div className="mt-0.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground">
+					<div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
 						<span className="tabular">{updatedLabel}</span>
 						{snapshot.accountLabel ? (
 							<span className="min-w-0 select-text truncate">
@@ -684,7 +688,7 @@ function ProviderDetailSection({
 								</span>
 							) : null}
 							{spendSummary ? (
-								<span className="select-text text-[11px] text-muted-foreground tabular">
+								<span className="select-text text-[11.5px] text-muted-foreground tabular">
 									{spendSummary}
 								</span>
 							) : null}
@@ -704,7 +708,9 @@ function ProviderDetailSection({
 				</div>
 			</div>
 
-			<div className="space-y-3">
+			<div className="my-2.5 h-px bg-border-subtle/70" />
+
+			<div className="space-y-3.5">
 				{visibleWindows.map((window) => (
 					<QuotaMeterRow
 						key={window.id}
@@ -738,7 +744,7 @@ function ProviderDetailSection({
 				) : null}
 
 				{snapshot.stale || diagnosticDetail ? (
-					<div className="flex items-start gap-1.5 border-t border-border-subtle/60 pt-2.5 text-[11px] text-warning">
+					<div className="flex items-start gap-1.5 border-t border-border-subtle/60 pt-2.5 text-[11.5px] text-warning">
 						<AlertTriangle className="mt-0.5 size-3 shrink-0" />
 						<span className="min-w-0 select-text leading-snug">
 							{snapshot.stale ? staleText : diagnosticDetail}
@@ -766,11 +772,11 @@ function PopoverActionRow({
 			type="button"
 			disabled={disabled}
 			onClick={onClick}
-			className="flex h-8 w-full items-center justify-between gap-3 rounded-lg px-2.5 text-[13px] text-popover-foreground transition-colors hover:bg-foreground/8 disabled:pointer-events-none disabled:opacity-50"
+			className="flex h-7 w-full items-center justify-between gap-3 rounded-md px-3 text-[13px] text-popover-foreground transition-colors hover:bg-foreground/8 disabled:pointer-events-none disabled:opacity-50"
 		>
 			<span className="truncate">{label}</span>
 			{shortcut ? (
-				<span className="shrink-0 text-[11px] text-muted-foreground tabular">
+				<span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
 					{shortcut}
 				</span>
 			) : null}

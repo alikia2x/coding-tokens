@@ -35,20 +35,25 @@ private final class Meter: NSView {
     var warning = false
     var accent = NSColor.controlAccentColor
     override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let clampedFill = max(0, min(100, fill))
         NSColor.labelColor.withAlphaComponent(0.12).setFill()
         let radius = bounds.height / 2
         let track = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         track.fill()
         track.addClip()
-        accent.setFill()
-        let filled = NSRect(x: 0, y: 0, width: bounds.width * fill / 100, height: bounds.height)
-        if isTabIndicator {
-            filled.fill()
-        } else {
-            NSBezierPath(roundedRect: filled, xRadius: radius, yRadius: radius).fill()
+        if clampedFill > 0 {
+            accent.setFill()
+            let filled = NSRect(x: 0, y: 0, width: bounds.width * clampedFill / 100, height: bounds.height)
+            if isTabIndicator {
+                filled.fill()
+            } else {
+                NSBezierPath(roundedRect: filled, xRadius: radius, yRadius: radius).fill()
+            }
         }
         if let marker {
-            let x = round(bounds.width * marker / 100)
+            let clampedMarker = max(0, min(100, marker))
+            let x = round(bounds.width * clampedMarker / 100)
             NSColor.windowBackgroundColor.setFill()
             NSRect(x: x - 2, y: 0, width: 4, height: bounds.height).fill()
             (warning ? NSColor.systemRed : .systemGreen).setFill()
@@ -57,29 +62,73 @@ private final class Meter: NSView {
     }
 }
 
-private let width: CGFloat = 310
+private final class Hairline: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let scale = max(window?.backingScaleFactor ?? 2, 1)
+        let thickness = 1 / scale
+        let rect = NSRect(x: 0, y: (bounds.height - thickness) / 2, width: bounds.width, height: thickness)
+        NSColor.separatorColor.withAlphaComponent(0.7).setFill()
+        rect.fill()
+    }
+}
+
+private let width: CGFloat = 316
+private let horizontalInset: CGFloat = 20
+private let contentWidth: CGFloat = width - horizontalInset * 2
+private let tabMargin: CGFloat = 16
+private let tabGap: CGFloat = 4
 
 private final class Section: NSView {
     override var isFlipped: Bool { true }
     init(_ height: CGFloat) { super.init(frame: NSRect(x: 0, y: 0, width: width, height: height)) }
     required init?(coder: NSCoder) { fatalError() }
 
-    func line(_ values: [String], y: CGFloat, small: Bool = false) {
-        var right = width - 15
+    @discardableResult
+    func line(
+        _ values: [String],
+        y: CGFloat,
+        fontSize: CGFloat = 13,
+        weight: NSFont.Weight = .medium,
+        secondary: Bool = false
+    ) -> CGFloat {
+        let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
+        let secondaryFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        var built: [(index: Int, label: NSTextField, primary: Bool)] = []
         for (i, text) in values.enumerated().reversed() where !text.isEmpty {
+            let primary = i == 0 && !secondary
             let label = NSTextField(labelWithString: text)
-            let primary = i == 0 && !small
-            label.font = .systemFont(ofSize: primary ? 13 : 10.5, weight: primary ? .semibold : .regular)
+            label.font = primary ? primaryFont : secondaryFont
             label.textColor = primary ? .labelColor : .secondaryLabelColor
             label.lineBreakMode = .byTruncatingTail
-            label.sizeToFit()
-            let length = i == 0 ? right - 15 : min(label.frame.width, (right - 15) * 0.56)
-            label.frame = NSRect(x: right - length, y: y + (primary || small ? 0 : 2),
-                                 width: length, height: 17)
             label.toolTip = text
-            addSubview(label)
-            right -= length + 7
+            label.sizeToFit()
+            built.append((i, label, primary))
         }
+        guard !built.isEmpty else { return 0 }
+        let baselineOffset = built.first(where: { $0.primary })?.label.firstBaselineOffsetFromTop
+            ?? built.map(\.label.firstBaselineOffsetFromTop).max()
+            ?? 0
+        let baselineY = y + baselineOffset
+        var right = width - horizontalInset
+        var maxHeight: CGFloat = 0
+        for entry in built {
+            let avail = max(0, right - horizontalInset)
+            let length = entry.index == 0
+                ? avail
+                : min(ceil(entry.label.frame.width), avail * 0.52)
+            let height = ceil(entry.label.frame.height)
+            let labelY = round(baselineY - entry.label.firstBaselineOffsetFromTop)
+            entry.label.frame = NSRect(x: right - length, y: labelY, width: length, height: height)
+            addSubview(entry.label)
+            right -= length + 8
+            maxHeight = max(maxHeight, height)
+        }
+        return maxHeight
+    }
+
+    func hairline(y: CGFloat) {
+        let line = Hairline(frame: NSRect(x: horizontalInset, y: y, width: contentWidth, height: 1))
+        addSubview(line)
     }
 }
 
@@ -104,17 +153,27 @@ private final class QuotaMenu: NSObject {
         if data.providers.count == 1 { selected = 1 }
         if slot.merged && data.providers.count > 1 {
             let columns = min(4, data.providers.count + 1)
-            let cell = (width - 10) / CGFloat(columns)
             let stacked = data.providers.count > 2
-            let height: CGFloat = stacked ? 38 : 30
-            let stride = height + 4
-            let header = Section(CGFloat(data.providers.count / columns + 1) * stride)
+            let tabHeight: CGFloat = stacked ? 38 : 32
+            let topPad: CGFloat = 8
+            let bottomPad: CGFloat = 6
+            let rowCount = data.providers.count / columns + 1
+            let tabWidth = (width - tabMargin * 2 - tabGap * CGFloat(columns - 1)) / CGFloat(columns)
+            let headerHeight = topPad + CGFloat(rowCount) * tabHeight + CGFloat(max(0, rowCount - 1)) * tabGap + bottomPad
+            let header = Section(headerHeight)
+            let iconSize: CGFloat = stacked ? 15 : 14
             for index in 0...data.providers.count {
                 let provider = index == 0 ? nil : data.providers[index - 1]
                 let tab = NSButton(title: provider?.name ?? data.overview, target: self, action: #selector(selectTab))
                 tab.tag = index
-                tab.frame = NSRect(x: 5 + cell * CGFloat(index % columns), y: CGFloat(index / columns) * stride,
-                                   width: cell - 2, height: height)
+                let col = CGFloat(index % columns)
+                let row = CGFloat(index / columns)
+                tab.frame = NSRect(
+                    x: tabMargin + col * (tabWidth + tabGap),
+                    y: topPad + row * (tabHeight + tabGap),
+                    width: tabWidth,
+                    height: tabHeight
+                )
                 tab.isBordered = false
                 let title = tab.title
                 tab.toolTip = title
@@ -126,20 +185,22 @@ private final class QuotaMenu: NSObject {
                 icon.image?.isTemplate = true
                 icon.imageScaling = .scaleProportionallyUpOrDown
                 let label = NSTextField(labelWithString: title)
-                label.font = .systemFont(ofSize: stacked ? 9 : 11, weight: .medium)
+                label.font = .systemFont(ofSize: stacked ? 9.5 : 11.5, weight: .medium)
                 label.lineBreakMode = .byTruncatingTail
+                label.alignment = stacked ? .center : .left
                 let content = TabContent(views: [icon, label])
                 content.orientation = stacked ? .vertical : .horizontal
                 content.alignment = stacked ? .centerX : .centerY
-                content.spacing = stacked ? 1 : 4
+                content.spacing = stacked ? 2 : 4
                 content.translatesAutoresizingMaskIntoConstraints = false
                 tab.addSubview(content)
+                let hasBar = provider?.fill != nil
                 NSLayoutConstraint.activate([
-                    icon.widthAnchor.constraint(equalToConstant: 13),
-                    icon.heightAnchor.constraint(equalToConstant: 13),
+                    icon.widthAnchor.constraint(equalToConstant: iconSize),
+                    icon.heightAnchor.constraint(equalToConstant: iconSize),
                     content.centerXAnchor.constraint(equalTo: tab.centerXAnchor),
-                    content.centerYAnchor.constraint(equalTo: tab.centerYAnchor, constant: -1),
-                    content.widthAnchor.constraint(lessThanOrEqualTo: tab.widthAnchor, constant: -8)
+                    content.centerYAnchor.constraint(equalTo: tab.centerYAnchor, constant: stacked ? -1.5 : (hasBar ? -1 : 0)),
+                    content.widthAnchor.constraint(lessThanOrEqualTo: tab.widthAnchor, constant: stacked ? -6 : -10)
                 ])
                 tab.wantsLayer = true
                 tab.layer?.cornerRadius = 7
@@ -166,34 +227,58 @@ private final class QuotaMenu: NSObject {
             let item = menu.addItem(withTitle: data.empty, action: nil, keyEquivalent: "")
             item.isEnabled = false
         }
+        let headerTitleHeight: CGFloat = 17
+        let secondaryLineHeight: CGFloat = 14
+        let metricTitleHeight: CGFloat = 16
+        let barHeight: CGFloat = 6
         for (index, provider) in data.providers.enumerated() {
             let group = index + 1
             if !tabs.isEmpty { divider(group) }
-            let heading = Section(43)
-            heading.line([provider.name], y: 4)
-            heading.line([provider.status, provider.plan], y: 23, small: true)
+            // Heading: 6pt top, 14pt .semibold title, 4pt gap, 11pt .regular row 2,
+            // 8pt bottom padding, inset hairline (20pt H inset), 4pt trailing (+ 6pt top on next row = 10pt gap).
+            let hasRows = !provider.rows.isEmpty
+            let heading = Section(6 + headerTitleHeight + 4 + secondaryLineHeight + 8 + (hasRows ? 1 + 4 : 0))
+            heading.line([provider.name], y: 6, fontSize: 14, weight: .semibold)
+            heading.line([provider.status, provider.plan], y: 6 + headerTitleHeight + 4, secondary: true)
+            if hasRows {
+                heading.hairline(y: 6 + headerTitleHeight + 4 + secondaryLineHeight + 8)
+            }
             add(heading, group)
             for row in provider.rows {
                 let notes = [row.note, row.forecast, row.hint]
                 let hasNotes = notes.contains { !$0.isEmpty }
-                let section = Section((row.fill == nil ? 24 : 37) + (hasNotes ? 18 : 0))
-                section.line([row.title + " " + row.value, row.reset], y: 2)
+                let barY: CGFloat = 6 + metricTitleHeight + 7
+                let notesY: CGFloat = row.fill == nil
+                    ? 6 + metricTitleHeight + 4
+                    : barY + barHeight + 7
+                let contentBottom: CGFloat
+                if hasNotes {
+                    contentBottom = notesY + secondaryLineHeight
+                } else if row.fill != nil {
+                    contentBottom = barY + barHeight
+                } else {
+                    contentBottom = 6 + metricTitleHeight
+                }
+                let section = Section(contentBottom + 8)
+                section.line([row.title + " " + row.value, row.reset], y: 6, fontSize: 13, weight: .medium)
                 if let fill = row.fill {
-                    let bar = Meter(frame: NSRect(x: 15, y: 24, width: width - 30, height: 6))
+                    let bar = Meter(frame: NSRect(x: horizontalInset, y: barY, width: contentWidth, height: barHeight))
                     bar.fill = fill
                     bar.marker = row.marker
                     bar.warning = row.warning
                     bar.accent = provider.accent
                     section.addSubview(bar)
                 }
-                if hasNotes { section.line(notes, y: row.fill == nil ? 21 : 35, small: true) }
+                if hasNotes {
+                    section.line(notes, y: notesY, secondary: true)
+                }
                 add(section, group)
             }
             for detail in provider.details {
                 divider(group)
-                let section = Section(43)
-                section.line([detail.title], y: 3)
-                section.line([detail.value, detail.time], y: 23, small: true)
+                let section = Section(6 + metricTitleHeight + 4 + secondaryLineHeight + 8)
+                section.line([detail.title], y: 6, fontSize: 13, weight: .medium)
+                section.line([detail.value, detail.time], y: 6 + metricTitleHeight + 4, secondary: true)
                 add(section, group)
             }
         }
@@ -223,7 +308,23 @@ private final class QuotaMenu: NSObject {
     }
 
     @objc func run(_ sender: NSMenuItem) {
+        let shouldActivate: Bool
+        switch sender.tag {
+        case 1, 3, 5:
+            shouldActivate = true
+        case 4:
+            shouldActivate = !NSApp.windows.contains {
+                $0.isVisible && !$0.isMiniaturized && $0.level == .normal && $0.canBecomeMain
+            }
+        default:
+            shouldActivate = false
+        }
         sendEvent(sender.tag, provider)
+        if shouldActivate {
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
     }
     @objc func selectTab(_ sender: NSButton) {
         guard selected != sender.tag else { return }

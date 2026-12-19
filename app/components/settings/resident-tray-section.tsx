@@ -38,6 +38,7 @@ import { formatNumber } from "~/lib/format";
 import { type TranslationKey, useT } from "~/lib/i18n";
 import { useQuotas, useStatus } from "~/lib/queries";
 import { useSettings } from "~/lib/settings";
+import { isMacOS } from "~/lib/use-app-shortcuts";
 
 export interface SettingEntry {
 	id: string;
@@ -442,13 +443,16 @@ export function buildResidentTrayEntries({
 	t,
 	quotasPayload,
 	includeProviderWindowEntries = true,
+	desktopPlatform,
 }: {
 	settings: AppSettings;
 	update: (partial: Partial<AppSettings>) => void;
 	t: TranslateFn;
 	quotasPayload?: QuotaStatusPayload | null;
 	includeProviderWindowEntries?: boolean;
+	desktopPlatform?: string | null;
 }): SettingEntry[] {
+	const isMac = desktopPlatform ? desktopPlatform === "darwin" : isMacOS();
 	const mergeIcons = settings.trayMergeIcons ?? true;
 	const effectiveIconStyle: TrayIconStyle =
 		resolveEffectiveTrayIconStyle(settings);
@@ -701,6 +705,24 @@ export function buildResidentTrayEntries({
 				/>
 			),
 		},
+		...(isMac
+			? [
+					{
+						id: "hide-dock-icon",
+						label: t("settings.tray.hideDockIcon"),
+						description: t("settings.tray.hideDockIconHint"),
+						keywords:
+							"dock icon macos hide tray menu bar 程序坞 图标 隐藏 常驻 托盘 菜单栏",
+						control: (
+							<Switch
+								checked={settings.hideDockIcon ?? true}
+								onCheckedChange={(checked) => update({ hideDockIcon: checked })}
+								aria-label={t("settings.tray.hideDockIcon")}
+							/>
+						),
+					},
+				]
+			: []),
 		{
 			id: "quota-auto-refresh",
 			label: t("settings.tray.quotaAutoRefresh"),
@@ -768,11 +790,13 @@ export function useResidentTrayEntries({
 	t: TranslateFn;
 }): SettingEntry[] {
 	const quotas = useQuotas();
+	const status = useStatus();
 	return buildResidentTrayEntries({
 		settings,
 		update,
 		t,
 		quotasPayload: quotas.data ?? null,
+		desktopPlatform: status.data?.desktopPlatform,
 	});
 }
 
@@ -806,6 +830,7 @@ export function MenuBarSettingsPanel({
 		t,
 		quotasPayload: effectivePayload,
 		includeProviderWindowEntries: false,
+		desktopPlatform: status.data?.desktopPlatform,
 	});
 	const trayProviders = getTrayProviders(effectivePayload, settings);
 

@@ -189,6 +189,11 @@ function sanitizeTrayProviderWindows(
 export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 	const merged: AppSettings = { ...DEFAULT_SETTINGS, ...raw };
 
+	const hideDockIcon =
+		typeof raw.hideDockIcon === "boolean"
+			? raw.hideDockIcon
+			: (DEFAULT_SETTINGS.hideDockIcon ?? true);
+
 	const trayMergeIcons =
 		typeof raw.trayMergeIcons === "boolean"
 			? raw.trayMergeIcons
@@ -283,6 +288,7 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 					),
 				]
 			: [],
+		hideDockIcon,
 		trayMergeIcons,
 		trayIconStyle,
 		trayTextMode,
