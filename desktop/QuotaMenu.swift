@@ -51,8 +51,8 @@ private enum CardLayout {
     static let horizontalPadding: CGFloat = 20
     static let contentWidth: CGFloat = width - horizontalPadding * 2
     static let sectionTopPadding: CGFloat = 6
-    static let headerContentSpacing: CGFloat = 6
-    static let usageSectionTopPadding: CGFloat = 10
+    static let headerContentSpacing: CGFloat = 8
+    static let usageSectionTopPadding: CGFloat = 12
     static let sectionBottomPadding: CGFloat = 6
     static let headerLineSpacing: CGFloat = 4
     static let headerColumnSpacing: CGFloat = 12
@@ -188,10 +188,6 @@ private struct MetricRowView: View {
         row.value.isEmpty ? row.title : row.title + " " + row.value
     }
 
-    private var notes: [String] {
-        [row.note, row.forecast, row.hint].filter { !$0.isEmpty }
-    }
-
     private var wrapsReset: Bool {
         Self.shouldWrapReset(titleText: titleText, resetText: row.reset)
     }
@@ -256,10 +252,35 @@ private struct MetricRowView: View {
                 )
             }
 
-            if !notes.isEmpty {
+            if !row.note.isEmpty || !row.forecast.isEmpty || !row.hint.isEmpty {
                 VStack(alignment: .leading, spacing: CardLayout.noteSpacing) {
-                    ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                        Text(note)
+                    if !row.note.isEmpty && !row.forecast.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text(row.note)
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 8)
+                            Text(row.forecast)
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if !row.note.isEmpty || !row.forecast.isEmpty {
+                        Text(row.note.isEmpty ? row.forecast : row.note)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if !row.hint.isEmpty {
+                        Text(row.hint)
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -740,10 +761,14 @@ private final class ProviderSwitcherView: NSView {
             if let indicator = indicators[ObjectIdentifier(button)] {
                 indicator.track.layer?.backgroundColor = (
                     active
-                        ? NSColor.black.withAlphaComponent(0.22)
+                        ? NSColor.white.withAlphaComponent(0.28)
                         : NSColor.tertiaryLabelColor.withAlphaComponent(0.22)
                 ).cgColor
-                indicator.fill.layer?.backgroundColor = indicator.fillColor.cgColor
+                indicator.fill.layer?.backgroundColor = (
+                    active
+                        ? NSColor.white.withAlphaComponent(0.9)
+                        : indicator.fillColor
+                ).cgColor
                 indicator.fill.isHidden = indicator.ratio <= 0
             }
             button.setAccessibilitySelected(active)
