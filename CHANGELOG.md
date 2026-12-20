@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-20
+
 ### Added
 
 - Cross-harness inter-agent message recognition, rendering, and Markdown export (`src/tools/agent-message.ts`), recognizing `send_message`, `post_message`, `SendMessage`, `send_input`, `agent_report`, and related tools across harnesses.
