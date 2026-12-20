@@ -88,6 +88,8 @@ Output Options:
   --no-token-stats       Omit token usage stats
   --include-reasoning    Include reasoning blocks at any detail level (default: follow --detail)
   --no-reasoning         Omit reasoning blocks at any detail level
+  --include-agent-messages  Include inter-agent message tool calls at chat levels (default: off)
+  --no-agent-messages    Omit inter-agent message tool calls at chat levels
   --include-subagents    Export descendant subagent sessions into subagents/ (default: off)
   --no-subagents         Omit descendant subagent sessions
   --scope-subagents      Filter exported subagents to the selected --turns window (default: on)
@@ -140,6 +142,8 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 			"include-token-stats": { type: "boolean" },
 			"include-reasoning": { type: "boolean" },
 			"no-reasoning": { type: "boolean" },
+			"include-agent-messages": { type: "boolean" },
+			"no-agent-messages": { type: "boolean" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
@@ -167,6 +171,17 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 			"--include-reasoning cannot be combined with --no-reasoning",
 		);
 	}
+	if (values["include-agent-messages"] && !values["export-dir"]) {
+		throw new CliUsageError("--include-agent-messages requires --export-dir");
+	}
+	if (values["no-agent-messages"] && !values["export-dir"]) {
+		throw new CliUsageError("--no-agent-messages requires --export-dir");
+	}
+	if (values["include-agent-messages"] && values["no-agent-messages"]) {
+		throw new CliUsageError(
+			"--include-agent-messages cannot be combined with --no-agent-messages",
+		);
+	}
 
 	const window = resolveTimeWindow({
 		date: values.date,
@@ -189,6 +204,11 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 	const includeReasoning = values["no-reasoning"]
 		? false
 		: values["include-reasoning"]
+			? true
+			: undefined;
+	const includeAgentMessages = values["no-agent-messages"]
+		? false
+		: values["include-agent-messages"]
 			? true
 			: undefined;
 	const detail: ExportDetail = (details?.[0] as ExportDetail) ?? "chat_compact";
@@ -295,6 +315,7 @@ export async function runLegacyExport(args: string[]): Promise<void> {
 		includeTimestamps,
 		includeTokenStats,
 		includeReasoning,
+		includeAgentMessages,
 	});
 	for (const source of [...transcriptSources, ...usageSources]) {
 		for (const warning of source.warnings) {
@@ -379,6 +400,8 @@ export async function runExportCommand(args: string[]): Promise<void> {
 				"no-token-stats": { type: "boolean" },
 				"include-reasoning": { type: "boolean" },
 				"no-reasoning": { type: "boolean" },
+				"include-agent-messages": { type: "boolean" },
+				"no-agent-messages": { type: "boolean" },
 				"include-subagents": { type: "boolean" },
 				"no-subagents": { type: "boolean" },
 				"scope-subagents": { type: "boolean" },
@@ -469,6 +492,16 @@ export async function runExportCommand(args: string[]): Promise<void> {
 	const includeReasoning = values["no-reasoning"]
 		? false
 		: values["include-reasoning"]
+			? true
+			: undefined;
+	if (values["include-agent-messages"] && values["no-agent-messages"]) {
+		throw new CliUsageError(
+			"--include-agent-messages cannot be combined with --no-agent-messages",
+		);
+	}
+	const includeAgentMessages = values["no-agent-messages"]
+		? false
+		: values["include-agent-messages"]
 			? true
 			: undefined;
 	if (values["include-subagents"] && values["no-subagents"]) {
@@ -655,6 +688,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 							includeTimestamps,
 							includeTokenStats,
 							includeReasoning,
+							includeAgentMessages,
 							turnStart: turns.start ?? undefined,
 							turnEnd: turns.end ?? undefined,
 						});
@@ -704,6 +738,7 @@ export async function runExportCommand(args: string[]): Promise<void> {
 								includeTimestamps,
 								includeTokenStats,
 								includeReasoning,
+								includeAgentMessages,
 								organization,
 								pathTemplate,
 							},

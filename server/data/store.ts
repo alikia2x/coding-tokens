@@ -255,6 +255,11 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 			? raw.batchExportIncludeReasoning
 			: (DEFAULT_SETTINGS.batchExportIncludeReasoning ?? false);
 
+	const batchExportIncludeAgentMessages =
+		typeof raw.batchExportIncludeAgentMessages === "boolean"
+			? raw.batchExportIncludeAgentMessages
+			: (DEFAULT_SETTINGS.batchExportIncludeAgentMessages ?? false);
+
 	const batchExportIncludeSubagents =
 		typeof raw.batchExportIncludeSubagents === "boolean"
 			? raw.batchExportIncludeSubagents
@@ -264,6 +269,11 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 		typeof raw.singleExportIncludeReasoning === "boolean"
 			? raw.singleExportIncludeReasoning
 			: (DEFAULT_SETTINGS.singleExportIncludeReasoning ?? false);
+
+	const singleExportIncludeAgentMessages =
+		typeof raw.singleExportIncludeAgentMessages === "boolean"
+			? raw.singleExportIncludeAgentMessages
+			: (DEFAULT_SETTINGS.singleExportIncludeAgentMessages ?? false);
 
 	const singleExportIncludeSubagents =
 		typeof raw.singleExportIncludeSubagents === "boolean"
@@ -278,8 +288,10 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 	return {
 		...merged,
 		batchExportIncludeReasoning,
+		batchExportIncludeAgentMessages,
 		batchExportIncludeSubagents,
 		singleExportIncludeReasoning,
+		singleExportIncludeAgentMessages,
 		singleExportIncludeSubagents,
 		singleExportScopeSubagentsToRange,
 		trayHiddenProviders: Array.isArray(raw.trayHiddenProviders)

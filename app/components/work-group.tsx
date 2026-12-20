@@ -230,6 +230,7 @@ const WorkToolStep = memo(function WorkToolStep({
 			Boolean(r.outputPreview) ||
 			Boolean(r.query) ||
 			Boolean(r.todos?.length) ||
+			Boolean(r.subagent?.message) ||
 			Boolean(r.subagent?.prompt) ||
 			Boolean(r.subagentHref),
 	);

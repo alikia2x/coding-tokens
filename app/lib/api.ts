@@ -197,6 +197,7 @@ export interface SingleSessionExportRequestOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	includeSubagents?: boolean;
 	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
@@ -220,6 +221,9 @@ function buildSingleSessionExportBody(
 			: {}),
 		...(options?.includeReasoning !== undefined
 			? { includeReasoning: options.includeReasoning }
+			: {}),
+		...(options?.includeAgentMessages !== undefined
+			? { includeAgentMessages: options.includeAgentMessages }
 			: {}),
 		...(options?.includeSubagents !== undefined
 			? { includeSubagents: options.includeSubagents }
@@ -502,6 +506,7 @@ export const api = {
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
 		includeReasoning?: boolean;
+		includeAgentMessages?: boolean;
 		includeSubagents?: boolean;
 		directory?: string;
 	}): Promise<BatchSessionExportResult> =>
@@ -512,6 +517,7 @@ export const api = {
 		includeTimestamps?: boolean;
 		includeTokenStats?: boolean;
 		includeReasoning?: boolean;
+		includeAgentMessages?: boolean;
 		includeSubagents?: boolean;
 		directory?: string;
 		asZip?: boolean;
@@ -535,6 +541,7 @@ export const api = {
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
 				includeReasoning: options.includeReasoning,
+				includeAgentMessages: options.includeAgentMessages,
 				includeSubagents: options.includeSubagents,
 				directory: options.directory,
 				asZip: options.asZip,
@@ -561,6 +568,7 @@ export const api = {
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
 				includeReasoning: options.includeReasoning,
+				includeAgentMessages: options.includeAgentMessages,
 				includeSubagents: options.includeSubagents,
 				directory: options.directory,
 			});

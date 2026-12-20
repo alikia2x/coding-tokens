@@ -1078,4 +1078,170 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 		expect(fullWithoutReasoning).not.toContain("[REASONING]");
 		expect(fullWithoutReasoning).toContain("[SYSTEM]: System note");
 	});
+
+	test("selectItemsForDetail and renderSessionMarkdown handle inter-agent messages across harnesses and detail levels", () => {
+		const longReport = `## Final Report\n\n${"Finding line with full detail.\n".repeat(80)}End of report.`;
+		expect(longReport.length).toBeGreaterThan(2_000);
+
+		const antigravitySub: TranscriptSession = {
+			harness: "antigravity",
+			sessionId: "sub-ag-1",
+			cwd: "/workspace/demo",
+			startedAt: 1_760_000_000_000,
+			isSubagent: true,
+			parentSessionId: "parent-ag-0",
+			title: "Subagent: Auditor",
+			items: [
+				{
+					id: "u-1",
+					order: 0,
+					turnId: "1",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "Audit the exporter",
+					timestamp: 1_760_000_001_000,
+				},
+				{
+					id: "a-mid",
+					order: 1,
+					turnId: "1",
+					role: "assistant",
+					kind: "message",
+					phase: "intermediate",
+					text: "Sending report back to parent.",
+					timestamp: 1_760_000_002_000,
+				},
+				{
+					id: "tc-send",
+					order: 2,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "send_message",
+					input: {
+						Recipient: "parent-ag-0",
+						Message: longReport,
+					},
+					toolCallId: "tc-send",
+					category: "other",
+					status: "completed",
+					timestamp: 1_760_000_003_000,
+				},
+				{
+					id: "tr-send",
+					order: 3,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_result",
+					phase: "intermediate",
+					name: "send_message",
+					output: "Message sent",
+					text: "Message sent",
+					toolCallId: "tc-send",
+					status: "completed",
+					timestamp: 1_760_000_003_500,
+				},
+				{
+					id: "a-final",
+					order: 4,
+					turnId: "1",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "Done.",
+					timestamp: 1_760_000_004_000,
+				},
+			],
+		};
+
+		// Default (includeAgentMessages unset/false): omitted in user_only, chat_compact, chat
+		for (const level of ["user_only", "chat_compact", "chat"] as const) {
+			const selected = selectItemsForDetail(antigravitySub, level);
+			expect(selected.some((item) => item.id === "tc-send")).toBe(false);
+		}
+
+		// With includeAgentMessages: true: included in chat_compact and chat, still omitted in user_only
+		expect(
+			selectItemsForDetail(antigravitySub, "user_only", {
+				includeAgentMessages: true,
+			}).some((item) => item.id === "tc-send"),
+		).toBe(false);
+		for (const level of ["chat_compact", "chat"] as const) {
+			const md = renderSessionMarkdown(antigravitySub, {
+				detail: level,
+				includeTimestamps: false,
+				includeAgentMessages: true,
+			});
+			expect(md).toContain("[TOOL send_message] -> `parent-ag-0`");
+			expect(md).toContain(longReport);
+			expect(md).not.toContain("output shortened");
+			expect(md).not.toContain("[TOOL RESULT");
+		}
+
+		// Always exported in full Markdown at chat_tools, agent, agent_full even when includeAgentMessages is false
+		for (const level of ["chat_tools", "agent", "agent_full"] as const) {
+			const md = renderSessionMarkdown(antigravitySub, {
+				detail: level,
+				includeTimestamps: false,
+				includeAgentMessages: false,
+			});
+			const expectedHeader =
+				level === "chat_tools"
+					? "[TOOL send_message] -> `parent-ag-0`"
+					: "[TOOL send_message] -> `parent-ag-0` completed";
+			expect(md).toContain(expectedHeader);
+			expect(md).toContain(longReport);
+			expect(md).not.toContain("output shortened");
+		}
+
+		// Claude SendMessage & Codex send_input share the same readable export format
+		const crossHarness: TranscriptSession = {
+			harness: "claude",
+			sessionId: "sess-cross-1",
+			cwd: "/workspace/demo",
+			startedAt: 1_760_000_000_000,
+			items: [
+				{
+					id: "tc-claude",
+					order: 0,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "SendMessage",
+					input: { to: "worker-b", message: "Check the **diff** carefully." },
+					toolCallId: "tc-claude",
+					category: "other",
+					timestamp: 1_760_000_001_000,
+				},
+				{
+					id: "tc-codex",
+					order: 1,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "send_input",
+					input: { id: "codex-child-9", message: "Run the unit tests next." },
+					toolCallId: "tc-codex",
+					category: "other",
+					timestamp: 1_760_000_002_000,
+				},
+			],
+		};
+
+		const crossMd = renderSessionMarkdown(crossHarness, {
+			detail: "chat",
+			includeTimestamps: false,
+			includeAgentMessages: true,
+		});
+		expect(crossMd).toContain(
+			"[TOOL SendMessage] -> `worker-b`\n\nCheck the **diff** carefully.",
+		);
+		expect(crossMd).toContain(
+			"[TOOL send_input] -> `codex-child-9`\n\nRun the unit tests next.",
+		);
+	});
 });

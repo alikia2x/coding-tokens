@@ -1075,6 +1075,7 @@ export function SessionDetailPage() {
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
 				includeReasoning: options.includeReasoning,
+				includeAgentMessages: options.includeAgentMessages,
 				includeSubagents: options.includeSubagents,
 				...(options.scopeSubagentsToRange !== undefined
 					? { scopeSubagentsToRange: options.scopeSubagentsToRange }

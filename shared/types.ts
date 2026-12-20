@@ -601,6 +601,9 @@ export interface ToolSubagentRef {
 	type?: string;
 	title?: string;
 	prompt?: string;
+	message?: string;
+	recipient?: string;
+	isMessage?: boolean;
 }
 
 export interface ToolOperation {
@@ -820,6 +823,7 @@ export interface SessionExportOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	includeSubagents?: boolean;
 	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
@@ -1474,12 +1478,14 @@ export interface AppSettings {
 	batchExportIncludeTimestamps: boolean;
 	batchExportIncludeTokenStats: boolean;
 	batchExportIncludeReasoning?: boolean;
+	batchExportIncludeAgentMessages?: boolean;
 	batchExportIncludeSubagents?: boolean;
 	batchExportAsZip: boolean;
 	singleExportDetailLevel?: SessionDetailLevel;
 	singleExportIncludeTimestamps: boolean;
 	singleExportIncludeTokenStats: boolean;
 	singleExportIncludeReasoning?: boolean;
+	singleExportIncludeAgentMessages?: boolean;
 	singleExportIncludeSubagents?: boolean;
 	singleExportScopeSubagentsToRange?: boolean;
 	liveTrackingEnabled?: boolean;
@@ -1537,11 +1543,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	batchExportIncludeTimestamps: true,
 	batchExportIncludeTokenStats: false,
 	batchExportIncludeReasoning: false,
+	batchExportIncludeAgentMessages: false,
 	batchExportIncludeSubagents: false,
 	batchExportAsZip: false,
 	singleExportIncludeTimestamps: true,
 	singleExportIncludeTokenStats: false,
 	singleExportIncludeReasoning: false,
+	singleExportIncludeAgentMessages: false,
 	singleExportIncludeSubagents: false,
 	singleExportScopeSubagentsToRange: true,
 	liveTrackingEnabled: true,

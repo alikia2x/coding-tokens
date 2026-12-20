@@ -369,6 +369,7 @@ describe("SessionExportPopover UI & API integration", () => {
 				includeTimestamps: true,
 				includeTokenStats: false,
 				includeReasoning: false,
+				includeAgentMessages: false,
 				includeSubagents: false,
 			},
 		]);
@@ -1175,6 +1176,9 @@ describe("SessionExportPopover UI & API integration", () => {
 	test("new export range translations across all 8 locales avoid forbidden separator characters", () => {
 		const newKeys = [
 			"sessions.exportIncludeReasoning",
+			"sessions.exportIncludeAgentMessages",
+			"tool.action.agentMessage",
+			"session.agentMessage",
 			"sessions.exportRange",
 			"sessions.exportRangeCustom",
 			"sessions.exportPresetUpToCurrent",

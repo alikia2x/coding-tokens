@@ -21,6 +21,7 @@ export interface ExportWorkerRequest {
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	organization: BatchExportOrganization;
 	pathTemplate?: string;
 }
@@ -322,6 +323,7 @@ export function renderExportSessionItem(
 		includeTimestamps: boolean;
 		includeTokenStats: boolean;
 		includeReasoning?: boolean;
+		includeAgentMessages?: boolean;
 		organization: BatchExportOrganization;
 		pathTemplate?: string;
 	},
@@ -341,6 +343,7 @@ export function renderExportSessionItem(
 		includeTimestamps: options.includeTimestamps,
 		includeTokenStats: options.includeTokenStats,
 		includeReasoning: options.includeReasoning,
+		includeAgentMessages: options.includeAgentMessages,
 	});
 	if (!markdown) {
 		return { rawRelative: "", content: null, currentTitle };

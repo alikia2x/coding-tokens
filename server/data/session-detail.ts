@@ -16,6 +16,7 @@ import { computeSessionGenerationMetrics } from "../../src/metrics/generation";
 import { defaultPlatformPathService } from "../../src/platform/paths";
 import { defaultHarnessRegistry } from "../../src/providers/registry";
 import {
+	isAgentMessageToolName,
 	normalizeToolOperations,
 	type PairedTool,
 	pairToolItems,
@@ -553,6 +554,9 @@ function resolveCatalogSessionForSubagent(
 function isSubagentSpawnOp(
 	op: NonNullable<DetailItem["operations"]>[number],
 ): boolean {
+	if (isAgentMessageToolName(op.rawName) || op.subagent?.isMessage) {
+		return false;
+	}
 	const name = op.rawName.toLowerCase();
 	if (
 		name === "define_subagent" ||

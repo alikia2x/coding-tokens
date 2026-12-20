@@ -162,6 +162,7 @@ export async function renderSingleSessionExport(
 	const includeTimestamps = options?.includeTimestamps ?? true;
 	const includeTokenStats = options?.includeTokenStats ?? false;
 	const includeReasoning = options?.includeReasoning;
+	const includeAgentMessages = options?.includeAgentMessages;
 	const scopeSubagentsToRange = options?.scopeSubagentsToRange !== false;
 	const hasTurnRange =
 		options?.turnStart !== undefined || options?.turnEnd !== undefined;
@@ -185,6 +186,7 @@ export async function renderSingleSessionExport(
 		includeTimestamps,
 		includeTokenStats,
 		includeReasoning,
+		includeAgentMessages,
 		turnStart: options?.turnStart,
 		turnEnd: options?.turnEnd,
 	});
@@ -241,6 +243,7 @@ export async function renderSingleSessionExport(
 					includeTimestamps,
 					includeTokenStats,
 					includeReasoning,
+					includeAgentMessages,
 				});
 				if (!subMarkdown) continue;
 				const subBase = `${safeFilename(subSession.title ?? subSession.sessionId)}-${safeFilename(
@@ -333,6 +336,7 @@ async function runSingleWorkerShard(
 		includeTimestamps: boolean;
 		includeTokenStats: boolean;
 		includeReasoning?: boolean;
+		includeAgentMessages?: boolean;
 		organization: BatchExportOrganization;
 		pathTemplate?: string;
 		signal?: AbortSignal;
@@ -352,6 +356,7 @@ async function runSingleWorkerShard(
 		includeTimestamps: options.includeTimestamps,
 		includeTokenStats: options.includeTokenStats,
 		includeReasoning: options.includeReasoning,
+		includeAgentMessages: options.includeAgentMessages,
 		organization: options.organization,
 		pathTemplate: options.pathTemplate,
 	};
@@ -513,6 +518,7 @@ async function runWorkerShardWithIsolation(
 		includeTimestamps: boolean;
 		includeTokenStats: boolean;
 		includeReasoning?: boolean;
+		includeAgentMessages?: boolean;
 		organization: BatchExportOrganization;
 		pathTemplate?: string;
 		signal?: AbortSignal;
@@ -561,6 +567,7 @@ export async function renderBatchSessionEntries(options: {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	includeSubagents?: boolean;
 	organization?: BatchExportOrganization;
 	pathTemplate?: string;
@@ -586,6 +593,7 @@ export async function renderBatchSessionEntries(options: {
 	const includeTimestamps = options.includeTimestamps ?? true;
 	const includeTokenStats = options.includeTokenStats ?? false;
 	const includeReasoning = options.includeReasoning;
+	const includeAgentMessages = options.includeAgentMessages;
 	const plan = planBatchExportKeys(
 		initialKeys,
 		store.catalogEntries(),
@@ -641,6 +649,7 @@ export async function renderBatchSessionEntries(options: {
 							includeTimestamps,
 							includeTokenStats,
 							includeReasoning,
+							includeAgentMessages,
 							organization,
 							pathTemplate: options.pathTemplate,
 							signal: options.signal,
@@ -717,6 +726,7 @@ export async function buildSessionsBatchZip(options: {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	includeSubagents?: boolean;
 	organization?: BatchExportOrganization;
 	pathTemplate?: string;
@@ -747,6 +757,7 @@ export async function exportSessionsBatchMarkdown(options: {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	includeSubagents?: boolean;
 	directory?: string;
 	asZip?: boolean;

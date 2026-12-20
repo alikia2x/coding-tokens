@@ -401,6 +401,7 @@ export const fr: Record<TranslationKey, string> = {
 	"sessions.exportIncludeTimestamps": "Inclure les horodatages",
 	"sessions.exportIncludeTokenStats": "Inclure les statistiques de jetons",
 	"sessions.exportIncludeReasoning": "Inclure le raisonnement",
+	"sessions.exportIncludeAgentMessages": "Inclure les messages entre agents",
 	"sessions.exportIncludeSubagents": "Inclure les sous-agents",
 	"sessions.exportScopeSubagentsToRange":
 		"Sous-agents dans la plage uniquement",
@@ -514,6 +515,7 @@ export const fr: Record<TranslationKey, string> = {
 	"tool.action.search": "Rechercher",
 	"tool.action.skill": "Compétence",
 	"tool.action.subagent": "Sous-agent",
+	"tool.action.agentMessage": "Message",
 	"tool.action.todo": "Tâches",
 	"tool.action.webSearch": "Recherche web",
 	"tool.action.write": "Écrire",
@@ -542,6 +544,7 @@ export const fr: Record<TranslationKey, string> = {
 	"session.openSubagent": "Ouvrir le sous-agent",
 	"session.parentShort": "Parente",
 	"session.subagentPrompt": "Invite",
+	"session.agentMessage": "Message",
 	"session.subagentUsage": "Détail d’usage des sous-agents",
 	"session.thought": "Réflexion",
 	"session.thoughtFor": "Réflexion pendant {{duration}}",

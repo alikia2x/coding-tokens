@@ -362,6 +362,9 @@ function validateSettingsPatch(
 			case "batchExportIncludeReasoning":
 				patch.batchExportIncludeReasoning = assertBoolean(value, key);
 				break;
+			case "batchExportIncludeAgentMessages":
+				patch.batchExportIncludeAgentMessages = assertBoolean(value, key);
+				break;
 			case "batchExportIncludeSubagents":
 				patch.batchExportIncludeSubagents = assertBoolean(value, key);
 				break;
@@ -385,6 +388,9 @@ function validateSettingsPatch(
 				break;
 			case "singleExportIncludeReasoning":
 				patch.singleExportIncludeReasoning = assertBoolean(value, key);
+				break;
+			case "singleExportIncludeAgentMessages":
+				patch.singleExportIncludeAgentMessages = assertBoolean(value, key);
 				break;
 			case "singleExportIncludeSubagents":
 				patch.singleExportIncludeSubagents = assertBoolean(value, key);
@@ -1422,6 +1428,10 @@ export async function handleApi(
 				body.includeReasoning === undefined
 					? undefined
 					: assertBoolean(body.includeReasoning, "includeReasoning");
+			const includeAgentMessages =
+				body.includeAgentMessages === undefined
+					? undefined
+					: assertBoolean(body.includeAgentMessages, "includeAgentMessages");
 			const includeSubagents = body.includeSubagents === true;
 			const directory = validateExportDirectory(body.directory);
 			const asZip = body.asZip === true;
@@ -1459,6 +1469,7 @@ export async function handleApi(
 									includeTimestamps,
 									includeTokenStats,
 									includeReasoning,
+									includeAgentMessages,
 									includeSubagents,
 									organization,
 									pathTemplate,
@@ -1487,6 +1498,7 @@ export async function handleApi(
 									includeTimestamps,
 									includeTokenStats,
 									includeReasoning,
+									includeAgentMessages,
 									includeSubagents,
 									directory,
 									asZip,
@@ -1530,6 +1542,7 @@ export async function handleApi(
 				includeTimestamps,
 				includeTokenStats,
 				includeReasoning,
+				includeAgentMessages,
 				includeSubagents,
 				directory,
 				asZip,
@@ -1573,6 +1586,10 @@ export async function handleApi(
 				body.includeReasoning === undefined
 					? undefined
 					: assertBoolean(body.includeReasoning, "includeReasoning");
+			const includeAgentMessages =
+				body.includeAgentMessages === undefined
+					? undefined
+					: assertBoolean(body.includeAgentMessages, "includeAgentMessages");
 			const includeSubagents = body.includeSubagents === true;
 			const scopeSubagentsToRange =
 				body.scopeSubagentsToRange === undefined
@@ -1598,6 +1615,7 @@ export async function handleApi(
 						includeTimestamps,
 						includeTokenStats,
 						includeReasoning,
+						includeAgentMessages,
 						includeSubagents,
 						scopeSubagentsToRange,
 						turnStart,
@@ -1635,6 +1653,7 @@ export async function handleApi(
 					includeTimestamps,
 					includeTokenStats,
 					includeReasoning,
+					includeAgentMessages,
 					includeSubagents,
 					scopeSubagentsToRange,
 					turnStart,

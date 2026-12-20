@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { safeBasename } from "./platform/normalizer";
+import { extractAgentMessage } from "./tools/agent-message";
 import {
 	normalizeToolOperations,
 	pairToolItems,
@@ -23,6 +24,7 @@ export interface MarkdownExportOptions {
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 }
 
 export interface MarkdownExportResult {
@@ -538,6 +540,23 @@ function toolResultMarkdown(
 	return `${label}${body ? `\n${codeFence(truncate(body, 600))}` : ""}`;
 }
 
+function agentMessageMarkdown(
+	item: TranscriptItem,
+	detail: ExportDetail,
+	includeTimestamps: boolean,
+): string | null {
+	const msg = extractAgentMessage(item);
+	if (!msg) return null;
+	const timestamp = includeTimestamps ? formatTimestamp(item.timestamp) : null;
+	const recipientPart = msg.recipient ? ` -> \`${msg.recipient}\`` : "";
+	const statusPart =
+		(detail === "agent" || detail === "agent_full") && item.status
+			? ` ${item.status}`
+			: "";
+	const header = `[TOOL ${msg.toolName}]${recipientPart}${timestamp ? ` (${timestamp})` : ""}${statusPart}`;
+	return `${header}\n\n${msg.body.trimEnd()}`;
+}
+
 function renderItem(
 	item: TranscriptItem,
 	detail: ExportDetail,
@@ -546,6 +565,10 @@ function renderItem(
 	pairedCall?: TranscriptItem,
 ): string | null {
 	const timestamp = includeTimestamps ? formatTimestamp(item.timestamp) : null;
+	if (item.kind === "tool_call") {
+		const agentMessage = agentMessageMarkdown(item, detail, includeTimestamps);
+		if (agentMessage !== null) return agentMessage;
+	}
 	if (detail === "chat_tools" && item.kind === "tool_call") {
 		return compactToolMarkdown(item, includeTimestamps);
 	}
@@ -785,6 +808,7 @@ export interface RenderSessionOptions {
 	includeTimestamps?: boolean;
 	includeTokenStats?: boolean;
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 	turnStart?: number;
 	turnEnd?: number;
 }
@@ -799,6 +823,7 @@ export function renderSessionMarkdown(
 		options.includeTimestamps ?? true,
 		options.includeTokenStats ?? false,
 		options.includeReasoning,
+		options.includeAgentMessages,
 		options.turnStart,
 		options.turnEnd,
 	);
@@ -810,6 +835,7 @@ function renderSession(
 	includeTimestamps: boolean,
 	includeTokenStats: boolean,
 	includeReasoning?: boolean,
+	includeAgentMessages?: boolean,
 	turnStart?: number,
 	turnEnd?: number,
 ): string | null {
@@ -821,6 +847,7 @@ function renderSession(
 
 	const items = selectItemsForDetail(targetSession, detail, {
 		includeReasoning,
+		includeAgentMessages,
 	});
 	if (!items.length) return null;
 	const pairedCallByResult = new Map<TranscriptItem, TranscriptItem>();
@@ -893,6 +920,7 @@ export function exportSessionsToMarkdown(
 			options.includeTimestamps,
 			options.includeTokenStats,
 			options.includeReasoning,
+			options.includeAgentMessages,
 		);
 		if (!content) continue;
 		const relative = sessionRelativePath(session);

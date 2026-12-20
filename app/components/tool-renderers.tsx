@@ -24,6 +24,7 @@ import {
 	PanelRightOpen,
 	Plug,
 	Search,
+	Send,
 	Sparkles,
 	Terminal,
 	Wrench,
@@ -33,6 +34,7 @@ import { DiffViewer } from "~/components/code/diff-viewer";
 import { SearchMatchesViewer } from "~/components/code/search-matches-viewer";
 import { TerminalViewer } from "~/components/code/terminal-viewer";
 import { TodoChecklist } from "~/components/code/todo-checklist";
+import { ChatMarkdown } from "~/components/markdown/chat-markdown";
 import { useInspectorPushHistory } from "~/components/sessions/inspector-context";
 import {
 	formatCost,
@@ -664,11 +666,17 @@ export function ToolRowLine({
 		matchedChild,
 	} = resolved;
 	const labelKey = VERB_LABEL_KEYS[op.verb];
-	const actionLabel = labelKey ? t(labelKey) : op.rawName;
+	const isAgentMessage =
+		detailKind === "subagent" && Boolean(subagent?.isMessage);
+	const actionLabel = isAgentMessage
+		? t("tool.action.agentMessage")
+		: labelKey
+			? t(labelKey)
+			: op.rawName;
 	const isFile = FILE_VERBS.has(op.verb);
 	const hasDuration = Boolean(durationMs && durationMs >= 1000);
 	const subagentRole =
-		detailKind === "subagent"
+		detailKind === "subagent" && !isAgentMessage
 			? (matchedChild?.subagentRole ??
 				matchedChild?.subagentType ??
 				subagent?.role ??
@@ -676,7 +684,15 @@ export function ToolRowLine({
 			: undefined;
 	const rawTarget =
 		detailKind === "subagent"
-			? (matchedChild?.title ?? subagent?.title ?? subagent?.role ?? op.target)
+			? isAgentMessage
+				? (matchedChild?.title ??
+					subagent?.title ??
+					subagent?.recipient ??
+					op.target)
+				: (matchedChild?.title ??
+					subagent?.title ??
+					subagent?.role ??
+					op.target)
 			: isFile && filePath
 				? filePath
 				: op.target;
@@ -700,7 +716,11 @@ export function ToolRowLine({
 
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-[12px]">
-			<IconForVerb verb={op.verb} />
+			{isAgentMessage ? (
+				<Send className="size-3.5 shrink-0 text-muted-foreground/65" />
+			) : (
+				<IconForVerb verb={op.verb} />
+			)}
 			<span className="shrink-0 select-none text-muted-foreground">
 				{actionLabel}
 			</span>
@@ -1049,7 +1069,27 @@ export function StructuredOpBody({
 						</button>
 					) : null}
 				</div>
-				{subagent?.prompt ? (
+				{subagent?.isMessage && subagent.message ? (
+					<div>
+						<div className="mb-1 text-[10px] font-medium text-muted-foreground">
+							{t("session.agentMessage")}
+						</div>
+						<div
+							className={cn(
+								"overflow-auto rounded-lg bg-surface/65 px-3 py-2.5",
+								variant === "contained" && "border border-border-subtle/70",
+								maxHeightClass,
+							)}
+						>
+							<ChatMarkdown
+								content={subagent.message}
+								sessionCwd={sessionCwd}
+								harness={harness}
+								className="text-[12.5px] leading-6"
+							/>
+						</div>
+					</div>
+				) : subagent?.prompt ? (
 					<div>
 						<div className="mb-1 text-[10px] font-medium text-muted-foreground">
 							{t("session.subagentPrompt")}

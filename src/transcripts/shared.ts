@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { zstdDecompressSync } from "node:zlib";
 import { openSafeReadonlyDatabase, tablesIn } from "../platform/sqlite";
 import type { SqliteDatabase as Database } from "../platform/sqlite-driver";
+import { isAgentMessageItem } from "../tools/agent-message";
 import type {
 	HarnessName,
 	MessageQuote,
@@ -475,6 +476,7 @@ export function cleanUserMessage(harness: HarnessName, value: string): string {
 
 export interface SelectItemsOptions {
 	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
 }
 
 /**
@@ -487,6 +489,7 @@ export function selectItemsForDetail(
 	options?: SelectItemsOptions,
 ): TranscriptItem[] {
 	const includeReasoning = options?.includeReasoning;
+	const includeAgentMessages = options?.includeAgentMessages;
 	const items = session.items.filter((item) => {
 		if (
 			item.role === "user" &&
@@ -503,6 +506,8 @@ export function selectItemsForDetail(
 
 	const matchesReasoning = (item: TranscriptItem) =>
 		includeReasoning === true && item.kind === "reasoning";
+	const matchesAgentMessage = (item: TranscriptItem) =>
+		includeAgentMessages === true && isAgentMessageItem(item);
 
 	if (detail === "user_only") {
 		return items.filter(
@@ -539,7 +544,8 @@ export function selectItemsForDetail(
 			(item) =>
 				(item.kind === "message" &&
 					(item.role === "user" || keepAssistant.has(item))) ||
-				matchesReasoning(item),
+				matchesReasoning(item) ||
+				matchesAgentMessage(item),
 		);
 	}
 
@@ -548,7 +554,8 @@ export function selectItemsForDetail(
 			(item) =>
 				(item.kind === "message" &&
 					(item.role === "user" || item.role === "assistant")) ||
-				matchesReasoning(item),
+				matchesReasoning(item) ||
+				matchesAgentMessage(item),
 		);
 	}
 

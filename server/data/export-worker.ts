@@ -153,6 +153,7 @@ export async function runBatchExportWorker(): Promise<void> {
 						includeTimestamps: request.includeTimestamps,
 						includeTokenStats: request.includeTokenStats,
 						includeReasoning: request.includeReasoning,
+						includeAgentMessages: request.includeAgentMessages,
 						organization: request.organization,
 						pathTemplate: request.pathTemplate,
 					});

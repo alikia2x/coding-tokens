@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Cross-harness inter-agent message recognition, rendering, and Markdown export (`src/tools/agent-message.ts`), recognizing `send_message`, `post_message`, `SendMessage`, `send_input`, `agent_report`, and related tools across harnesses.
+- Standalone `includeAgentMessages` export toggle across single-session and batch Markdown export popovers/dialogs, persisted settings (`singleExportIncludeAgentMessages` and `batchExportIncludeAgentMessages`), HTTP API, and CLI (`--include-agent-messages` and `--no-agent-messages`), letting `chat_compact` and `chat` exports include full inter-agent message bodies while `chat_tools`, `agent`, and `agent_full` always export them in full readable Markdown.
+- Improved UI rendering for inter-agent message tool calls with a send icon, localized message labels across all eight locales, recipient and preview row metadata, and rendered Markdown message bodies inside `StructuredOpBody`.
+
 ## [0.10.2] - 2026-12-19
 
 ### Changed

@@ -77,6 +77,9 @@ export function BatchExportDialog({
 	const [includeReasoning, setIncludeReasoning] = useState(
 		settings.batchExportIncludeReasoning ?? false,
 	);
+	const [includeAgentMessages, setIncludeAgentMessages] = useState(
+		settings.batchExportIncludeAgentMessages ?? false,
+	);
 	const [includeSubagents, setIncludeSubagents] = useState(
 		settings.batchExportIncludeSubagents ?? false,
 	);
@@ -114,6 +117,9 @@ export function BatchExportDialog({
 			setIncludeTimestamps(settings.batchExportIncludeTimestamps);
 			setIncludeTokenStats(settings.batchExportIncludeTokenStats);
 			setIncludeReasoning(settings.batchExportIncludeReasoning ?? false);
+			setIncludeAgentMessages(
+				settings.batchExportIncludeAgentMessages ?? false,
+			);
 			setIncludeSubagents(settings.batchExportIncludeSubagents ?? false);
 			setAsZip(settings.batchExportAsZip);
 			setOrganization(settings.batchExportOrganization);
@@ -130,6 +136,7 @@ export function BatchExportDialog({
 		settings.batchExportIncludeTimestamps,
 		settings.batchExportIncludeTokenStats,
 		settings.batchExportIncludeReasoning,
+		settings.batchExportIncludeAgentMessages,
 		settings.batchExportIncludeSubagents,
 		settings.batchExportAsZip,
 		settings.batchExportOrganization,
@@ -185,6 +192,7 @@ export function BatchExportDialog({
 				includeTimestamps,
 				includeTokenStats,
 				includeReasoning,
+				includeAgentMessages,
 				includeSubagents,
 				directory: chosenDirectory,
 				asZip,
@@ -454,6 +462,24 @@ export function BatchExportDialog({
 									updateSettings({ batchExportIncludeReasoning: checked });
 								}}
 								aria-label={t("sessions.exportIncludeReasoning")}
+							/>
+						</div>
+
+						<div className="flex items-center justify-between gap-4">
+							<Label
+								htmlFor="batch-export-agent-messages"
+								className="text-[12px] font-normal text-muted-foreground"
+							>
+								{t("sessions.exportIncludeAgentMessages")}
+							</Label>
+							<Switch
+								id="batch-export-agent-messages"
+								checked={includeAgentMessages}
+								onCheckedChange={(checked) => {
+									setIncludeAgentMessages(checked);
+									updateSettings({ batchExportIncludeAgentMessages: checked });
+								}}
+								aria-label={t("sessions.exportIncludeAgentMessages")}
 							/>
 						</div>
 

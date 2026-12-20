@@ -51,6 +51,7 @@ export interface SingleExportOptions {
 	includeTimestamps: boolean;
 	includeTokenStats: boolean;
 	includeReasoning: boolean;
+	includeAgentMessages: boolean;
 	includeSubagents: boolean;
 	scopeSubagentsToRange?: boolean;
 	turnStart?: number;
@@ -458,6 +459,9 @@ export function SessionExportPopover({
 	const [includeReasoning, setIncludeReasoning] = useState(
 		settings.singleExportIncludeReasoning ?? false,
 	);
+	const [includeAgentMessages, setIncludeAgentMessages] = useState(
+		settings.singleExportIncludeAgentMessages ?? false,
+	);
 	const [includeSubagents, setIncludeSubagents] = useState(
 		settings.singleExportIncludeSubagents ?? false,
 	);
@@ -504,6 +508,7 @@ export function SessionExportPopover({
 		setIncludeTimestamps(settings.singleExportIncludeTimestamps);
 		setIncludeTokenStats(settings.singleExportIncludeTokenStats);
 		setIncludeReasoning(settings.singleExportIncludeReasoning ?? false);
+		setIncludeAgentMessages(settings.singleExportIncludeAgentMessages ?? false);
 		setIncludeSubagents(settings.singleExportIncludeSubagents ?? false);
 		setScopeSubagentsToRange(
 			settings.singleExportScopeSubagentsToRange ?? true,
@@ -515,6 +520,7 @@ export function SessionExportPopover({
 		settings.singleExportIncludeTimestamps,
 		settings.singleExportIncludeTokenStats,
 		settings.singleExportIncludeReasoning,
+		settings.singleExportIncludeAgentMessages,
 		settings.singleExportIncludeSubagents,
 		settings.singleExportScopeSubagentsToRange,
 	]);
@@ -907,6 +913,24 @@ export function SessionExportPopover({
 					/>
 				</div>
 
+				<div className="flex items-center justify-between gap-3">
+					<Label
+						htmlFor="single-export-agent-messages"
+						className="text-[12px] font-normal text-muted-foreground"
+					>
+						{t("sessions.exportIncludeAgentMessages")}
+					</Label>
+					<Switch
+						id="single-export-agent-messages"
+						checked={includeAgentMessages}
+						onCheckedChange={(checked) => {
+							setIncludeAgentMessages(checked);
+							updateSettings({ singleExportIncludeAgentMessages: checked });
+						}}
+						aria-label={t("sessions.exportIncludeAgentMessages")}
+					/>
+				</div>
+
 				<div className="space-y-2.5">
 					<div className="flex items-center justify-between gap-3">
 						<Label
@@ -982,6 +1006,7 @@ export function SessionExportPopover({
 								includeTimestamps,
 								includeTokenStats,
 								includeReasoning,
+								includeAgentMessages,
 								includeSubagents,
 								...(includeSubagents && hasCustomRange
 									? { scopeSubagentsToRange }

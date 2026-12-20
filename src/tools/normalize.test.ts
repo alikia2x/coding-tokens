@@ -1218,4 +1218,112 @@ describe("tool normalization across harnesses", () => {
 			expect(op?.target).toContain(expectedTarget);
 		}
 	});
+
+	test("normalizes inter-agent message tools across harnesses without truncating at 400 chars", () => {
+		const longReport = `## Audit Complete\n\n${"Detailed finding line.\n".repeat(30)}Final conclusion.`;
+		expect(longReport.length).toBeGreaterThan(400);
+
+		const antigravityMsg = normalizeToolOperations({
+			name: "send_message",
+			input: {
+				Recipient: "parent-session-123",
+				Message: longReport,
+			},
+		})[0];
+		expect(antigravityMsg).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			target: "parent-session-123",
+			subagent: {
+				isMessage: true,
+				recipient: "parent-session-123",
+				message: longReport,
+			},
+		});
+		expect(antigravityMsg?.meta).toBeTruthy();
+
+		const postMsg = normalizeToolOperations({
+			name: "post_message",
+			input: {
+				text: "@coordinator All checks passed.",
+			},
+		})[0];
+		expect(postMsg).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				isMessage: true,
+				message: "@coordinator All checks passed.",
+			},
+		});
+
+		const claudeMsg = normalizeToolOperations({
+			name: "SendMessage",
+			input: {
+				to: "researcher-1",
+				summary: "Share schema notes",
+				message: "Use `sessionId` as the canonical key.",
+			},
+		})[0];
+		expect(claudeMsg).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			target: "researcher-1",
+			meta: "Share schema notes",
+			subagent: {
+				isMessage: true,
+				recipient: "researcher-1",
+				message: "Use `sessionId` as the canonical key.",
+			},
+		});
+
+		const codexInput = normalizeToolOperations({
+			name: "send_input",
+			input: {
+				id: "019f7924-118f-7911-b2ba-983804f056dc",
+				message: "Focus on auth",
+			},
+		})[0];
+		expect(codexInput).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			target: "019f7924-118f-7911-b2ba-983804f056dc",
+			meta: "Focus on auth",
+			subagent: {
+				isMessage: true,
+				recipient: "019f7924-118f-7911-b2ba-983804f056dc",
+				sessionId: "019f7924-118f-7911-b2ba-983804f056dc",
+				message: "Focus on auth",
+				prompt: "Focus on auth",
+			},
+		});
+
+		const agentReport = normalizeToolOperations({
+			name: "agent_report",
+			input: {
+				recipient: "parent-0",
+				report: "Verified 12 tests passing.",
+			},
+		})[0];
+		expect(agentReport).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			target: "parent-0",
+			subagent: {
+				isMessage: true,
+				recipient: "parent-0",
+				message: "Verified 12 tests passing.",
+			},
+		});
+
+		const fernetMsg = normalizeToolOperations({
+			name: "send_message",
+			input: {
+				Recipient: "agent-secret",
+				Message: `gAAAAAB${"x".repeat(48)}`,
+			},
+		})[0];
+		expect(fernetMsg?.subagent?.isMessage).toBeUndefined();
+		expect(fernetMsg?.subagent?.message).toBeUndefined();
+	});
 });

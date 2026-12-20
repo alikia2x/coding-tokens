@@ -6,6 +6,7 @@ import type {
 } from "../../shared/types";
 import type { ToolCategory } from "../transcripts/shared";
 import { objectOrEmpty, textOrNull } from "../util";
+import { extractAgentMessage, isAgentMessageToolName } from "./agent-message";
 import { embeddedJsOperations } from "./code-mode";
 import {
 	cleanCommandOutputPreview,
@@ -52,7 +53,9 @@ import {
 } from "./shell-parse";
 
 export {
+	extractAgentMessage,
 	extractErrorBadge,
+	isAgentMessageToolName,
 	type PairedTool,
 	pairToolItems,
 	shortenDisplayPath,
@@ -140,6 +143,7 @@ export function verbForTool(
 		return "command";
 	}
 	if (
+		isAgentMessageToolName(name) ||
 		/subagent|delegate_task|spawn_agent|invoke_agent|sessions_spawn|agent_report|workflow_run|send_input|close_agent|resume_agent|wait_agent|list_agents|interrupt_agent|followup_task|send_message|new_task|^swarm$|^agent$|^task$|agent_output/u.test(
 			lower,
 		)
@@ -934,6 +938,7 @@ export function normalizeToolOperations(
 	}
 
 	if (verb === "subagent") {
+		const agentMsg = extractAgentMessage(call);
 		const subagents = Array.isArray(obj?.Subagents)
 			? objectOrEmpty(obj.Subagents[0])
 			: null;
@@ -1009,12 +1014,30 @@ export function normalizeToolOperations(
 			...(type ? { type } : {}),
 			...(title ? { title } : {}),
 			...(prompt ? { prompt } : {}),
+			...(agentMsg
+				? {
+						isMessage: true,
+						message: truncatePreview(agentMsg.body, 16_000),
+						...(agentMsg.recipient ? { recipient: agentMsg.recipient } : {}),
+					}
+				: {}),
 		};
+		const target = agentMsg
+			? agentMsg.recipient
+				? singleLinePreview(agentMsg.recipient, 120)
+				: singleLinePreview(agentMsg.summary ?? agentMsg.body, 120)
+			: desc
+				? singleLinePreview(desc, 120)
+				: rawName;
+		const meta = agentMsg?.recipient
+			? singleLinePreview(agentMsg.summary ?? agentMsg.body, 80)
+			: undefined;
 		return [
 			{
 				verb,
 				rawName,
-				target: desc ? singleLinePreview(desc, 120) : rawName,
+				target,
+				...(meta ? { meta } : {}),
 				errorBadge,
 				detailKind: "subagent",
 				...(Object.keys(subagent).length > 0 ? { subagent } : {}),
