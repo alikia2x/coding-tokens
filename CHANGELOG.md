@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-22
+
 ### Changed
 
 - Rebuilt the session full-text search index (`fts_session_text`) with SQLite FTS5 `trigram` (`case_sensitive 0 remove_diacritics 1`) via database migration v15, paired with key-only substring lookup for 1-2 character queries (such as two-character CJK terms) and increased per-session indexed text length to 500,000 characters.
