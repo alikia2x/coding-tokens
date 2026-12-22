@@ -792,7 +792,7 @@ describe("CodexBar history import, merging, and DB decontamination", () => {
 			const version = healed
 				.query<{ user_version: number }, []>("PRAGMA user_version")
 				.get()?.user_version;
-			expect(version).toBe(14);
+			expect(version).toBe(15);
 
 			// Native quota_snapshots are completely untouched.
 			const nativeCount = healed

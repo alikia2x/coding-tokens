@@ -361,17 +361,35 @@ export function extractAntigravityUserText(
 	return extractAntigravityUserMessage(payload).text;
 }
 
-function extractAntigravitySystemText(
+interface AntigravityStep101 {
+	text: string;
+	sender?: string;
+	isAgentSender: boolean;
+}
+
+function extractAntigravityStep101(
 	payload: ReturnType<typeof decodeProto>,
-): string | null {
+): AntigravityStep101 | null {
 	const f114 = protoSub(payload.find((f) => f.field === 114));
 	const rawText = textOrNull(protoText(f114.find((f) => f.field === 1)));
 	if (!rawText) return null;
 	const msgMatch =
-		/^\[Message\]\s+timestamp=\S+\s+sender=\S+\s+priority=\S+\s+content=([\s\S]+)$/u.exec(
+		/^\[Message\]\s+timestamp=\S+\s+sender=(\S+)\s+priority=\S+\s+content=([\s\S]+)$/u.exec(
 			rawText,
 		);
-	return textOrNull(msgMatch ? msgMatch[1] : rawText);
+	if (!msgMatch) {
+		return { text: rawText, isAgentSender: false };
+	}
+	const sender = msgMatch[1] ?? "";
+	const text = textOrNull(msgMatch[2]);
+	if (!text) return null;
+	const isSystemOrTaskSender =
+		sender === "system" ||
+		sender.includes("/task-") ||
+		sender.startsWith("task-");
+	const isSwarmBoardNotice = /^\[swarm\]\s+new board message\b/iu.test(text);
+	const isAgentSender = !isSystemOrTaskSender && !isSwarmBoardNotice;
+	return { text, sender, isAgentSender };
 }
 
 function stepHasAntigravityToolCall(
@@ -561,19 +579,46 @@ export function readAntigravityTranscriptsSync(
 					}
 
 					if (step.step_type === 101) {
-						const turnId = String(currentTurn);
 						const payload = decodeProto(step.step_payload);
-						const text = extractAntigravitySystemText(payload);
-						if (text) {
-							addItem(session, {
-								id: `${sessionId}:system-${step.idx}`,
-								turnId,
-								role: "system",
-								kind: "other",
-								phase: "unknown",
-								text,
-								timestamp,
-							});
+						const step101 = extractAntigravityStep101(payload);
+						if (step101) {
+							if (step101.isAgentSender && isSubagent) {
+								currentTurn += 1;
+								addItem(session, {
+									id: `${sessionId}:user-${step.idx}`,
+									turnId: String(currentTurn),
+									role: "user",
+									kind: "message",
+									phase: "unknown",
+									text: step101.text,
+									timestamp,
+								});
+							} else if (step101.isAgentSender) {
+								addItem(session, {
+									id: `${sessionId}:agent-msg-${step.idx}`,
+									turnId: String(currentTurn),
+									role: "system",
+									kind: "other",
+									phase: "unknown",
+									name: "agent_message",
+									input: {
+										sender: step101.sender,
+										message: step101.text,
+									},
+									text: step101.text,
+									timestamp,
+								});
+							} else {
+								addItem(session, {
+									id: `${sessionId}:system-${step.idx}`,
+									turnId: String(currentTurn),
+									role: "system",
+									kind: "other",
+									phase: "unknown",
+									text: step101.text,
+									timestamp,
+								});
+							}
 						}
 						continue;
 					}

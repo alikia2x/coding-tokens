@@ -65,6 +65,7 @@ import {
 	readSettingRows,
 	resolveDatabasePath,
 	type StoreDatabase,
+	searchSessionTextKeysBySubstring,
 	searchSessionTextKeysFts,
 	searchSessionTextsBySubstring,
 	updateRecordPricingBatch,
@@ -1824,6 +1825,10 @@ export class DataStore {
 			return result;
 		}
 		return readSessionTextsByKeys(this.getDb(), keys);
+	}
+
+	searchTextKeysBySubstring(terms: readonly string[]): Set<string> {
+		return searchSessionTextKeysBySubstring(this.getDb(), terms);
 	}
 
 	searchTextsBySubstring(terms: readonly string[]): Map<string, string> {

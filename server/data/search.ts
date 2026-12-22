@@ -1,12 +1,14 @@
 import { modelProvider } from "@shared/models";
 import {
+	type BodyTermHint,
+	canSessionMatchWithBodyHints,
+	evaluateSessionMetadataState,
 	isEmptySearch,
 	matchesSessionQuery,
 	matchesTextQuery,
 	normalizeSearchText,
 	type ParsedSearch,
 	parseSearchQuery,
-	type SearchAstNode,
 	type SearchableSession,
 	scoreSessionQuery,
 } from "@shared/search";
@@ -31,6 +33,7 @@ export interface SearchDataSource {
 	}): SessionSummary[];
 	searchTextKeysFts(ftsQuery: string, limit?: number): Set<string> | null;
 	sessionTextsByKeys(keys: readonly string[]): Map<string, string>;
+	searchTextKeysBySubstring?(terms: readonly string[]): Set<string>;
 	searchTextsBySubstring(terms: readonly string[]): Map<string, string>;
 	harnessIds?(): HarnessName[];
 	harnessLabel?(harness: HarnessName): string;
@@ -42,165 +45,184 @@ const defaultSearchSource: SearchDataSource = {
 	searchTextKeysFts: (ftsQuery, limit) =>
 		store.searchTextKeysFts(ftsQuery, limit),
 	sessionTextsByKeys: (keys) => store.sessionTextsByKeys(keys),
+	searchTextKeysBySubstring: (terms) => store.searchTextKeysBySubstring(terms),
 	searchTextsBySubstring: (terms) => store.searchTextsBySubstring(terms),
 };
 
-function buildFtsTermClause(term: string): string | null {
-	const tokens = term.match(/[\p{L}\p{N}]+/gu);
-	if (!tokens || tokens.length === 0) return null;
-	return tokens.map((token) => `"${token.replaceAll(/"/gu, '""')}"*`).join(" ");
+interface TermBodyLookup {
+	keys: Set<string>;
+	exact: boolean;
 }
 
-function buildFtsFromAst(node: SearchAstNode): string | null {
-	switch (node.type) {
-		case "term":
-			return buildFtsTermClause(node.value);
-		case "filter":
-			return null;
-		case "not":
-			return null;
-		case "and": {
-			const clauses = node.children
-				.map(buildFtsFromAst)
-				.filter((c): c is string => c !== null);
-			if (clauses.length === 0) return null;
-			if (clauses.length === 1) return clauses[0] ?? null;
-			return `(${clauses.join(" ")})`;
-		}
-		case "or": {
-			const clauses = node.children
-				.map(buildFtsFromAst)
-				.filter((c): c is string => c !== null);
-			if (clauses.length === 0) return null;
-			if (clauses.length === 1) return clauses[0] ?? null;
-			return `(${clauses.join(" OR ")})`;
-		}
-	}
-}
-
-function buildFtsOrQuery(terms: readonly string[]): {
-	ftsQuery: string;
-	fallbackTerms: string[];
+function buildTrigramFtsQuery(term: string): {
+	ftsQuery: string | null;
+	exact: boolean;
 } {
-	const clauses: string[] = [];
-	const fallbackTerms: string[] = [];
-	for (const term of terms) {
-		const clause = buildFtsTermClause(term);
-		if (clause) {
-			clauses.push(`(${clause})`);
-		} else if (term.trim()) {
-			fallbackTerms.push(term);
-		}
+	const trimmed = term.trim();
+	if (!trimmed) return { ftsQuery: null, exact: false };
+	const segments = trimmed.split(/\s+/u).filter(Boolean);
+	if (segments.length === 0) return { ftsQuery: null, exact: false };
+	const trigramSegments = segments.filter((seg) => Array.from(seg).length >= 3);
+	if (trigramSegments.length === 0) {
+		return { ftsQuery: null, exact: false };
 	}
-	return {
-		ftsQuery: clauses.join(" OR "),
-		fallbackTerms,
-	};
+	const ftsQuery = trigramSegments
+		.map((seg) => `"${seg.replaceAll(/"/gu, '""')}"`)
+		.join(" ");
+	const exact = segments.length === 1 && trigramSegments.length === 1;
+	return { ftsQuery, exact };
 }
 
-function loadCandidateBodies(
+function lookupBodyHitsForTerm(
+	term: string,
+	source: SearchDataSource,
+	preloadedBodies: Map<string, string>,
+): TermBodyLookup {
+	const trimmed = term.trim();
+	if (!trimmed) return { keys: new Set(), exact: true };
+
+	const { ftsQuery, exact: ftsExact } = buildTrigramFtsQuery(trimmed);
+	if (ftsQuery) {
+		const ftsHits = source.searchTextKeysFts(ftsQuery);
+		if (ftsHits !== null) {
+			return { keys: ftsHits, exact: ftsExact };
+		}
+	}
+
+	// Short terms (< 3 chars, e.g. 2-char CJK like "搜索") or FTS unavailable:
+	// use key-only substring scan when supported to avoid allocating full bodies.
+	const hasWhitespace = /\s/u.test(trimmed);
+	const lookupTerms = hasWhitespace
+		? trimmed.split(/\s+/u).filter(Boolean)
+		: [trimmed];
+	if (source.searchTextKeysBySubstring) {
+		const keys = hasWhitespace
+			? intersectSubstringKeys(lookupTerms, source)
+			: source.searchTextKeysBySubstring(lookupTerms);
+		return { keys, exact: !hasWhitespace };
+	}
+
+	const matches = source.searchTextsBySubstring(lookupTerms);
+	for (const [key, body] of matches) {
+		preloadedBodies.set(key, body);
+	}
+	return { keys: new Set(matches.keys()), exact: !hasWhitespace };
+}
+
+function intersectSubstringKeys(
+	segments: readonly string[],
+	source: SearchDataSource,
+): Set<string> {
+	if (!source.searchTextKeysBySubstring || segments.length === 0) {
+		return new Set();
+	}
+	let current = source.searchTextKeysBySubstring([segments[0] ?? ""]);
+	for (let i = 1; i < segments.length && current.size > 0; i++) {
+		const next = source.searchTextKeysBySubstring([segments[i] ?? ""]);
+		const intersected = new Set<string>();
+		for (const key of current) {
+			if (next.has(key)) intersected.add(key);
+		}
+		current = intersected;
+	}
+	return current;
+}
+
+function selectCandidateSessions(
 	sessions: readonly SessionSummary[],
 	query: ParsedSearch,
 	source: SearchDataSource,
-): Map<string, string> {
+): { candidates: SessionSummary[]; bodies: Map<string, string> } {
 	const bodies = new Map<string, string>();
-	if (query.terms.length === 0 && query.negativeTerms.length === 0) {
-		return bodies;
+	if (isEmptySearch(query)) {
+		return { candidates: [...sessions], bodies };
 	}
 
+	const matchedByMeta: SessionSummary[] = [];
+	const needsBody: SessionSummary[] = [];
+
+	for (const session of sessions) {
+		const state = evaluateSessionMetadataState(
+			sessionSearchable(session),
+			query,
+		);
+		if (state === "match") {
+			matchedByMeta.push(session);
+		} else if (state === "needs_body") {
+			needsBody.push(session);
+		}
+	}
+
+	if (query.terms.length === 0 && query.negativeTerms.length === 0) {
+		return { candidates: matchedByMeta, bodies };
+	}
+
+	const candidates: SessionSummary[] = [...matchedByMeta];
 	const keysToFetch = new Set<string>();
 
-	if (query.ast) {
-		const ftsQuery = buildFtsFromAst(query.ast);
-		let ftsFailed = false;
-		if (ftsQuery) {
-			const ftsHits = source.searchTextKeysFts(ftsQuery);
-			if (ftsHits === null) {
-				ftsFailed = true;
-			} else {
-				for (const key of ftsHits) keysToFetch.add(key);
+	// Metadata-matched sessions already satisfy the query; load their bodies
+	// only when positive terms exist so snippets and body scoring stay accurate.
+	if (query.terms.length > 0) {
+		for (const session of matchedByMeta) {
+			keysToFetch.add(session.key);
+		}
+	}
+
+	if (needsBody.length > 0) {
+		const termLookups = new Map<string, TermBodyLookup>();
+		const getTermLookup = (term: string): TermBodyLookup => {
+			let lookup = termLookups.get(term);
+			if (!lookup) {
+				lookup = lookupBodyHitsForTerm(term, source, bodies);
+				termLookups.set(term, lookup);
 			}
-		} else {
-			ftsFailed = true;
+			return lookup;
+		};
+
+		// Populate hits for every positive term upfront (one fast index lookup per unique term).
+		for (const term of query.terms) {
+			getTermLookup(term);
 		}
 
-		if (ftsFailed && query.terms.length > 0) {
-			const { ftsQuery: fallbackFts, fallbackTerms } = buildFtsOrQuery(
-				query.terms,
+		// For negative terms, also query index hits so negative-only queries (e.g. "-test")
+		// don't load every session body, while keeping exactness checks sound.
+		for (const term of query.negativeTerms) {
+			getTermLookup(term);
+		}
+
+		for (const session of needsBody) {
+			const searchable = sessionSearchable(session);
+			const canMatch = canSessionMatchWithBodyHints(
+				searchable,
+				query,
+				(term): BodyTermHint => {
+					const lookup = termLookups.get(term);
+					if (!lookup) return { matches: false, exact: false };
+					return {
+						matches: lookup.keys.has(session.key),
+						exact: lookup.exact,
+					};
+				},
 			);
-			let orFtsFailed = false;
-			if (fallbackFts) {
-				const ftsHits = source.searchTextKeysFts(fallbackFts);
-				if (ftsHits === null) {
-					orFtsFailed = true;
-				} else {
-					for (const key of ftsHits) keysToFetch.add(key);
-				}
-			}
-			if (orFtsFailed) {
-				for (const [key, body] of source.searchTextsBySubstring(query.terms)) {
-					bodies.set(key, body);
-				}
-			} else if (fallbackTerms.length > 0) {
-				for (const [key, body] of source.searchTextsBySubstring(
-					fallbackTerms,
-				)) {
-					bodies.set(key, body);
-				}
-			}
-		}
-	} else if (query.terms.length > 0) {
-		const { ftsQuery, fallbackTerms } = buildFtsOrQuery(query.terms);
-		let ftsFailed = false;
-		if (ftsQuery) {
-			const ftsHits = source.searchTextKeysFts(ftsQuery);
-			if (ftsHits === null) {
-				ftsFailed = true;
-			} else {
-				for (const key of ftsHits) keysToFetch.add(key);
-			}
-		}
-		if (ftsFailed) {
-			for (const [key, body] of source.searchTextsBySubstring(query.terms)) {
-				bodies.set(key, body);
-			}
-		} else if (fallbackTerms.length > 0) {
-			for (const [key, body] of source.searchTextsBySubstring(fallbackTerms)) {
-				bodies.set(key, body);
+			if (!canMatch) continue;
+			candidates.push(session);
+			// Only load body if we need it for exact verification or snippet/scoring.
+			// If every term in the query is negative and exact, non-hits don't need body.
+			const needsBodyForVerificationOrSnippet =
+				query.terms.length > 0 ||
+				query.negativeTerms.some((term) => {
+					const lookup = termLookups.get(term);
+					return !lookup?.exact || lookup.keys.has(session.key);
+				});
+			if (needsBodyForVerificationOrSnippet) {
+				keysToFetch.add(session.key);
 			}
 		}
 	}
 
-	if (query.negativeTerms.length > 0) {
-		// Any session that could match via metadata (or positive body hits) also
-		// needs negative terms checked against its transcript body.
-		const { ftsQuery, fallbackTerms } = buildFtsOrQuery(query.negativeTerms);
-		let ftsFailed = false;
-		if (ftsQuery) {
-			const negHits = source.searchTextKeysFts(ftsQuery);
-			if (negHits === null) {
-				ftsFailed = true;
-			} else {
-				for (const key of negHits) keysToFetch.add(key);
-			}
-		}
-		if (ftsFailed) {
-			for (const [key, body] of source.searchTextsBySubstring(
-				query.negativeTerms,
-			)) {
-				bodies.set(key, body);
-			}
-		} else if (fallbackTerms.length > 0) {
-			for (const [key, body] of source.searchTextsBySubstring(fallbackTerms)) {
-				bodies.set(key, body);
-			}
-		}
-	}
-
-	const sessionKeySet = new Set(sessions.map((session) => session.key));
 	const missingKeys: string[] = [];
 	for (const key of keysToFetch) {
-		if (sessionKeySet.has(key) && !bodies.has(key)) {
+		if (!bodies.has(key)) {
 			missingKeys.push(key);
 		}
 	}
@@ -209,7 +231,7 @@ function loadCandidateBodies(
 			bodies.set(key, body);
 		}
 	}
-	return bodies;
+	return { candidates, bodies };
 }
 
 function sessionSearchable(
@@ -314,24 +336,38 @@ export function extractSnippet(
 	maxLength = 140,
 ): string | null {
 	if (!body || !terms.length) return null;
-	const lower = body.toLowerCase();
-	let bestIndex = -1;
-	let bestLen = 0;
-	for (const term of terms) {
-		if (!term) continue;
-		const index = lower.indexOf(term.toLowerCase());
-		if (index >= 0 && (bestIndex === -1 || index < bestIndex)) {
-			bestIndex = index;
-			bestLen = term.length;
+	const findInText = (
+		sourceText: string,
+		haystack: string,
+		needles: readonly string[],
+	): string | null => {
+		let bestIndex = -1;
+		let bestLen = 0;
+		for (const term of needles) {
+			if (!term) continue;
+			const index = haystack.indexOf(term);
+			if (index >= 0 && (bestIndex === -1 || index < bestIndex)) {
+				bestIndex = index;
+				bestLen = term.length;
+			}
 		}
-	}
-	if (bestIndex < 0) return null;
-	const lead = Math.min(36, Math.floor((maxLength - bestLen) / 3));
-	const start = Math.max(0, bestIndex - lead);
-	const end = Math.min(body.length, start + maxLength);
-	const slice = body.slice(start, end).replaceAll(/\s+/gu, " ").trim();
-	if (!slice) return null;
-	return `${start > 0 ? "…" : ""}${slice}${end < body.length ? "…" : ""}`;
+		if (bestIndex < 0) return null;
+		const lead = Math.min(36, Math.floor((maxLength - bestLen) / 3));
+		const start = Math.max(0, bestIndex - lead);
+		const end = Math.min(sourceText.length, start + maxLength);
+		const slice = sourceText.slice(start, end).replaceAll(/\s+/gu, " ").trim();
+		if (!slice) return null;
+		return `${start > 0 ? "…" : ""}${slice}${end < sourceText.length ? "…" : ""}`;
+	};
+
+	const lowerTerms = terms.map((term) => term.toLowerCase()).filter(Boolean);
+	const direct = findInText(body, body.toLowerCase(), lowerTerms);
+	if (direct) return direct;
+
+	// Fallback for phrases spanning newlines/extra whitespace or diacritics (e.g. café vs cafe).
+	const normalizedBody = normalizeSearchText(body);
+	const normalizedTerms = terms.map(normalizeSearchText).filter(Boolean);
+	return findInText(normalizedBody, normalizedBody, normalizedTerms);
 }
 
 function toSearchSession(
@@ -380,11 +416,15 @@ export function sessionSearchMatches(
 			snippets: {},
 		};
 	}
-	const candidateBodies = loadCandidateBodies(sessions, query, source);
+	const { candidates, bodies: candidateBodies } = selectCandidateSessions(
+		sessions,
+		query,
+		source,
+	);
 	const keys: string[] = [];
 	const snippets: Record<string, string> = {};
 	const hasTextTerms = query.terms.length > 0;
-	for (const session of sessions) {
+	for (const session of candidates) {
 		const body = candidateBodies.get(session.key);
 		if (!matchesSessionQuery(sessionSearchable(session, body), query)) continue;
 		keys.push(session.key);
@@ -433,8 +473,12 @@ export function searchPayload(
 	const sessions = includeInternal
 		? allSessions
 		: allSessions.filter((session) => !session.isSubagent && !session.isReview);
-	const candidateBodies = loadCandidateBodies(sessions, query, source);
-	const matchedSessions = sessions
+	const { candidates, bodies: candidateBodies } = selectCandidateSessions(
+		sessions,
+		query,
+		source,
+	);
+	const matchedSessions = candidates
 		.map((session) => {
 			const body = candidateBodies.get(session.key);
 			const searchable = sessionSearchable(session, body);

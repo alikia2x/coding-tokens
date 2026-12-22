@@ -34,6 +34,7 @@ import { useDebouncedValue, useResolvedRange } from "~/lib/hooks";
 import { type TranslationKey, useT } from "~/lib/i18n";
 import { localizeLabel } from "~/lib/labels";
 import { useSearch } from "~/lib/queries";
+import { useSettings } from "~/lib/settings";
 import {
 	sessionsPath as buildSessionsPath,
 	rangeQueryString,
@@ -142,9 +143,14 @@ export function CommandSearchDialog() {
 	const [query, setQuery] = useState("");
 	const [category, setCategory] = useState<SearchCategory>("all");
 	const [composing, setComposing] = useState(false);
+	const { settings } = useSettings();
 	const settledQuery = composing ? "" : query;
 	const debounced = useDebouncedValue(settledQuery, 350);
-	const search = useSearch(debounced, open && !composing);
+	const search = useSearch(
+		debounced,
+		open && !composing,
+		settings.includeInternal,
+	);
 	const navigate = useNavigate();
 	const parsed = useMemo(() => parseSearchQuery(debounced), [debounced]);
 	const t = useT();

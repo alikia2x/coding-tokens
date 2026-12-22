@@ -737,4 +737,96 @@ describe("indexed full-text & entity search integration", () => {
 			},
 		);
 	});
+
+	test("finds mid-sentence CJK, short CJK, code substrings, diacritics, cross-field AND, and negative-only queries", async () => {
+		await withIsolatedStore(
+			({ codexHome }) => {
+				writeCodexRollout(
+					codexHome,
+					`rollout-2026-05-01T10-00-00-${SESSION_A}.jsonl`,
+					{
+						sessionId: SESSION_A,
+						cwd: "/Users/alikia/Code/alpha-portal",
+						model: "gpt-5.3-codex",
+						timestamp: "2026-05-01T10:00:00.000Z",
+						userText: "现在的搜索框怎么感觉有时候搜不到历史记录？",
+						assistantText:
+							"已经检查过 CommandSearch 和 /api/v1/search 路由，顺便测一下 café 归一化。",
+					},
+				);
+				writeCodexRollout(
+					codexHome,
+					`rollout-2026-05-01T11-00-00-${SESSION_B}.jsonl`,
+					{
+						sessionId: SESSION_B,
+						cwd: "/Users/alikia/Code/beta-billing",
+						model: "gpt-5.3-codex",
+						timestamp: "2026-05-01T11:00:00.000Z",
+						userText: "排查账单导出超时问题",
+						assistantText: "定位到 extractSearchText 里的缓存失效逻辑。",
+					},
+				);
+			},
+			() => {
+				// 3+ char mid-sentence CJK via FTS5 trigram
+				const cjk3 = searchPayload("搜索框");
+				expect(cjk3.sessions.map((s) => s.sessionId)).toEqual([SESSION_A]);
+				expect(cjk3.sessions[0]?.snippet).toContain("搜索框");
+
+				// Mid-sentence CJK phrase in user message
+				expect(sessionSearchMatches("有时候搜不到").keys).toEqual([
+					`codex:${SESSION_A}`,
+				]);
+
+				// 2-char CJK via key-only substring fallback
+				const cjk2 = sessionSearchMatches("搜索");
+				expect(cjk2.keys).toEqual([`codex:${SESSION_A}`]);
+				expect(cjk2.snippets[`codex:${SESSION_A}`]).toContain("搜索");
+
+				// Mid-word code/camelCase substring (matches both CommandSearch and extractSearchText)
+				expect(sessionSearchMatches("Search").keys.sort()).toEqual(
+					[`codex:${SESSION_A}`, `codex:${SESSION_B}`].sort(),
+				);
+				expect(sessionSearchMatches("v1/search").keys).toEqual([
+					`codex:${SESSION_A}`,
+				]);
+
+				// Diacritics (cafe -> café)
+				const cafe = searchPayload("cafe");
+				expect(cafe.sessions.map((s) => s.sessionId)).toEqual([SESSION_A]);
+				expect(cafe.sessions[0]?.snippet).toBeTruthy();
+
+				// Cross-field AND: project name in metadata + keyword in body
+				expect(sessionSearchMatches("alpha-portal CommandSearch").keys).toEqual(
+					[`codex:${SESSION_A}`],
+				);
+				expect(sessionSearchMatches("beta-billing 缓存失效").keys).toEqual([
+					`codex:${SESSION_B}`,
+				]);
+				expect(sessionSearchMatches("beta-billing CommandSearch").keys).toEqual(
+					[],
+				);
+
+				// Negative-only query must exclude sessions whose body contains the negated term
+				expect(
+					sessionSearchMatches("-搜索").keys.filter((k) =>
+						k.startsWith("codex:"),
+					),
+				).toEqual([`codex:${SESSION_B}`]);
+				expect(
+					sessionSearchMatches("-CommandSearch").keys.filter((k) =>
+						k.startsWith("codex:"),
+					),
+				).toEqual([`codex:${SESSION_B}`]);
+
+				// Cross-field positive + negative
+				expect(
+					sessionSearchMatches("alpha-portal -CommandSearch").keys,
+				).toEqual([]);
+				expect(sessionSearchMatches("alpha-portal -缓存失效").keys).toEqual([
+					`codex:${SESSION_A}`,
+				]);
+			},
+		);
+	});
 });

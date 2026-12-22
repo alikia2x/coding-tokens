@@ -2,7 +2,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { safeBasename } from "./platform/normalizer";
-import { extractAgentMessage } from "./tools/agent-message";
+import {
+	extractAgentMessage,
+	isIncomingAgentMessageItem,
+} from "./tools/agent-message";
 import {
 	normalizeToolOperations,
 	pairToolItems,
@@ -557,6 +560,25 @@ function agentMessageMarkdown(
 	return `${header}\n\n${msg.body.trimEnd()}`;
 }
 
+function incomingAgentMessageMarkdown(
+	item: TranscriptItem,
+	includeTimestamps: boolean,
+): string | null {
+	const body = (item.text ?? "").trimEnd();
+	if (!body) return null;
+	const sender =
+		item.input &&
+		typeof item.input === "object" &&
+		!Array.isArray(item.input) &&
+		typeof (item.input as Record<string, unknown>).sender === "string"
+			? ((item.input as Record<string, unknown>).sender as string).trim()
+			: undefined;
+	const timestamp = includeTimestamps ? formatTimestamp(item.timestamp) : null;
+	const senderPart = sender ? ` <- \`${sender}\`` : "";
+	const header = `[AGENT MESSAGE${senderPart}]${timestamp ? ` (${timestamp})` : ""}`;
+	return `${header}\n\n${body}`;
+}
+
 function renderItem(
 	item: TranscriptItem,
 	detail: ExportDetail,
@@ -565,6 +587,9 @@ function renderItem(
 	pairedCall?: TranscriptItem,
 ): string | null {
 	const timestamp = includeTimestamps ? formatTimestamp(item.timestamp) : null;
+	if (isIncomingAgentMessageItem(item)) {
+		return incomingAgentMessageMarkdown(item, includeTimestamps);
+	}
 	if (item.kind === "tool_call") {
 		const agentMessage = agentMessageMarkdown(item, detail, includeTimestamps);
 		if (agentMessage !== null) return agentMessage;

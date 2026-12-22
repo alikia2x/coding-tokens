@@ -636,18 +636,30 @@ export const api = {
 		}
 		return finalResult;
 	},
-	search: (query: string, limit = 8, requestOptions?: RequestOptions) =>
+	search: (
+		query: string,
+		limit = 15,
+		requestOptions?: RequestOptions & { includeInternal?: boolean },
+	) =>
 		getJson<SearchPayload>(
-			`/api/search${queryString({ q: query, limit })}`,
+			`/api/search${queryString({
+				q: query,
+				limit,
+				includeInternal: requestOptions?.includeInternal ? 1 : undefined,
+			})}`,
 			requestOptions,
 		),
 	sessionsSearch: (
 		range: ResolvedRange,
 		query: string,
-		requestOptions?: RequestOptions,
+		requestOptions?: RequestOptions & { includeInternal?: boolean },
 	) =>
 		getJson<SessionsSearchPayload>(
-			`/api/sessions/search${queryString({ ...rangeQuery(range), q: query })}`,
+			`/api/sessions/search${queryString({
+				...rangeQuery(range),
+				q: query,
+				includeInternal: requestOptions?.includeInternal ? 1 : undefined,
+			})}`,
 			requestOptions,
 		),
 	quotas: (requestOptions?: RequestOptions) =>

@@ -6,7 +6,7 @@ import type {
 	TurnSummary,
 } from "@shared/types";
 import { cn } from "cn";
-import { ChevronRight, PanelRightOpen, Wrench } from "lucide-react";
+import { ChevronRight, PanelRightOpen, Send, Wrench } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { CodeViewer } from "~/components/code/code-viewer";
 import { ChatMarkdown } from "~/components/markdown/chat-markdown";
@@ -140,6 +140,122 @@ function buildSegmentKeys(item: DetailItem): string[] {
 	});
 }
 
+function extractIncomingAgentSender(inputText: string | null): string | null {
+	if (!inputText) return null;
+	try {
+		const parsed = JSON.parse(inputText) as Record<string, unknown>;
+		if (
+			parsed &&
+			typeof parsed === "object" &&
+			typeof parsed.sender === "string" &&
+			parsed.sender.trim()
+		) {
+			return parsed.sender.trim();
+		}
+	} catch {}
+	return null;
+}
+
+const IncomingAgentMessageBlock = memo(function IncomingAgentMessageBlock({
+	item,
+	harness,
+	sessionCwd,
+	childSessions,
+}: {
+	item: DetailItem;
+	harness?: HarnessName;
+	sessionCwd?: string | null;
+	childSessions?: LinkedSessionSummary[];
+}) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const openInspector = useAppStore((state) => state.openInspector);
+	const isInspected = useAppStore(
+		(state) => state.sessionWorkspace.inspectedTarget?.id === item.id,
+	);
+	const sender = useMemo(
+		() => extractIncomingAgentSender(item.inputText),
+		[item.inputText],
+	);
+	const matchedSender = useMemo(
+		() =>
+			sender && childSessions
+				? childSessions.find((child) => child.sessionId === sender)
+				: undefined,
+		[sender, childSessions],
+	);
+	const senderLabel = matchedSender?.title ?? sender;
+	const preview = useMemo(() => {
+		const line = item.text?.replace(/\s+/gu, " ").trim() ?? "";
+		return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+	}, [item.text]);
+
+	return (
+		<div className="py-1 text-[11px]" data-item-id={item.id}>
+			<div
+				className={cn(
+					"group/row flex items-center gap-1 rounded-lg px-2 transition-colors hover:bg-hover/65",
+					isInspected && "bg-active-surface text-foreground",
+				)}
+			>
+				<button
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen((value) => !value)}
+					className="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 py-1 text-left text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:outline-none"
+				>
+					<Send className="size-3.5 shrink-0" />
+					<span className="shrink-0">{t("tool.action.agentMessage")}</span>
+					{senderLabel ? (
+						<span className="shrink-0 truncate font-mono text-[10.5px] text-foreground/85">
+							{senderLabel}
+						</span>
+					) : null}
+					{preview && !open ? (
+						<span className="min-w-0 truncate text-[10.5px] text-muted-foreground/75">
+							{preview}
+						</span>
+					) : null}
+					<ChevronRight
+						className={cn(
+							"ml-auto size-3.5 shrink-0 transition-transform duration-150",
+							open && "rotate-90",
+						)}
+					/>
+				</button>
+				{item.text ? (
+					<button
+						type="button"
+						onClick={() =>
+							openInspector({ kind: "item", id: item.id, harness, item })
+						}
+						aria-label={t("inspector.open")}
+						title={t("inspector.open")}
+						className={cn(
+							"inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity hover:bg-hover hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100",
+							isInspected && "opacity-100 text-foreground",
+						)}
+					>
+						<PanelRightOpen className="size-3" />
+					</button>
+				) : null}
+			</div>
+			{open && item.text ? (
+				<div className="mt-1 ml-3 border-l-2 border-border/50 pl-3">
+					<ChatMarkdown
+						content={item.text}
+						sessionCwd={sessionCwd}
+						childSessions={childSessions}
+						harness={harness}
+						codeMaxHeightClass="max-h-72"
+						className="text-[12.5px] leading-6"
+					/>
+				</div>
+			) : null}
+		</div>
+	);
+});
+
 const MessageBlock = memo(function MessageBlock({
 	item,
 	harness,
@@ -152,6 +268,17 @@ const MessageBlock = memo(function MessageBlock({
 	childSessions?: LinkedSessionSummary[];
 }) {
 	const segmentKeys = useMemo(() => buildSegmentKeys(item), [item]);
+
+	if (item.kind === "other" && item.name === "agent_message") {
+		return (
+			<IncomingAgentMessageBlock
+				item={item}
+				harness={harness}
+				sessionCwd={sessionCwd}
+				childSessions={childSessions}
+			/>
+		);
+	}
 
 	if (
 		item.role === "system" ||

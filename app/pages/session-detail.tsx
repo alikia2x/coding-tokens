@@ -312,13 +312,22 @@ function collectFinalAssistantIds(items: DetailItem[]): Set<string> {
 	return keep;
 }
 
+function isIncomingAgentMessage(item: DetailItem): boolean {
+	return item.kind === "other" && item.name === "agent_message";
+}
+
 function isSystemItem(item: DetailItem): boolean {
-	return item.role === "system" || item.role === "developer";
+	return (
+		!isIncomingAgentMessage(item) &&
+		(item.role === "system" || item.role === "developer")
+	);
 }
 
 function isOtherItem(item: DetailItem): boolean {
 	return (
-		!isSystemItem(item) && (item.kind === "other" || item.role === "other")
+		!isSystemItem(item) &&
+		!isIncomingAgentMessage(item) &&
+		(item.kind === "other" || item.role === "other")
 	);
 }
 
@@ -328,6 +337,7 @@ function filterItems(
 	finalAssistantIds: Set<string>,
 ): DetailItem[] {
 	return items.filter((item) => {
+		if (isIncomingAgentMessage(item)) return filters.showTools;
 		if (isSystemItem(item)) return filters.showSystem;
 		if (item.kind === "tool_call" || item.kind === "tool_result") {
 			return filters.showTools;
@@ -532,7 +542,8 @@ export function SessionDetailPage() {
 		let other = 0;
 
 		for (const item of data.items) {
-			if (isSystemItem(item)) system += 1;
+			if (isIncomingAgentMessage(item)) tools += 1;
+			else if (isSystemItem(item)) system += 1;
 			else if (item.kind === "tool_call") tools += 1;
 			else if (item.kind === "tool_result" && !item.toolCallId) tools += 1;
 			else if (item.kind === "reasoning") reasoning += 1;

@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Rebuilt the session full-text search index (`fts_session_text`) with SQLite FTS5 `trigram` (`case_sensitive 0 remove_diacritics 1`) via database migration v15, paired with key-only substring lookup for 1-2 character queries (such as two-character CJK terms) and increased per-session indexed text length to 500,000 characters.
+- Refactored session search candidate selection to evaluate metadata with three-valued AST logic and resolve body hits per term, fixing missed matches on mid-sentence CJK text, mid-word code substrings, cross-field `AND` queries spanning metadata and transcript bodies, and negative-only queries.
+- Forwarded `includeInternal` from both the global command search dialog and the Sessions page search bar to `/api/search` and `/api/sessions/search`, and increased the default command search session limit to 15 (max 50).
+
+### Fixed
+
+- Classified Antigravity `step_type = 101` envelopes by `sender`, promoting parent/agent prompts inside subagent transcripts to turn-starting `user` messages (so they appear in main view, subagent inspector, and all export levels) and marking incoming agent replies inside parent transcripts as `agent_message` items instead of hidden system noise.
+- Expanded inter-agent message extraction, Markdown export, and UI `<ChatMarkdown>` rendering to include outgoing subagent dispatch tools (`invoke_subagent`, `spawn_agent`, `delegate_task`, `invoke_agent`, `sessions_spawn`, `new_task`, `subagent`, `agent`, `task`, and `swarm` `add`) with full untruncated task prompts across harnesses.
+
 ## [0.10.3] - 2026-12-20
 
 ### Added

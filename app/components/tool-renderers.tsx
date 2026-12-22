@@ -1069,10 +1069,12 @@ export function StructuredOpBody({
 						</button>
 					) : null}
 				</div>
-				{subagent?.isMessage && subagent.message ? (
+				{subagent?.message ? (
 					<div>
 						<div className="mb-1 text-[10px] font-medium text-muted-foreground">
-							{t("session.agentMessage")}
+							{subagent.isMessage
+								? t("session.agentMessage")
+								: t("session.subagentPrompt")}
 						</div>
 						<div
 							className={cn(

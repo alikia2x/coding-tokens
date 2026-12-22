@@ -508,6 +508,142 @@ function evaluateSessionAst(
 	}
 }
 
+export interface BodyTermHint {
+	matches: boolean;
+	/** True when `matches` has no false positives (exact single-term check). */
+	exact: boolean;
+}
+
+export type MetadataMatchState = "match" | "reject" | "needs_body";
+
+function metadataHaystackFor(session: SearchableSession): string {
+	return normalizeSearchText(
+		[
+			session.title,
+			session.projectName,
+			session.cwd ?? "",
+			session.harness,
+			session.key ?? "",
+			session.sessionId,
+			...session.models,
+		].join("\n"),
+	);
+}
+
+function evaluateMetadataNode(
+	node: SearchAstNode,
+	session: SearchableSession,
+	metaHaystack: string,
+): MetadataMatchState {
+	switch (node.type) {
+		case "term":
+			return metaHaystack.includes(node.value) ? "match" : "needs_body";
+		case "filter": {
+			const values = filterValues(session, node.key).map(normalizeSearchText);
+			return values.some((val) => val.includes(node.value))
+				? "match"
+				: "reject";
+		}
+		case "not": {
+			const child = evaluateMetadataNode(node.child, session, metaHaystack);
+			if (child === "match") return "reject";
+			if (child === "reject") return "match";
+			return "needs_body";
+		}
+		case "and": {
+			let needsBody = false;
+			for (const child of node.children) {
+				const state = evaluateMetadataNode(child, session, metaHaystack);
+				if (state === "reject") return "reject";
+				if (state === "needs_body") needsBody = true;
+			}
+			return needsBody ? "needs_body" : "match";
+		}
+		case "or": {
+			let needsBody = false;
+			for (const child of node.children) {
+				const state = evaluateMetadataNode(child, session, metaHaystack);
+				if (state === "match") return "match";
+				if (state === "needs_body") needsBody = true;
+			}
+			return needsBody ? "needs_body" : "reject";
+		}
+	}
+}
+
+export function evaluateSessionMetadataState(
+	session: SearchableSession,
+	query: ParsedSearch,
+): MetadataMatchState {
+	if (isEmptySearch(query) || !query.ast) return "match";
+	return evaluateMetadataNode(query.ast, session, metadataHaystackFor(session));
+}
+
+function canNodeMatchWithHints(
+	node: SearchAstNode,
+	session: SearchableSession,
+	metaHaystack: string,
+	getHint: (term: string) => BodyTermHint,
+	isNegated: boolean,
+): boolean {
+	switch (node.type) {
+		case "filter": {
+			const values = filterValues(session, node.key).map(normalizeSearchText);
+			const matched = values.some((val) => val.includes(node.value));
+			return isNegated ? !matched : matched;
+		}
+		case "term": {
+			const inMeta = metaHaystack.includes(node.value);
+			if (!isNegated) {
+				return inMeta || getHint(node.value).matches;
+			}
+			if (inMeta) return false;
+			const hint = getHint(node.value);
+			if (hint.matches && hint.exact) return false;
+			return true;
+		}
+		case "not":
+			return canNodeMatchWithHints(
+				node.child,
+				session,
+				metaHaystack,
+				getHint,
+				!isNegated,
+			);
+		case "and":
+			return isNegated
+				? node.children.some((child) =>
+						canNodeMatchWithHints(child, session, metaHaystack, getHint, true),
+					)
+				: node.children.every((child) =>
+						canNodeMatchWithHints(child, session, metaHaystack, getHint, false),
+					);
+		case "or":
+			return isNegated
+				? node.children.every((child) =>
+						canNodeMatchWithHints(child, session, metaHaystack, getHint, true),
+					)
+				: node.children.some((child) =>
+						canNodeMatchWithHints(child, session, metaHaystack, getHint, false),
+					);
+	}
+}
+
+export function canSessionMatchWithBodyHints(
+	session: SearchableSession,
+	query: ParsedSearch,
+	getHint: (term: string) => BodyTermHint,
+): boolean {
+	if (isEmptySearch(query) || !query.ast) return true;
+	return canNodeMatchWithHints(
+		query.ast,
+		session,
+		metadataHaystackFor(session),
+		getHint,
+		false,
+	);
+}
+
 export function matchesSessionQuery(
 	session: SearchableSession,
 	query: ParsedSearch,

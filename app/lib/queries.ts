@@ -53,9 +53,14 @@ export const queryKeys = {
 		["session", harness, sessionId] as const,
 	filePreview: (path: string, cwd?: string | null) =>
 		["filePreview", path, cwd ?? null] as const,
-	search: (query: string) => ["search", query] as const,
-	sessionsSearch: (from: number | null, until: number | null, query: string) =>
-		["sessionsSearch", from, until, query] as const,
+	search: (query: string, includeInternal = false) =>
+		["search", query, includeInternal] as const,
+	sessionsSearch: (
+		from: number | null,
+		until: number | null,
+		query: string,
+		includeInternal = false,
+	) => ["sessionsSearch", from, until, query, includeInternal] as const,
 	explore: (key: string) => ["explore", key] as const,
 	quotas: ["quotas"] as const,
 	codexbarImportStatus: ["codexbarImportStatus"] as const,
@@ -195,10 +200,14 @@ export function useResolveSession(id: string, enabled: boolean) {
 	});
 }
 
-export function useSearch(query: string, enabled: boolean) {
+export function useSearch(
+	query: string,
+	enabled: boolean,
+	includeInternal = false,
+) {
 	return useQuery({
-		queryKey: queryKeys.search(query),
-		queryFn: ({ signal }) => api.search(query, 8, { signal }),
+		queryKey: queryKeys.search(query, includeInternal),
+		queryFn: ({ signal }) => api.search(query, 15, { includeInternal, signal }),
 		enabled,
 		staleTime: 30_000,
 		placeholderData: keepPreviousData,
@@ -209,11 +218,18 @@ export function useSessionsSearch(
 	range: ResolvedRange,
 	query: string,
 	enabled: boolean,
+	includeInternal = false,
 ) {
 	const trimmed = query.trim();
 	return useQuery({
-		queryKey: queryKeys.sessionsSearch(range.from, range.until, trimmed),
-		queryFn: ({ signal }) => api.sessionsSearch(range, trimmed, { signal }),
+		queryKey: queryKeys.sessionsSearch(
+			range.from,
+			range.until,
+			trimmed,
+			includeInternal,
+		),
+		queryFn: ({ signal }) =>
+			api.sessionsSearch(range, trimmed, { includeInternal, signal }),
 		enabled: enabled && Boolean(trimmed),
 		staleTime: 30_000,
 		placeholderData: keepPreviousData,

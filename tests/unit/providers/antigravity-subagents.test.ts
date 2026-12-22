@@ -349,8 +349,11 @@ describe("Antigravity Subagent Parsing", () => {
 					expect(session?.title).toBe("Subagent: Swarm Worker (verifier)");
 					expect(session?.cwd).toBe("/workspace/sub-tx");
 
-					const sysItem = session?.items.find((i) => i.role === "system");
-					expect(sysItem?.text).toBe("Verify subagent parsing.");
+					const incomingUser = session?.items.find(
+						(i) => i.role === "user" && i.kind === "message",
+					);
+					expect(incomingUser?.text).toBe("Verify subagent parsing.");
+					expect(incomingUser?.turnId).toBe("1");
 
 					const reasoningItem = session?.items.find(
 						(i) => i.role === "assistant" && i.kind === "reasoning",
@@ -470,6 +473,117 @@ describe("Antigravity Subagent Parsing", () => {
 					expect(tx?.subagentRole).toBe("Batch Worker");
 					expect(tx?.subagentType).toBe("provider_native");
 					expect(tx?.title).toBe("T3 Subagent Batch");
+				},
+			);
+		});
+	});
+
+	test("classifies step_type 101 by sender across parent and subagent sessions", async () => {
+		await withSandboxEnvironment("darwin", async (sandbox) => {
+			const agDir = path.join(sandbox.homeDir, ".gemini", "antigravity");
+			await withScopedEnv(
+				{ ANTIGRAVITY_HOME: agDir, T3_USER_DATA_DIR: undefined },
+				async () => {
+					const mockPaths = new DefaultPlatformPathService(
+						new MockOsEnvProvider({
+							platform: "darwin",
+							home: sandbox.homeDir,
+							env: { ANTIGRAVITY_HOME: agDir },
+						}),
+					);
+					const convDir = path.join(agDir, "conversations");
+					mkdirSync(convDir, { recursive: true });
+
+					const db = new Database(path.join(convDir, "parent-msg-1.db"));
+					db.run(
+						"CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB, metadata BLOB)",
+					);
+					db.run("CREATE TABLE metadata (key TEXT PRIMARY KEY, value BLOB)");
+					db.run(
+						"INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 101, 3, ?, ?)",
+						[
+							protoBytes(
+								114,
+								protoString(
+									1,
+									"[Message] timestamp=2026-12-20T12:00:00Z sender=sub-agent-uuid-1 priority=MESSAGE_PRIORITY_HIGH content=Audit complete.",
+								),
+							),
+							protoBytes(1, protoVarint(1, 1_780_000_001)),
+						],
+					);
+					db.run(
+						"INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (1, 101, 3, ?, ?)",
+						[
+							protoBytes(
+								114,
+								protoString(
+									1,
+									"[Message] timestamp=2026-12-20T12:00:01Z sender=system priority=MESSAGE_PRIORITY_LOW content=Server restarted.",
+								),
+							),
+							protoBytes(1, protoVarint(1, 1_780_000_002)),
+						],
+					);
+					db.run(
+						"INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (2, 101, 3, ?, ?)",
+						[
+							protoBytes(
+								114,
+								protoString(
+									1,
+									"[Message] timestamp=2026-12-20T12:00:02Z sender=parent-msg-1/task-9 priority=MESSAGE_PRIORITY_LOW content=Task done.",
+								),
+							),
+							protoBytes(1, protoVarint(1, 1_780_000_003)),
+						],
+					);
+					db.run(
+						"INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (3, 101, 3, ?, ?)",
+						[
+							protoBytes(
+								114,
+								protoString(
+									1,
+									"[Message] timestamp=2026-12-20T12:00:03Z sender=sub-agent-uuid-2 priority=MESSAGE_PRIORITY_HIGH content=[swarm] new board message #5",
+								),
+							),
+							protoBytes(1, protoVarint(1, 1_780_000_004)),
+						],
+					);
+					db.close();
+
+					const provider = new AntigravityProvider();
+					const parent = await provider.readTranscript(
+						mockPaths,
+						"parent-msg-1",
+					);
+					expect(parent?.items).toHaveLength(4);
+					expect(parent?.items[0]).toMatchObject({
+						role: "system",
+						kind: "other",
+						name: "agent_message",
+						text: "Audit complete.",
+						input: { sender: "sub-agent-uuid-1", message: "Audit complete." },
+					});
+					expect(parent?.items[1]).toMatchObject({
+						role: "system",
+						kind: "other",
+						text: "Server restarted.",
+					});
+					expect(parent?.items[1]?.name).toBeUndefined();
+					expect(parent?.items[2]).toMatchObject({
+						role: "system",
+						kind: "other",
+						text: "Task done.",
+					});
+					expect(parent?.items[2]?.name).toBeUndefined();
+					expect(parent?.items[3]).toMatchObject({
+						role: "system",
+						kind: "other",
+						text: "[swarm] new board message #5",
+					});
+					expect(parent?.items[3]?.name).toBeUndefined();
 				},
 			);
 		});

@@ -1233,7 +1233,7 @@ export async function handleApi(
 		if (resource === "search" && method === "GET") {
 			await store.ensureHydrated();
 			const query = url.searchParams.get("q") ?? "";
-			const limit = limitParam(url, 8, 20);
+			const limit = limitParam(url, 8, 50);
 			const includeInternal = boolFlagParam(url, "includeInternal");
 			return json(searchPayload(query, limit, undefined, { includeInternal }));
 		}

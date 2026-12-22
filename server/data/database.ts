@@ -423,6 +423,29 @@ const MIGRATIONS: Migration[] = [
 			}
 		},
 	},
+	{
+		version: 15,
+		name: "rebuild_fts_trigram_index",
+		up: (db) => {
+			db.exec(`
+				CREATE TABLE IF NOT EXISTS session_texts (
+					harness TEXT NOT NULL,
+					session_id TEXT NOT NULL,
+					body TEXT NOT NULL,
+					PRIMARY KEY (harness, session_id)
+				);
+				DROP TABLE IF EXISTS fts_session_text;
+				CREATE VIRTUAL TABLE fts_session_text USING fts5(
+					harness UNINDEXED,
+					session_id UNINDEXED,
+					body,
+					tokenize = 'trigram case_sensitive 0 remove_diacritics 1'
+				);
+				INSERT INTO fts_session_text (harness, session_id, body)
+				SELECT harness, session_id, body FROM session_texts;
+			`);
+		},
+	},
 ];
 
 const LATEST_MIGRATION_VERSION =
@@ -1365,6 +1388,23 @@ export function readSessionTextsByKeys(
 		}
 	}
 	return result;
+}
+
+export function searchSessionTextKeysBySubstring(
+	db: StoreDatabase,
+	terms: readonly string[],
+): Set<string> {
+	const cleanTerms = terms.map((t) => t.trim().toLowerCase()).filter(Boolean);
+	if (!cleanTerms.length) return new Set();
+	const clauses = cleanTerms
+		.map(() => "instr(lower(body), ?) > 0")
+		.join(" OR ");
+	const rows = db
+		.query<{ harness: HarnessName; session_id: string }, string[]>(
+			`SELECT harness, session_id FROM session_texts WHERE ${clauses}`,
+		)
+		.all(...cleanTerms);
+	return new Set(rows.map((row) => `${row.harness}:${row.session_id}`));
 }
 
 export function searchSessionTextsBySubstring(

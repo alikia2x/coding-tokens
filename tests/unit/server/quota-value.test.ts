@@ -459,7 +459,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				const version = migrated
 					.query<{ user_version: number }, []>("PRAGMA user_version")
 					.get()?.user_version;
-				expect(version).toBe(14);
+				expect(version).toBe(15);
 
 				const cols = new Set(
 					migrated
@@ -538,7 +538,7 @@ describe("computeQuotaValuePayload persistence and pricing", () => {
 				const version = migrated
 					.query<{ user_version: number }, []>("PRAGMA user_version")
 					.get()?.user_version;
-				expect(version).toBe(14);
+				expect(version).toBe(15);
 
 				const cols = new Set(
 					migrated

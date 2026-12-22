@@ -69,7 +69,7 @@ export function readTranscriptSources(
 	});
 }
 
-const MAX_SESSION_SEARCH_CHARS = 200_000;
+const MAX_SESSION_SEARCH_CHARS = 500_000;
 
 export function extractSearchText(session: TranscriptSession): string {
 	const parts: string[] = [];

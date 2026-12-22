@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import { zstdDecompressSync } from "node:zlib";
 import { openSafeReadonlyDatabase, tablesIn } from "../platform/sqlite";
 import type { SqliteDatabase as Database } from "../platform/sqlite-driver";
-import { isAgentMessageItem } from "../tools/agent-message";
+import {
+	isAgentMessageItem,
+	isIncomingAgentMessageItem,
+} from "../tools/agent-message";
 import type {
 	HarnessName,
 	MessageQuote,
@@ -565,6 +568,7 @@ export function selectItemsForDetail(
 				(item.kind === "message" &&
 					(item.role === "user" || item.role === "assistant")) ||
 				item.kind === "tool_call" ||
+				isIncomingAgentMessageItem(item) ||
 				matchesReasoning(item),
 		);
 	}
@@ -576,7 +580,8 @@ export function selectItemsForDetail(
 					(item.role === "user" || item.role === "assistant")) ||
 				(includeReasoning !== false && item.kind === "reasoning") ||
 				item.kind === "tool_call" ||
-				item.kind === "tool_result",
+				item.kind === "tool_result" ||
+				isIncomingAgentMessageItem(item),
 		);
 	}
 

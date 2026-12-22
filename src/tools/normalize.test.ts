@@ -1326,4 +1326,70 @@ describe("tool normalization across harnesses", () => {
 		expect(fernetMsg?.subagent?.isMessage).toBeUndefined();
 		expect(fernetMsg?.subagent?.message).toBeUndefined();
 	});
+
+	test("normalizes subagent dispatch tools with full message while preserving spawn semantics", () => {
+		const longPrompt = `## Assignment\n\n${"Detailed task requirement.\n".repeat(25)}Deliver report.`;
+		expect(longPrompt.length).toBeGreaterThan(400);
+
+		const invokeOp = normalizeToolOperations({
+			name: "invoke_subagent",
+			input: {
+				Role: "Research Analyst",
+				TypeName: "research",
+				Prompt: longPrompt,
+			},
+		})[0];
+		expect(invokeOp).toMatchObject({
+			verb: "subagent",
+			detailKind: "subagent",
+			subagent: {
+				role: "Research Analyst",
+				type: "research",
+				message: longPrompt,
+			},
+		});
+		expect(invokeOp?.subagent?.isMessage).toBeUndefined();
+		expect(invokeOp?.subagent?.prompt?.length).toBeLessThanOrEqual(400);
+
+		const spawnOp = normalizeToolOperations({
+			name: "spawn_agent",
+			input: {
+				agent_type: "explorer",
+				message: longPrompt,
+			},
+		})[0];
+		expect(spawnOp?.subagent?.message).toBe(longPrompt);
+		expect(spawnOp?.subagent?.isMessage).toBeUndefined();
+
+		const taskOp = normalizeToolOperations({
+			name: "task",
+			input: {
+				subagent_type: "explore",
+				description: "Scan files",
+				prompt: "List all tests under tests/unit.",
+			},
+		})[0];
+		expect(taskOp?.subagent?.message).toBe("List all tests under tests/unit.");
+		expect(taskOp?.subagent?.isMessage).toBeUndefined();
+
+		const swarmAddOp = normalizeToolOperations({
+			name: "swarm",
+			input: {
+				action: "add",
+				name: "worker-1",
+				brief: "Refactor exporter tests.",
+			},
+		})[0];
+		expect(swarmAddOp?.subagent?.message).toBe("Refactor exporter tests.");
+		expect(swarmAddOp?.subagent?.isMessage).toBeUndefined();
+
+		const swarmStatusOp = normalizeToolOperations({
+			name: "swarm",
+			input: {
+				action: "status",
+			},
+		})[0];
+		expect(swarmStatusOp?.subagent?.message).toBeUndefined();
+		expect(swarmStatusOp?.subagent?.isMessage).toBeUndefined();
+	});
 });

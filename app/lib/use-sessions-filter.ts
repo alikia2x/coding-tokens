@@ -193,6 +193,7 @@ export function useSessionsFilter(options?: { syncUrl?: boolean }) {
 		range,
 		committedQuery,
 		Boolean(committedQuery),
+		includeInternal,
 	);
 	const grouped = storeSessions.grouped;
 	const sort = storeSessions.sort;

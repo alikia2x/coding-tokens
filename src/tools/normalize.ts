@@ -939,6 +939,7 @@ export function normalizeToolOperations(
 
 	if (verb === "subagent") {
 		const agentMsg = extractAgentMessage(call);
+		const isDirectMessage = agentMsg?.kind === "message";
 		const subagents = Array.isArray(obj?.Subagents)
 			? objectOrEmpty(obj.Subagents[0])
 			: null;
@@ -1016,22 +1017,25 @@ export function normalizeToolOperations(
 			...(prompt ? { prompt } : {}),
 			...(agentMsg
 				? {
-						isMessage: true,
+						...(isDirectMessage ? { isMessage: true } : {}),
 						message: truncatePreview(agentMsg.body, 16_000),
-						...(agentMsg.recipient ? { recipient: agentMsg.recipient } : {}),
+						...(isDirectMessage && agentMsg.recipient
+							? { recipient: agentMsg.recipient }
+							: {}),
 					}
 				: {}),
 		};
-		const target = agentMsg
+		const target = isDirectMessage
 			? agentMsg.recipient
 				? singleLinePreview(agentMsg.recipient, 120)
 				: singleLinePreview(agentMsg.summary ?? agentMsg.body, 120)
 			: desc
 				? singleLinePreview(desc, 120)
 				: rawName;
-		const meta = agentMsg?.recipient
-			? singleLinePreview(agentMsg.summary ?? agentMsg.body, 80)
-			: undefined;
+		const meta =
+			isDirectMessage && agentMsg.recipient
+				? singleLinePreview(agentMsg.summary ?? agentMsg.body, 80)
+				: undefined;
 		return [
 			{
 				verb,

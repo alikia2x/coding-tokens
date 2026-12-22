@@ -1244,4 +1244,135 @@ describe("Services: Transcript Services, Snippets & Search (Feature 9)", () => {
 			"[TOOL send_input] -> `codex-child-9`\n\nRun the unit tests next.",
 		);
 	});
+
+	test("selectItemsForDetail and renderSessionMarkdown export dispatch prompts and incoming agent messages", () => {
+		const longBrief = `## Task Brief\n\n${"Inspect module details carefully.\n".repeat(30)}Return concise summary.`;
+		expect(longBrief.length).toBeGreaterThan(400);
+
+		const parentSession: TranscriptSession = {
+			harness: "antigravity",
+			sessionId: "parent-dispatch-1",
+			cwd: "/workspace/demo",
+			startedAt: 1_760_000_000_000,
+			items: [
+				{
+					id: "u-1",
+					order: 0,
+					turnId: "1",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: "Delegate the audit.",
+					timestamp: 1_760_000_001_000,
+				},
+				{
+					id: "tc-invoke",
+					order: 1,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "invoke_subagent",
+					input: {
+						Role: "Auditor",
+						TypeName: "research",
+						Prompt: longBrief,
+					},
+					toolCallId: "tc-invoke",
+					category: "other",
+					status: "completed",
+					timestamp: 1_760_000_002_000,
+				},
+				{
+					id: "tc-task",
+					order: 2,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "task",
+					input: {
+						subagent_type: "explore",
+						prompt: "Find all export tests.",
+					},
+					toolCallId: "tc-task",
+					category: "other",
+					timestamp: 1_760_000_002_500,
+				},
+				{
+					id: "tc-swarm-status",
+					order: 3,
+					turnId: "1",
+					role: "tool",
+					kind: "tool_call",
+					phase: "intermediate",
+					name: "swarm",
+					input: { action: "status" },
+					toolCallId: "tc-swarm-status",
+					category: "other",
+					timestamp: 1_760_000_002_800,
+				},
+				{
+					id: "ag-incoming-1",
+					order: 4,
+					turnId: "1",
+					role: "system",
+					kind: "other",
+					phase: "unknown",
+					name: "agent_message",
+					input: { sender: "sub-auditor-1", message: "Audit passed." },
+					text: "Audit passed.",
+					timestamp: 1_760_000_003_000,
+				},
+				{
+					id: "a-final",
+					order: 5,
+					turnId: "1",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: "All done.",
+					timestamp: 1_760_000_004_000,
+				},
+			],
+		};
+
+		// Off by default in chat / chat_compact
+		for (const level of ["user_only", "chat_compact", "chat"] as const) {
+			const selected = selectItemsForDetail(parentSession, level);
+			expect(selected.some((i) => i.id === "tc-invoke")).toBe(false);
+			expect(selected.some((i) => i.id === "ag-incoming-1")).toBe(false);
+		}
+
+		// Enabled in chat_compact and chat with includeAgentMessages: true
+		for (const level of ["chat_compact", "chat"] as const) {
+			const md = renderSessionMarkdown(parentSession, {
+				detail: level,
+				includeTimestamps: false,
+				includeAgentMessages: true,
+			});
+			expect(md).toContain("[TOOL invoke_subagent] -> `Auditor`");
+			expect(md).toContain(longBrief);
+			expect(md).toContain(
+				"[TOOL task] -> `explore`\n\nFind all export tests.",
+			);
+			expect(md).toContain(
+				"[AGENT MESSAGE <- `sub-auditor-1`]\n\nAudit passed.",
+			);
+			expect(md).not.toContain("[TOOL swarm]");
+		}
+
+		// Always exported in full at chat_tools, agent, agent_full
+		for (const level of ["chat_tools", "agent", "agent_full"] as const) {
+			const md = renderSessionMarkdown(parentSession, {
+				detail: level,
+				includeTimestamps: false,
+				includeAgentMessages: false,
+			});
+			expect(md).toContain(longBrief);
+			expect(md).toContain(
+				"[AGENT MESSAGE <- `sub-auditor-1`]\n\nAudit passed.",
+			);
+		}
+	});
 });
