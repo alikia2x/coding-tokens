@@ -16,6 +16,16 @@ function monthLabel(day: HeatmapDay, code: DateLocaleCode): string {
 	return formatMonthShortFor(day.start, code);
 }
 
+export function heatmapCellColor(tokens: number, maxTokens: number): string {
+	if (tokens <= 0 || maxTokens <= 0) return "var(--heat-0)";
+	// A square-root scale keeps low-volume days visible without turning the
+	// calendar into five hard buckets. Interpolate in Cartesian oklab so mixing
+	// a warm neutral (--heat-0) with blue (--heat-4) never rotates through green.
+	const strength = Math.sqrt(Math.min(1, tokens / maxTokens));
+	const percent = Math.max(8, Math.round(strength * 100));
+	return `color-mix(in oklab, var(--heat-4) ${percent}%, var(--heat-0))`;
+}
+
 export function ContributionHeatmap({
 	days,
 	maxTokens,
@@ -82,16 +92,6 @@ export function ContributionHeatmap({
 		}
 		return count;
 	}, [days]);
-
-	function color(day: HeatmapDay): string {
-		if (day.tokens <= 0 || maxTokens <= 0) return "var(--heat-0)";
-		// A square-root scale keeps low-volume days visible without turning the
-		// calendar into five hard buckets. The mix stays proportional to usage
-		// and follows the active light/dark theme variables.
-		const strength = Math.sqrt(Math.min(1, day.tokens / maxTokens));
-		const percent = Math.max(8, Math.round(strength * 100));
-		return `color-mix(in oklch, var(--heat-4) ${percent}%, var(--heat-0))`;
-	}
 
 	return (
 		<div>
@@ -189,7 +189,9 @@ export function ContributionHeatmap({
 									// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard-focusable heatmap day cell
 									tabIndex={0}
 									className="aspect-square w-full rounded-[3px] transition-[transform,box-shadow] duration-100 hover:z-10 hover:scale-115 hover:ring-1 hover:ring-foreground/60 focus-visible:z-10 focus-visible:scale-115 focus-visible:ring-1 focus-visible:ring-foreground"
-									style={{ background: color(day) }}
+									style={{
+										background: heatmapCellColor(day.tokens, maxTokens),
+									}}
 									onMouseEnter={() => setHovered(day)}
 									onMouseLeave={() => setHovered(null)}
 									onFocus={() => setHovered(day)}
@@ -208,7 +210,8 @@ export function ContributionHeatmap({
 					aria-hidden
 					className="h-2 w-[72px] rounded-full"
 					style={{
-						background: "linear-gradient(90deg, var(--heat-0), var(--heat-4))",
+						background:
+							"linear-gradient(90deg in oklab, var(--heat-0), var(--heat-4))",
 					}}
 				/>
 				<span>{t("common.more")}</span>

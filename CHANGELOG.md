@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed daily activity heatmap cells shifting through green and cyan in light mode by switching `ContributionHeatmap` color interpolation and its legend gradient from polar `oklch` to Cartesian `oklab` (`app/components/charts/heatmap.tsx`).
+
 ## [0.10.4] - 2026-12-22
 
 ### Changed

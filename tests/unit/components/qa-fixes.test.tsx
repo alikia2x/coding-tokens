@@ -1277,6 +1277,14 @@ describe("QA Review Regression & Wiring Suite", () => {
 		expect(cellClasses).toContain("aspect-square");
 		expect(cellClasses).not.toContain("ring-1");
 		expect(cellClasses).not.toContain("border");
+
+		const { heatmapCellColor } = await import(
+			"../../../app/components/charts/heatmap"
+		);
+		expect(heatmapCellColor(0, 1500)).toBe("var(--heat-0)");
+		expect(heatmapCellColor(375, 1500)).toBe(
+			"color-mix(in oklab, var(--heat-4) 50%, var(--heat-0))",
+		);
 	});
 
 	test("App does not show Backend connection interrupted banner on AbortError, only on real status failures", async () => {
