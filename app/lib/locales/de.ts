@@ -1061,6 +1061,9 @@ export const de: Record<TranslationKey, string> = {
 		"Reset-Zeit in der Menüleiste als Countdown oder lokale Uhrzeit darstellen.",
 	"settings.tray.resetTimeCountdown": "Countdown",
 	"settings.tray.resetTimeClock": "Uhrzeit",
+	"settings.tray.launchAtLogin": "Bei der Anmeldung starten",
+	"settings.tray.launchAtLoginHint":
+		"Startet Coding Tokens nach der Anmeldung automatisch im Hintergrund.",
 	"settings.tray.closeToTray": "Im Hintergrund weiterlaufen",
 	"settings.tray.closeToTrayHint":
 		"Nach dem Schließen können Sie das Hauptfenster über die Menüleiste oder den Infobereich wieder öffnen.",

@@ -1040,6 +1040,9 @@ export const en = {
 		"Display reset time in the menu bar as a countdown or a local clock time.",
 	"settings.tray.resetTimeCountdown": "Countdown",
 	"settings.tray.resetTimeClock": "Clock time",
+	"settings.tray.launchAtLogin": "Launch at login",
+	"settings.tray.launchAtLoginHint":
+		"Start Coding Tokens automatically in the background when you sign in to your computer.",
 	"settings.tray.closeToTray": "Keep running in the background",
 	"settings.tray.closeToTrayHint":
 		"After you close the main window, you can reopen it from the menu bar or system tray.",

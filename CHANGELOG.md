@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Added cross-platform launch-at-login support (`launchAtLogin` setting localized across all eight languages) using native macOS `SMAppService.mainApp` (with LaunchAgents plist fallback), Windows Registry `Run` key, and Linux XDG autostart `.desktop` entry, starting silently in the menu bar or system tray when launched at login.
+
 ## [0.10.5] - 2026-12-24
 
 ### Fixed

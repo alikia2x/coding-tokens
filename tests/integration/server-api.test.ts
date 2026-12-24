@@ -879,6 +879,35 @@ describe("Server REST API Integration Suite", () => {
 			});
 		});
 
+		test("API-T1-07e: PUT /api/settings validates and persists launchAtLogin", async () => {
+			const defaultRes = await dispatchApi("/api/settings");
+			const defaults = await defaultRes.json();
+			expect(defaults.launchAtLogin).toBe(false);
+
+			const putRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { launchAtLogin: true },
+			});
+			expect(putRes.status).toBe(200);
+			const updated = await putRes.json();
+			expect(updated.launchAtLogin).toBe(true);
+
+			const badRes = await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { launchAtLogin: "yes" },
+			});
+			expect(badRes.status).toBe(400);
+
+			const getRes = await dispatchApi("/api/settings");
+			const persisted = await getRes.json();
+			expect(persisted.launchAtLogin).toBe(true);
+
+			await dispatchApi("/api/settings", {
+				method: "PUT",
+				body: { launchAtLogin: false },
+			});
+		});
+
 		test("API-T1-07c: GET /api/update and update endpoints handle non-desktop fallback", async () => {
 			const res = await dispatchApi("/api/update");
 			expect(res.status).toBe(200);

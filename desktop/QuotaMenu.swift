@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import ServiceManagement
 import SwiftUI
 
 private struct Model: Decodable {
@@ -1065,6 +1066,54 @@ public func syncAppActivation(_ regular: Bool, _ activateWindow: Bool) {
             applyAppActivation(regular: regular, activateWindow: activateWindow)
         }
     }
+}
+
+@_cdecl("getLaunchAtLoginStatus")
+public func getLaunchAtLoginStatus() -> Int32 {
+    if #available(macOS 13.0, *) {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            return 1
+        case .requiresApproval:
+            return 2
+        case .notRegistered, .notFound:
+            return 0
+        @unknown default:
+            return 0
+        }
+    }
+    return -1
+}
+
+@_cdecl("setLaunchAtLogin")
+public func setLaunchAtLogin(_ enabled: Bool) -> Bool {
+    if #available(macOS 13.0, *) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled {
+                if service.status != .enabled {
+                    try service.register()
+                }
+            } else {
+                if service.status == .enabled || service.status == .requiresApproval {
+                    try service.unregister()
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+    return false
+}
+
+@_cdecl("wasLaunchedAtLogin")
+public func wasLaunchedAtLogin() -> Bool {
+    guard let event = NSAppleEventManager.shared().currentAppleEvent else {
+        return false
+    }
+    return event.eventID == kAEOpenApplication
+        && event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
 }
 
 @_cdecl("removeStatusItems")

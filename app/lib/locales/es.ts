@@ -1057,6 +1057,9 @@ export const es: Record<TranslationKey, string> = {
 		"Muestra el reinicio en la barra de menús como cuenta atrás o como hora local.",
 	"settings.tray.resetTimeCountdown": "Cuenta atrás",
 	"settings.tray.resetTimeClock": "Hora exacta",
+	"settings.tray.launchAtLogin": "Iniciar al iniciar sesión",
+	"settings.tray.launchAtLoginHint":
+		"Inicia Coding Tokens automáticamente en segundo plano al iniciar sesión en tu equipo.",
 	"settings.tray.closeToTray": "Mantener la aplicación en segundo plano",
 	"settings.tray.closeToTrayHint":
 		"Al cerrar la ventana principal, puedes volver a abrirla desde la barra de menús o la bandeja del sistema.",

@@ -1022,6 +1022,9 @@ export const zhTW: Record<TranslationKey, string> = {
 		"選擇選單列中的重置時間以倒數計時或具體時刻顯示。",
 	"settings.tray.resetTimeCountdown": "倒數計時",
 	"settings.tray.resetTimeClock": "具體時間",
+	"settings.tray.launchAtLogin": "登入時自動啟動",
+	"settings.tray.launchAtLoginHint":
+		"登入系統後自動在背景啟動 Coding Tokens，常駐選單列或系統匣。",
 	"settings.tray.closeToTray": "關閉視窗後繼續執行",
 	"settings.tray.closeToTrayHint":
 		"關閉主視窗後，應用程式會在背景執行。可從選單列或系統匣重新開啟視窗。",

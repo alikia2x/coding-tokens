@@ -1503,6 +1503,7 @@ export interface AppSettings {
 	defaultShowRawIo?: boolean;
 	quotaAutoRefreshMinutes?: number;
 	quotaHistoryRetentionDays?: number;
+	launchAtLogin?: boolean;
 	closeToTray?: boolean;
 	alwaysHideDockIcon?: boolean;
 	showTrayWindowTitle?: boolean;
@@ -1567,6 +1568,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	defaultShowRawIo: false,
 	quotaAutoRefreshMinutes: 5,
 	quotaHistoryRetentionDays: 90,
+	launchAtLogin: false,
 	closeToTray: true,
 	alwaysHideDockIcon: false,
 	showTrayWindowTitle: true,

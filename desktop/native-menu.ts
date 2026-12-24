@@ -29,10 +29,17 @@ import {
 	sortQuotaWindows,
 } from "../app/components/quota-format";
 import { createLocaleTranslator } from "../app/lib/locale-resources";
+import type {
+	MacLoginItemAdapter,
+	MacLoginItemStatus,
+} from "./launch-at-login";
 import { getOpenMainWindowLabel, type NativeStatusBar } from "./tray";
 
-export interface NativeStatusBarHandle extends NativeStatusBar {
+export interface NativeStatusBarHandle
+	extends NativeStatusBar,
+		MacLoginItemAdapter {
 	syncAppActivation(regular: boolean, activateWindow: boolean): boolean;
+	wasLaunchedAtLogin(): boolean;
 }
 
 export function nativeMenuModel(
@@ -212,6 +219,29 @@ export function loadNativeMenu(
 		} catch {
 			syncAppActivationSymbol = null;
 		}
+		let loginItemSymbols: {
+			setLaunchAtLogin: (enabled: boolean) => boolean;
+			getLaunchAtLoginStatus: () => number;
+			wasLaunchedAtLogin: () => boolean;
+		} | null = null;
+		try {
+			loginItemSymbols = dlopen(dylibPath, {
+				setLaunchAtLogin: {
+					args: [FFIType.bool],
+					returns: FFIType.bool,
+				},
+				getLaunchAtLoginStatus: {
+					args: [],
+					returns: FFIType.i32,
+				},
+				wasLaunchedAtLogin: {
+					args: [],
+					returns: FFIType.bool,
+				},
+			}).symbols;
+		} catch {
+			loginItemSymbols = null;
+		}
 		const events = setInterval(() => {
 			for (
 				let value = symbols.nextMenuEvent();
@@ -251,6 +281,35 @@ export function loadNativeMenu(
 					return true;
 				} catch (error) {
 					console.warn("Native app activation sync failed", error);
+					return false;
+				}
+			},
+			setLaunchAtLogin(enabled) {
+				if (!loginItemSymbols) return false;
+				try {
+					return Boolean(loginItemSymbols.setLaunchAtLogin(enabled));
+				} catch (error) {
+					console.warn("Native launch-at-login sync failed", error);
+					return false;
+				}
+			},
+			getLaunchAtLoginStatus(): MacLoginItemStatus {
+				if (!loginItemSymbols) return "unavailable";
+				try {
+					const code = loginItemSymbols.getLaunchAtLoginStatus();
+					if (code === 1) return "enabled";
+					if (code === 2) return "requires_approval";
+					if (code === 0) return "disabled";
+					return "unavailable";
+				} catch {
+					return "unavailable";
+				}
+			},
+			wasLaunchedAtLogin() {
+				if (!loginItemSymbols) return false;
+				try {
+					return Boolean(loginItemSymbols.wasLaunchedAtLogin());
+				} catch {
 					return false;
 				}
 			},

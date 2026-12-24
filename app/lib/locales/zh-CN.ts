@@ -1018,6 +1018,9 @@ export const zhCN: Record<TranslationKey, string> = {
 		"选择菜单栏中的重置时间以倒计时或具体时刻显示。",
 	"settings.tray.resetTimeCountdown": "倒计时",
 	"settings.tray.resetTimeClock": "具体时间",
+	"settings.tray.launchAtLogin": "登录时自动启动",
+	"settings.tray.launchAtLoginHint":
+		"登录系统后自动在后台启动 Coding Tokens，常驻菜单栏或系统托盘。",
 	"settings.tray.closeToTray": "关闭窗口后继续运行",
 	"settings.tray.closeToTrayHint":
 		"关闭主窗口后，应用会在后台运行。可从菜单栏或系统托盘重新打开窗口。",

@@ -1060,6 +1060,9 @@ export const fr: Record<TranslationKey, string> = {
 		"Affiche la réinitialisation dans la barre des menus sous forme de compte à rebours ou d'heure locale.",
 	"settings.tray.resetTimeCountdown": "Compte à rebours",
 	"settings.tray.resetTimeClock": "Heure locale",
+	"settings.tray.launchAtLogin": "Lancer à l’ouverture de session",
+	"settings.tray.launchAtLoginHint":
+		"Démarre automatiquement Coding Tokens en arrière-plan lorsque vous ouvrez votre session.",
 	"settings.tray.closeToTray": "Garder l’application en arrière-plan",
 	"settings.tray.closeToTrayHint":
 		"Après avoir fermé la fenêtre principale, vous pouvez la rouvrir depuis la barre des menus ou la zone de notification.",

@@ -17,6 +17,10 @@ import { resolveDatabasePath } from "../server/data/database";
 import { store } from "../server/data/store";
 import { startServer } from "../server/start";
 import { shouldShowMacDockIcon } from "./dock";
+import {
+	shouldStartHiddenAtLaunch,
+	syncLaunchAtLogin,
+} from "./launch-at-login";
 import { loadNativeMenu } from "./native-menu";
 import { createDesktopTrayController, type TrayAction } from "./tray";
 import {
@@ -462,7 +466,33 @@ const trayController = createDesktopTrayController({
 	},
 });
 
-showMainWindow();
+const initialSettings = store.readSettings();
+let lastLaunchAtLogin = initialSettings.launchAtLogin ?? false;
+
+if (isMac && nativeStatusBar) {
+	const nativeStatus = nativeStatusBar.getLaunchAtLoginStatus();
+	if (nativeStatus === "enabled" && !lastLaunchAtLogin) {
+		lastLaunchAtLogin = true;
+		store.writeSettings({ launchAtLogin: true });
+	} else if (nativeStatus === "disabled" && lastLaunchAtLogin) {
+		lastLaunchAtLogin = false;
+		store.writeSettings({ launchAtLogin: false });
+	}
+}
+
+const startHidden = shouldStartHiddenAtLaunch({
+	argv: process.argv,
+	wasOpenedAtLogin: nativeStatusBar?.wasLaunchedAtLogin() ?? false,
+	trayAvailable: trayController.isAvailable(),
+});
+
+if (startHidden) {
+	mainWindowVisible = false;
+	trayController.setWindowVisible(false);
+	syncDockIconVisibility(initialSettings, { activateWindow: false });
+} else {
+	showMainWindow();
+}
 
 const trayRefreshInterval = setInterval(() => trayController.update({}), 30000);
 trayRefreshInterval.unref();
@@ -473,6 +503,16 @@ unsubscribeEvents = store.subscribeEvents((event) => {
 	} else if (event.event === "settings:updated") {
 		trayController.update({ settings: event.data });
 		syncDockIconVisibility(event.data, { activateWindow: mainWindowVisible });
+		const nextLaunchAtLogin = event.data.launchAtLogin ?? false;
+		if (nextLaunchAtLogin !== lastLaunchAtLogin) {
+			lastLaunchAtLogin = nextLaunchAtLogin;
+			const result = syncLaunchAtLogin(nextLaunchAtLogin, {
+				nativeMac: nativeStatusBar,
+			});
+			if (!result.ok) {
+				console.error("Failed to sync launch at login", result.error);
+			}
+		}
 	}
 });
 

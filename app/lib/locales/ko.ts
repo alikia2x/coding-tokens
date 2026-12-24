@@ -1042,6 +1042,9 @@ export const ko: Record<TranslationKey, string> = {
 		"메뉴 막대의 초기화 시간을 카운트다운 또는 현지 시각으로 표시합니다.",
 	"settings.tray.resetTimeCountdown": "카운트다운",
 	"settings.tray.resetTimeClock": "시각",
+	"settings.tray.launchAtLogin": "로그인 시 자동 시작",
+	"settings.tray.launchAtLoginHint":
+		"시스템에 로그인할 때 Coding Tokens를 백그라운드에서 자동으로 시작합니다.",
 	"settings.tray.closeToTray": "창을 닫아도 계속 실행",
 	"settings.tray.closeToTrayHint":
 		"기본 창을 닫은 후에도 메뉴 막대나 시스템 트레이에서 다시 열 수 있습니다.",

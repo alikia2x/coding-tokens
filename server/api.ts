@@ -484,6 +484,9 @@ function validateSettingsPatch(
 				}
 				patch.quotaHistoryRetentionDays = value;
 				break;
+			case "launchAtLogin":
+				patch.launchAtLogin = assertBoolean(value, key);
+				break;
 			case "closeToTray":
 				patch.closeToTray = assertBoolean(value, key);
 				break;

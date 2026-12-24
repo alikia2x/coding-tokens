@@ -193,6 +193,11 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 		...raw,
 	} as AppSettings & { hideDockIcon?: unknown };
 
+	const launchAtLogin =
+		typeof raw.launchAtLogin === "boolean"
+			? raw.launchAtLogin
+			: (DEFAULT_SETTINGS.launchAtLogin ?? false);
+
 	const alwaysHideDockIcon =
 		typeof raw.alwaysHideDockIcon === "boolean"
 			? raw.alwaysHideDockIcon
@@ -304,6 +309,7 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 					),
 				]
 			: [],
+		launchAtLogin,
 		alwaysHideDockIcon,
 		trayMergeIcons,
 		trayIconStyle,

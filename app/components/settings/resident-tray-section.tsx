@@ -693,6 +693,20 @@ export function buildResidentTrayEntries({
 			),
 		},
 		{
+			id: "launch-at-login",
+			label: t("settings.tray.launchAtLogin"),
+			description: t("settings.tray.launchAtLoginHint"),
+			keywords:
+				"launch at login autostart startup boot background 开机 自启 自动启动 登录 启动",
+			control: (
+				<Switch
+					checked={settings.launchAtLogin ?? false}
+					onCheckedChange={(checked) => update({ launchAtLogin: checked })}
+					aria-label={t("settings.tray.launchAtLogin")}
+				/>
+			),
+		},
+		{
 			id: "close-to-tray",
 			label: t("settings.tray.closeToTray"),
 			description: t("settings.tray.closeToTrayHint"),

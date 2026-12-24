@@ -1055,6 +1055,9 @@ export const ja: Record<TranslationKey, string> = {
 		"メニューバーのリセット時間をカウントダウンまたは時刻で表示します。",
 	"settings.tray.resetTimeCountdown": "カウントダウン",
 	"settings.tray.resetTimeClock": "時刻",
+	"settings.tray.launchAtLogin": "ログイン時に自動起動",
+	"settings.tray.launchAtLoginHint":
+		"システムへのログイン時に Coding Tokens をバックグラウンドで自動起動します。",
 	"settings.tray.closeToTray": "ウインドウを閉じても実行を続ける",
 	"settings.tray.closeToTrayHint":
 		"メインウインドウを閉じても、メニューバーやシステムトレイから開き直せます。",
