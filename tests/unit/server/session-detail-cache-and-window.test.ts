@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { clampPageZoom, stepPageZoom } from "@shared/zoom";
 import { handleApi } from "../../../server/api";
 import {
 	getSessionDetailCacheSize,
@@ -293,6 +294,119 @@ describe("Desktop window toggle-maximize route and session-detail LRU cache", ()
 		} finally {
 			started.server.stop();
 		}
+	});
+
+	test("GET/POST /api/window/zoom handles zoom steps, clamping, localhost checks, and settings persistence", async () => {
+		expect(clampPageZoom(Number.NaN)).toBe(1);
+		expect(clampPageZoom(0.1)).toBe(0.5);
+		expect(clampPageZoom(5)).toBe(3);
+		expect(stepPageZoom(1, "in")).toBe(1.1);
+		expect(stepPageZoom(1.1, "out")).toBe(1);
+		expect(stepPageZoom(1.5, "reset")).toBe(1);
+		expect(stepPageZoom(1, "set", 1.75)).toBe(1.75);
+
+		const url = new URL("http://127.0.0.1:4317/api/window/zoom");
+		const unsupportedGet = await handleApi(new Request(url), url);
+		expect(unsupportedGet.status).toBe(200);
+		expect(await unsupportedGet.json()).toEqual({
+			supported: false,
+			level: 1,
+		});
+
+		let current = 1;
+		const opts = {
+			getPageZoom: () => current,
+			setPageZoom: (action: "in" | "out" | "reset" | "set", level?: number) => {
+				current = stepPageZoom(current, action, level);
+				return current;
+			},
+		};
+
+		const inRes = await handleApi(
+			new Request(url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "in" }),
+			}),
+			url,
+			opts,
+		);
+		expect(inRes.status).toBe(200);
+		expect(await inRes.json()).toEqual({
+			ok: true,
+			supported: true,
+			level: 1.1,
+		});
+
+		const setRes = await handleApi(
+			new Request(url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "set", level: 1.5 }),
+			}),
+			url,
+			opts,
+		);
+		expect(await setRes.json()).toEqual({
+			ok: true,
+			supported: true,
+			level: 1.5,
+		});
+
+		const outRes = await handleApi(
+			new Request(url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "out" }),
+			}),
+			url,
+			opts,
+		);
+		expect(await outRes.json()).toEqual({
+			ok: true,
+			supported: true,
+			level: 1.33,
+		});
+
+		const resetRes = await handleApi(
+			new Request(url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "reset" }),
+			}),
+			url,
+			opts,
+		);
+		expect(await resetRes.json()).toEqual({
+			ok: true,
+			supported: true,
+			level: 1,
+		});
+
+		const badRes = await handleApi(
+			new Request(url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ action: "set", level: "bad" }),
+			}),
+			url,
+			opts,
+		);
+		expect(badRes.status).toBe(400);
+
+		const forbiddenRes = await handleApi(
+			new Request(url, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Origin: "https://evil.example",
+				},
+				body: JSON.stringify({ action: "in" }),
+			}),
+			url,
+			opts,
+		);
+		expect(forbiddenRes.status).toBe(403);
 	});
 
 	test("caches sessionDetailPayload in a bounded 12-entry LRU cache and invalidates on file/store changes", async () => {

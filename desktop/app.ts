@@ -1,5 +1,11 @@
 import path from "node:path";
 import type { DesktopPopoverAction } from "@shared/types";
+import {
+	clampPageZoom,
+	DEFAULT_PAGE_ZOOM,
+	type PageZoomAction,
+	stepPageZoom,
+} from "@shared/zoom";
 import Electrobun, {
 	BrowserWindow,
 	Screen,
@@ -9,6 +15,7 @@ import Electrobun, {
 } from "electrobun/main";
 import {
 	type ApplicationMenuItemConfig,
+	on as onApplicationMenu,
 	setApplicationMenu,
 } from "electrobun/main/app-menu";
 import { VIEWS_FOLDER } from "electrobun/main/paths";
@@ -75,6 +82,26 @@ if (isMac) {
 			],
 		},
 		{
+			label: "View",
+			submenu: [
+				{
+					label: "Actual Size",
+					action: "zoom-reset",
+					accelerator: `${cmdOrCtrl}+0`,
+				},
+				{
+					label: "Zoom In",
+					action: "zoom-in",
+					accelerator: `${cmdOrCtrl}+Plus`,
+				},
+				{
+					label: "Zoom Out",
+					action: "zoom-out",
+					accelerator: `${cmdOrCtrl}+-`,
+				},
+			],
+		},
+		{
 			label: "Window",
 			submenu: [
 				{ role: "minimize", accelerator: `${cmdOrCtrl}+M` },
@@ -92,6 +119,25 @@ const staticDir = path.join(VIEWS_FOLDER, "mainview");
 const databasePath = resolveDatabasePath({});
 let mainWindow: BrowserWindow | undefined;
 let popoverController: TrayPopoverController | null = null;
+let currentPageZoom = DEFAULT_PAGE_ZOOM;
+
+const applyPageZoom = (nextLevel: number, persist = true): number => {
+	const clamped = clampPageZoom(nextLevel);
+	currentPageZoom = clamped;
+	try {
+		mainWindow?.setPageZoom(clamped);
+	} catch {}
+	if (persist) {
+		try {
+			store.writeSettings({ pageZoom: clamped });
+		} catch {}
+	}
+	return clamped;
+};
+
+const changePageZoom = (action: PageZoomAction, level?: number): number => {
+	return applyPageZoom(stepPageZoom(currentPageZoom, action, level));
+};
 const updater = createDesktopUpdater({
 	adapter: Updater,
 	fallbackVersion: pkg.version,
@@ -131,6 +177,9 @@ const { server, port } = startServer({
 			mainWindow.maximize();
 		}
 	},
+	getPageZoom: () => currentPageZoom,
+	setPageZoom: (action: PageZoomAction, level?: number) =>
+		changePageZoom(action, level),
 	onPopoverAction: (action: DesktopPopoverAction) => {
 		handlePopoverAction(action);
 	},
@@ -149,6 +198,11 @@ const createMainWindow = (): BrowserWindow => {
 		hidden: true,
 	});
 	attachWindowMinSizeGuard(win, DEFAULT_MIN_WINDOW_SIZE);
+	win.webview?.on("dom-ready", () => {
+		try {
+			win.setPageZoom(currentPageZoom);
+		} catch {}
+	});
 
 	win.on("will-close", (event) => {
 		const closeEvent = event as { response?: { allow: boolean } } | undefined;
@@ -468,6 +522,24 @@ const trayController = createDesktopTrayController({
 
 const initialSettings = store.readSettings();
 let lastLaunchAtLogin = initialSettings.launchAtLogin ?? false;
+currentPageZoom = clampPageZoom(initialSettings.pageZoom ?? DEFAULT_PAGE_ZOOM);
+try {
+	mainWindow?.setPageZoom(currentPageZoom);
+} catch {}
+
+if (isMac) {
+	onApplicationMenu("application-menu-clicked", (event) => {
+		const action = (event as { data?: { action?: string } } | undefined)?.data
+			?.action;
+		if (action === "zoom-in") {
+			changePageZoom("in");
+		} else if (action === "zoom-out") {
+			changePageZoom("out");
+		} else if (action === "zoom-reset") {
+			changePageZoom("reset");
+		}
+	});
+}
 
 if (isMac && nativeStatusBar) {
 	const nativeStatus = nativeStatusBar.getLaunchAtLoginStatus();
@@ -503,6 +575,12 @@ unsubscribeEvents = store.subscribeEvents((event) => {
 	} else if (event.event === "settings:updated") {
 		trayController.update({ settings: event.data });
 		syncDockIconVisibility(event.data, { activateWindow: mainWindowVisible });
+		if (
+			typeof event.data.pageZoom === "number" &&
+			Math.abs(clampPageZoom(event.data.pageZoom) - currentPageZoom) > 0.001
+		) {
+			applyPageZoom(event.data.pageZoom, false);
+		}
 		const nextLaunchAtLogin = event.data.launchAtLogin ?? false;
 		if (nextLaunchAtLogin !== lastLaunchAtLogin) {
 			lastLaunchAtLogin = nextLaunchAtLogin;

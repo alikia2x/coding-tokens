@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 - Added cross-platform launch-at-login support (`launchAtLogin` setting localized across all eight languages) using native macOS `SMAppService.mainApp` (with LaunchAgents plist fallback), Windows Registry `Run` key, and Linux XDG autostart `.desktop` entry, starting silently in the menu bar or system tray when launched at login.
 
+### Fixed
+
+- Fixed titlebar double-click maximize failing across non-interactive header areas and rapid trackpad clicks by removing `no-drag` from wrapper containers, dividers, and the session detail title, stopping Electrobun drag initiation on the second click of a double-click, and adding a jitter-tolerant `mouseup` fallback deduplicated against `dblclick`.
+- Restored desktop webpage zoom via Electrobun's native `setPageZoom` API, adding a macOS `View` menu (`Actual Size`, `Zoom In`, `Zoom Out`), desktop-only keyboard shortcuts (`Cmd/Ctrl+=`, `Cmd/Ctrl++`, `Cmd/Ctrl+-`, `Cmd/Ctrl+0`), `Cmd/Ctrl+scroll` zooming, `/api/window/zoom` endpoints, and persisted `pageZoom` setting across restarts.
+
 ## [0.10.5] - 2026-12-24
 
 ### Fixed

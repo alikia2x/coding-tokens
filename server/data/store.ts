@@ -36,6 +36,7 @@ import {
 	HARNESS_NAMES,
 	QUOTA_PROVIDER_IDS,
 } from "@shared/types";
+import { clampPageZoom, DEFAULT_PAGE_ZOOM } from "@shared/zoom";
 import pkg from "../../package.json" with { type: "json" };
 import {
 	defaultPlatformPathService,
@@ -203,6 +204,11 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 			? raw.alwaysHideDockIcon
 			: (DEFAULT_SETTINGS.alwaysHideDockIcon ?? false);
 
+	const pageZoom =
+		typeof raw.pageZoom === "number" && Number.isFinite(raw.pageZoom)
+			? clampPageZoom(raw.pageZoom)
+			: DEFAULT_PAGE_ZOOM;
+
 	const trayMergeIcons =
 		typeof raw.trayMergeIcons === "boolean"
 			? raw.trayMergeIcons
@@ -311,6 +317,7 @@ export function normalizeSettings(raw: Partial<AppSettings>): AppSettings {
 			: [],
 		launchAtLogin,
 		alwaysHideDockIcon,
+		pageZoom,
 		trayMergeIcons,
 		trayIconStyle,
 		trayTextMode,

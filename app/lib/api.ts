@@ -445,6 +445,19 @@ export const api = {
 		),
 	toggleWindowMaximize: (): Promise<{ ok: boolean; supported: boolean }> =>
 		sendJson("/api/window/toggle-maximize", "POST", {}),
+	getWindowZoom: (
+		requestOptions?: RequestOptions,
+	): Promise<{ supported: boolean; level: number }> =>
+		getJson("/api/window/zoom", requestOptions),
+	setWindowZoom: (
+		action: "in" | "out" | "reset" | "set",
+		level?: number,
+	): Promise<{ ok: boolean; supported: boolean; level: number }> =>
+		sendJson(
+			"/api/window/zoom",
+			"POST",
+			level !== undefined ? { action, level } : { action },
+		),
 	updateStatus: (requestOptions?: RequestOptions) =>
 		getJson<AppUpdateState>("/api/update", requestOptions),
 	checkForUpdate: (): Promise<AppUpdateState> =>

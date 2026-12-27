@@ -1506,6 +1506,7 @@ export interface AppSettings {
 	launchAtLogin?: boolean;
 	closeToTray?: boolean;
 	alwaysHideDockIcon?: boolean;
+	pageZoom?: number;
 	showTrayWindowTitle?: boolean;
 	trayDisplayMode?: TrayDisplayMode;
 	trayPrimaryProvider?: QuotaProviderId | null;
@@ -1571,6 +1572,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	launchAtLogin: false,
 	closeToTray: true,
 	alwaysHideDockIcon: false,
+	pageZoom: 1,
 	showTrayWindowTitle: true,
 	trayDisplayMode: "auto",
 	trayPrimaryProvider: null,

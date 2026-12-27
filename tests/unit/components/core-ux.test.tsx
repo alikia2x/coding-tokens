@@ -287,16 +287,70 @@ describe("Core UX infrastructure regressions", () => {
 		await sleep(20);
 		expect(maximizeCalls.length).toBe(2);
 
-		// Double-clicking inside .no-drag does NOT trigger toggle-maximize
-		const noDragChild = header?.querySelector("#app-topbar-right");
-		dblclick(noDragChild);
+		// Non-interactive container gaps inside #app-topbar-right are draggable and double-click maximize
+		const topbarRight = header?.querySelector("#app-topbar-right");
+		expect(topbarRight?.className).not.toContain("no-drag");
+		dblclick(topbarRight);
 		await sleep(20);
-		expect(maximizeCalls.length).toBe(2);
+		expect(maximizeCalls.length).toBe(3);
 
-		// Double-clicking the fixed toggle button does NOT trigger toggle-maximize
-		dblclick(headerToggle);
+		// Rapid second click with minor jitter triggers toggle-maximize once and suppresses duplicate dblclick
+		let bubbledSecondMouseDown = false;
+		const onDocMouseDown = (ev: Event) => {
+			if ((ev as MouseEvent).detail === 2) bubbledSecondMouseDown = true;
+		};
+		document.addEventListener("mousedown", onDocMouseDown);
+		topbarLeft?.dispatchEvent(
+			new win.MouseEvent("mousedown", {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				detail: 1,
+				screenX: 200,
+				screenY: 20,
+			}) as unknown as Event,
+		);
+		topbarLeft?.dispatchEvent(
+			new win.MouseEvent("mouseup", {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				detail: 1,
+				screenX: 201,
+				screenY: 21,
+			}) as unknown as Event,
+		);
+		topbarLeft?.dispatchEvent(
+			new win.MouseEvent("mousedown", {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				detail: 2,
+				screenX: 202,
+				screenY: 20,
+			}) as unknown as Event,
+		);
+		topbarLeft?.dispatchEvent(
+			new win.MouseEvent("mouseup", {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+				detail: 2,
+				screenX: 202,
+				screenY: 20,
+			}) as unknown as Event,
+		);
+		dblclick(topbarLeft);
+		document.removeEventListener("mousedown", onDocMouseDown);
 		await sleep(20);
-		expect(maximizeCalls.length).toBe(2);
+		expect(bubbledSecondMouseDown).toBe(false);
+		expect(maximizeCalls.length).toBe(4);
+
+		// Double-clicking the fixed toggle button or range picker trigger does NOT trigger toggle-maximize
+		dblclick(headerToggle);
+		dblclick(header?.querySelector("[data-range-picker]"));
+		await sleep(20);
+		expect(maximizeCalls.length).toBe(4);
 
 		// Clicking fixed header toggle collapses rail cleanly and adds balanced left frame inset
 		click(headerToggle);

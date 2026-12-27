@@ -1664,7 +1664,8 @@ describe("QA Review Regression & Wiring Suite", () => {
 			(el) => el.textContent?.trim() === "Selectable session title",
 		);
 		expect(titleEl).toBeDefined();
-		expect(titleEl?.className).toContain("select-text");
+		expect(titleEl?.className).toContain("select-none");
+		expect(titleEl?.className).not.toContain("no-drag");
 
 		const assistantMd = Array.from(
 			container.querySelectorAll(".chat-markdown"),

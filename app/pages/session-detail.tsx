@@ -1168,7 +1168,7 @@ export function SessionDetailPage() {
 						return (
 							<>
 								<h1
-									className="no-drag electrobun-webkit-app-region-no-drag min-w-0 select-text truncate text-[13px] font-medium text-foreground"
+									className="min-w-0 select-none truncate text-[13px] font-medium text-foreground"
 									title={summary.title}
 								>
 									{displayTitle}
@@ -1189,7 +1189,7 @@ export function SessionDetailPage() {
 	);
 
 	const headerRight = (
-		<div className="no-drag electrobun-webkit-app-region-no-drag flex shrink-0 select-none items-center gap-1">
+		<div className="flex shrink-0 select-none items-center gap-1">
 			{data && summary ? (
 				<SessionUsagePopover
 					summary={summary}

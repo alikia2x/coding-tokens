@@ -37,6 +37,13 @@ import {
 	QUOTA_PROVIDER_IDS,
 	SESSION_DETAIL_LEVELS,
 } from "@shared/types";
+import {
+	clampPageZoom,
+	DEFAULT_PAGE_ZOOM,
+	MAX_PAGE_ZOOM,
+	MIN_PAGE_ZOOM,
+	type PageZoomAction,
+} from "@shared/zoom";
 import { createZipArchive } from "../src/exporter";
 import { defaultPlatformPathService } from "../src/platform/paths";
 import { defaultHarnessRegistry } from "../src/providers/registry";
@@ -68,7 +75,7 @@ import type { StartServerOptions } from "./start";
 
 export type ApiHandlerOptions = Pick<
 	StartServerOptions,
-	"toggleWindowMaximize" | "onPopoverAction"
+	"toggleWindowMaximize" | "getPageZoom" | "setPageZoom" | "onPopoverAction"
 >;
 
 class ApiValidationError extends Error {
@@ -83,6 +90,13 @@ class ApiValidationError extends Error {
 
 const LOCALHOST_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const MUTATING_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
+
+const pageZoomActionSet = new Set<PageZoomAction>([
+	"in",
+	"out",
+	"reset",
+	"set",
+]);
 
 function isLocalhostHostname(hostname: string): boolean {
 	return LOCALHOST_HOSTS.has(hostname.toLowerCase());
@@ -492,6 +506,19 @@ function validateSettingsPatch(
 				break;
 			case "alwaysHideDockIcon":
 				patch.alwaysHideDockIcon = assertBoolean(value, key);
+				break;
+			case "pageZoom":
+				if (
+					typeof value !== "number" ||
+					!Number.isFinite(value) ||
+					value < MIN_PAGE_ZOOM ||
+					value > MAX_PAGE_ZOOM
+				) {
+					throw new ApiValidationError(
+						`pageZoom must be between ${MIN_PAGE_ZOOM} and ${MAX_PAGE_ZOOM}`,
+					);
+				}
+				patch.pageZoom = clampPageZoom(value);
 				break;
 			case "showTrayWindowTitle":
 				patch.showTrayWindowTitle = assertBoolean(value, key);
@@ -939,6 +966,46 @@ export async function handleApi(
 				ok: true,
 				supported: Boolean(options?.toggleWindowMaximize),
 			});
+		}
+
+		if (
+			resource === "window" &&
+			segments.length === 3 &&
+			segments[2] === "zoom"
+		) {
+			if (method === "GET") {
+				const supported = Boolean(options?.getPageZoom || options?.setPageZoom);
+				const level = supported
+					? clampPageZoom(options?.getPageZoom?.() ?? DEFAULT_PAGE_ZOOM)
+					: DEFAULT_PAGE_ZOOM;
+				return json({ supported, level });
+			}
+			if (method === "POST") {
+				const body = await readJsonBody(request);
+				const action = assertEnum<PageZoomAction>(
+					body.action,
+					pageZoomActionSet,
+					"action",
+				);
+				let level: number | undefined;
+				if (action === "set") {
+					if (typeof body.level !== "number" || !Number.isFinite(body.level)) {
+						throw new ApiValidationError("level must be a finite number");
+					}
+					level = clampPageZoom(body.level);
+				}
+				const supported = Boolean(options?.setPageZoom);
+				const nextLevel = supported
+					? clampPageZoom(
+							options?.setPageZoom?.(action, level) ?? DEFAULT_PAGE_ZOOM,
+						)
+					: DEFAULT_PAGE_ZOOM;
+				return json({
+					ok: true,
+					supported,
+					level: nextLevel,
+				});
+			}
 		}
 
 		if (

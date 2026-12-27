@@ -15,6 +15,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
@@ -198,20 +199,97 @@ export function AppShell({
 
 	const showDefaultRight = customRightCount === 0 && !isDetail && !isSettings;
 
+	const nonDragSelector =
+		".no-drag, button, a, input, select, textarea, [role='button'], [role='combobox'], [role='tab']";
+	const lastMouseUpMaximizeAtRef = useRef(0);
+	const headerPressRef = useRef<{ x: number; y: number } | null>(null);
+	const lastHeaderClickRef = useRef<{
+		time: number;
+		x: number;
+		y: number;
+	} | null>(null);
+
+	const triggerToggleMaximize = useCallback(() => {
+		void api.toggleWindowMaximize().catch(() => {});
+	}, []);
+
+	const handleDragRegionMouseDownCapture = useCallback(
+		(event: MouseEvent<HTMLElement>) => {
+			if (event.button !== 0) return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest(nonDragSelector)) {
+				headerPressRef.current = null;
+				lastHeaderClickRef.current = null;
+				return;
+			}
+			headerPressRef.current = { x: event.screenX, y: event.screenY };
+			if (event.detail >= 2) {
+				// Prevent Electrobun's document bubble-phase mousedown listener from
+				// starting a window move during the second click of a double-click.
+				event.stopPropagation();
+				event.preventDefault();
+			}
+		},
+		[],
+	);
+
+	const handleDragRegionMouseUp = useCallback(
+		(event: MouseEvent<HTMLElement>) => {
+			if (event.button !== 0) return;
+			const target = event.target instanceof Element ? event.target : null;
+			const press = headerPressRef.current;
+			headerPressRef.current = null;
+			if (target?.closest(nonDragSelector)) {
+				lastHeaderClickRef.current = null;
+				return;
+			}
+			if (
+				press &&
+				(Math.abs(event.screenX - press.x) > 4 ||
+					Math.abs(event.screenY - press.y) > 4)
+			) {
+				lastHeaderClickRef.current = null;
+				return;
+			}
+			const now = Date.now();
+			const prev = lastHeaderClickRef.current;
+			const isRapidSecondClick =
+				event.detail === 2 ||
+				(prev !== null &&
+					now - prev.time <= 500 &&
+					Math.abs(event.screenX - prev.x) <= 4 &&
+					Math.abs(event.screenY - prev.y) <= 4);
+			if (isRapidSecondClick) {
+				lastHeaderClickRef.current = null;
+				lastMouseUpMaximizeAtRef.current = now;
+				triggerToggleMaximize();
+			} else {
+				lastHeaderClickRef.current = {
+					time: now,
+					x: event.screenX,
+					y: event.screenY,
+				};
+			}
+		},
+		[triggerToggleMaximize],
+	);
+
 	const handleDragRegionDoubleClick = useCallback(
 		(event: MouseEvent<HTMLElement>) => {
 			if (event.button !== 0) return;
 			const target = event.target instanceof Element ? event.target : null;
-			if (
-				target?.closest(
-					".no-drag, button, a, input, select, textarea, [role='button'], [role='combobox'], [role='tab']",
-				)
-			) {
+			if (target?.closest(nonDragSelector)) {
 				return;
 			}
-			void api.toggleWindowMaximize().catch(() => {});
+			lastHeaderClickRef.current = null;
+			const now = Date.now();
+			if (now - lastMouseUpMaximizeAtRef.current < 150) {
+				lastMouseUpMaximizeAtRef.current = 0;
+				return;
+			}
+			triggerToggleMaximize();
 		},
-		[],
+		[triggerToggleMaximize],
 	);
 
 	return (
@@ -219,13 +297,15 @@ export function AppShell({
 			<div className="flex h-screen flex-col overflow-hidden bg-rail text-foreground">
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: desktop window drag region double-click maximizes or restores window */}
 				<header
+					onMouseDownCapture={handleDragRegionMouseDownCapture}
+					onMouseUp={handleDragRegionMouseUp}
 					onDoubleClick={handleDragRegionDoubleClick}
 					className={cn(
 						"drag-region electrobun-webkit-app-region-drag relative z-30 flex h-[40px] shrink-0 select-none items-center gap-2 bg-rail pr-2.5 sm:pr-3",
 						hasTrafficLights ? "pl-[86px]" : "pl-3",
 					)}
 				>
-					<div className="no-drag electrobun-webkit-app-region-no-drag flex shrink-0 items-center gap-1">
+					<div className="flex shrink-0 items-center gap-1">
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -235,7 +315,7 @@ export function AppShell({
 									onClick={toggleNavExpanded}
 									aria-label={t("nav.toggleSidebar")}
 									aria-expanded={effectiveNavExpanded}
-									className="hidden size-7 shrink-0 text-muted-foreground hover:bg-hover hover:text-foreground md:inline-flex"
+									className="no-drag electrobun-webkit-app-region-no-drag hidden size-7 shrink-0 text-muted-foreground hover:bg-hover hover:text-foreground md:inline-flex"
 								>
 									{effectiveNavExpanded ? (
 										<PanelLeftClose className="size-4" />
@@ -258,7 +338,7 @@ export function AppShell({
 										disabled={!canGoBack}
 										onClick={() => navigate(-1)}
 										aria-label={t("common.back")}
-										className="size-7 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-30"
+										className="no-drag electrobun-webkit-app-region-no-drag size-7 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-30"
 									>
 										<ChevronLeft className="size-4" />
 									</Button>
@@ -276,7 +356,7 @@ export function AppShell({
 										disabled={!canGoForward}
 										onClick={() => navigate(1)}
 										aria-label={t("common.forward")}
-										className="size-7 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-30"
+										className="no-drag electrobun-webkit-app-region-no-drag size-7 text-muted-foreground hover:bg-hover hover:text-foreground disabled:opacity-30"
 									>
 										<ChevronRight className="size-4" />
 									</Button>
@@ -304,12 +384,12 @@ export function AppShell({
 					<div
 						ref={setRightTarget}
 						id="app-topbar-right"
-						className="no-drag electrobun-webkit-app-region-no-drag ml-auto flex shrink-0 items-center gap-1.5"
+						className="ml-auto flex shrink-0 items-center gap-1.5"
 					>
 						{showDefaultRight ? <TimeRangePicker /> : null}
 					</div>
 
-					<div className="no-drag electrobun-webkit-app-region-no-drag flex items-center gap-1 md:hidden">
+					<div className="flex items-center gap-1 md:hidden">
 						<CommandSearch variant="icon" tooltipSide="bottom" />
 						<RefreshButton status={status} tooltipSide="bottom" />
 						<LanguageToggle tooltipSide="bottom" />

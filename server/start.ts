@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { DesktopPopoverAction } from "@shared/types";
+import type { PageZoomAction } from "@shared/zoom";
 import { handleApi } from "./api";
 import { type DesktopUpdateBridge, store } from "./data/store";
 
@@ -19,6 +20,8 @@ export interface StartServerOptions {
 	openExternal?: (url: string) => void | Promise<void>;
 	updateController?: DesktopUpdateBridge;
 	toggleWindowMaximize?: () => void;
+	getPageZoom?: () => number;
+	setPageZoom?: (action: PageZoomAction, level?: number) => number;
 	onPopoverAction?: (action: DesktopPopoverAction) => void;
 }
 
@@ -125,9 +128,14 @@ export function startServer(options: StartServerOptions = {}) {
 		updateController: options.updateController,
 	});
 	const apiOptions =
-		options.toggleWindowMaximize || options.onPopoverAction
+		options.toggleWindowMaximize ||
+		options.getPageZoom ||
+		options.setPageZoom ||
+		options.onPopoverAction
 			? {
 					toggleWindowMaximize: options.toggleWindowMaximize,
+					getPageZoom: options.getPageZoom,
+					setPageZoom: options.setPageZoom,
 					onPopoverAction: options.onPopoverAction,
 				}
 			: undefined;

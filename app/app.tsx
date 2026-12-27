@@ -83,7 +83,9 @@ function MainApp() {
 	const navigate = useNavigate();
 	const navigationType = useNavigationType();
 	const range = useResolvedRange();
-	const shortcuts = useAppShortcuts();
+	const shortcuts = useAppShortcuts({
+		isDesktop: Boolean(status.data?.desktopPlatform),
+	});
 	const t = useT();
 	const { settings, loaded: settingsLoaded, update } = useSettings();
 	const { mode, setMode } = useTheme();

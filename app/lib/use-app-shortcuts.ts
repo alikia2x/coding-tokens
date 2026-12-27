@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { api } from "~/lib/api";
 import { useResolvedRange } from "~/lib/hooks";
 import { useRefreshData } from "~/lib/queries";
 import { useAppStore } from "~/lib/store";
@@ -155,10 +156,11 @@ function focusSearch(): boolean {
 	return true;
 }
 
-export function useAppShortcuts(): {
+export function useAppShortcuts(options?: { isDesktop?: boolean }): {
 	helpOpen: boolean;
 	setHelpOpen: (open: boolean) => void;
 } {
+	const isDesktop = Boolean(options?.isDesktop);
 	const navigate = useNavigate();
 	const location = useLocation();
 	const pathnameRef = useRef(location.pathname);
@@ -180,6 +182,38 @@ export function useAppShortcuts(): {
 		function onKeyDown(event: KeyboardEvent): void {
 			const meta = event.metaKey || event.ctrlKey;
 			const key = event.key.toLowerCase();
+			if (isDesktop && meta && !event.altKey) {
+				if (
+					event.key === "=" ||
+					event.key === "+" ||
+					event.code === "Equal" ||
+					event.code === "NumpadAdd"
+				) {
+					event.preventDefault();
+					void api.setWindowZoom("in").catch(() => {});
+					return;
+				}
+				if (
+					!event.shiftKey &&
+					(event.key === "-" ||
+						event.code === "Minus" ||
+						event.code === "NumpadSubtract")
+				) {
+					event.preventDefault();
+					void api.setWindowZoom("out").catch(() => {});
+					return;
+				}
+				if (
+					!event.shiftKey &&
+					(event.key === "0" ||
+						event.code === "Digit0" ||
+						event.code === "Numpad0")
+				) {
+					event.preventDefault();
+					void api.setWindowZoom("reset").catch(() => {});
+					return;
+				}
+			}
 			if (
 				(meta && !event.altKey && !event.shiftKey && event.key === "[") ||
 				(!meta &&
@@ -348,8 +382,31 @@ export function useAppShortcuts(): {
 			}
 		}
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [navigate, mutateRefresh]);
+		let wheelDelta = 0;
+		let lastWheelZoomAt = 0;
+		function onWheel(event: WheelEvent): void {
+			if (!isDesktop || !(event.metaKey || event.ctrlKey)) return;
+			if (event.defaultPrevented || event.deltaY === 0) return;
+			event.preventDefault();
+			const now = Date.now();
+			if (now - lastWheelZoomAt < 120) return;
+			wheelDelta += event.deltaY;
+			if (Math.abs(wheelDelta) < 20) return;
+			const direction = wheelDelta < 0 ? "in" : "out";
+			wheelDelta = 0;
+			lastWheelZoomAt = now;
+			void api.setWindowZoom(direction).catch(() => {});
+		}
+		if (isDesktop) {
+			window.addEventListener("wheel", onWheel, { passive: false });
+		}
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			if (isDesktop) {
+				window.removeEventListener("wheel", onWheel);
+			}
+		};
+	}, [navigate, mutateRefresh, isDesktop]);
 
 	return { helpOpen, setHelpOpen };
 }
