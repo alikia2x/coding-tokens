@@ -585,11 +585,11 @@ export const fr: Record<TranslationKey, string> = {
 	"settings.concurrencyWorkers": "{{formatted}} workers",
 	"settings.concurrencyWorkers_one": "{{formatted}} worker",
 	"settings.concurrencyWorkers_other": "{{formatted}} workers",
-	"settings.defaultSidebarOpen": "Ouvrir la barre latérale des sessions",
+	"settings.defaultSidebarOpen": "Afficher la liste des sessions",
 	"settings.defaultSidebarOpenHint":
 		"Affiche la liste des sessions à gauche à l’ouverture d’une session.",
-	"settings.displayDefaults": "Couches affichées par défaut",
-	"settings.exploreAndPricing": "Explorer et tarifs",
+	"settings.displayDefaults": "Affichage",
+	"settings.exploreAndPricing": "Exploration et tarifs",
 	"settings.heightCompact": "Compact",
 	"settings.heightStandard": "Standard",
 	"settings.heightTall": "Spacieux",
@@ -603,15 +603,14 @@ export const fr: Record<TranslationKey, string> = {
 		"Diffuse les nouveaux tours et appels d’outils des sessions actives.",
 	"settings.rawIoHint":
 		"Désactivé par défaut pour des transcriptions plus lisibles.",
-	"settings.subtitle":
-		"Disposition de l’espace, couches d’affichage, suivi en direct et tarifs.",
-	"settings.syncAndLive": "Suivi en direct et synchronisation",
-	"settings.syncConcurrency": "Parallélisme des workers",
+	"settings.subtitle": "Disposition, affichage, synchronisation et tarifs.",
+	"settings.syncAndLive": "Synchronisation",
+	"settings.syncConcurrency": "Parallélisme",
 	"settings.syncConcurrencyHint":
 		"Nombre maximal de workers d’analyse en arrière-plan.",
 	"settings.themeHint":
 		"Suit l’apparence système ou verrouille en clair ou sombre.",
-	"settings.workBlockHeight": "Hauteur de défilement des groupes",
+	"settings.workBlockHeight": "Hauteur des groupes",
 	"settings.workBlockHeightHint":
 		"Hauteur maximale d’un groupe d’étapes développé avant défilement.",
 	"settings.workspace": "Espace de travail",
@@ -660,7 +659,7 @@ export const fr: Record<TranslationKey, string> = {
 	"inspector.lines": "{{formatted}} lignes",
 	"settings.shortcuts": "Raccourcis",
 	"settings.shortcutsHint": "Navigation clavier et actions de l’espace",
-	"settings.search": "Rechercher dans les paramètres...",
+	"settings.search": "Rechercher...",
 	"settings.noResults": "Aucun paramètre correspondant",
 	"settings.sessionContentWidth": "Largeur de conversation",
 	"settings.sessionContentWidthHint":
@@ -911,7 +910,7 @@ export const fr: Record<TranslationKey, string> = {
 	"quotas.popover.refreshQuotas": "Actualiser les quotas",
 	"quotas.popover.refreshingQuotas": "Actualisation des quotas...",
 	"quotas.popover.refreshNow": "Actualiser maintenant",
-	"quotas.popover.menuBarSettings": "Réglages de la barre des menus...",
+	"quotas.popover.menuBarSettings": "Réglages de la barre...",
 	"quotas.popover.openWindow": "Ouvrir la fenêtre principale",
 	"quotas.popover.quit": "Quitter",
 	"quotas.popover.quitApp": "Quitter Coding Tokens",
@@ -1011,10 +1010,10 @@ export const fr: Record<TranslationKey, string> = {
 	"quotas.region.global": "Global",
 	"quotas.region.cn": "Chine (CN)",
 	"quotas.region.sgp": "Singapour",
-	"settings.tray.section": "Barre des menus et arrière-plan",
-	"settings.tray.sectionSystemTray": "Zone de notification et arrière-plan",
+	"settings.tray.section": "Barre des menus",
+	"settings.tray.sectionSystemTray": "Zone de notification",
 	"settings.tray.subtitle":
-		"Choisissez le mode d’affichage des quotas et leur fréquence d’actualisation.",
+		"Affichage dans la barre des menus, arrière-plan et fréquence d’actualisation.",
 	"settings.tray.preview": "Aperçu",
 	"settings.tray.mergeIcons": "Regrouper les icônes",
 	"settings.tray.mergeIconsHint":
@@ -1029,10 +1028,10 @@ export const fr: Record<TranslationKey, string> = {
 		"Choisissez les informations à afficher à côté de l’icône.",
 	"settings.tray.textModePercent": "Pourcentage (60%)",
 	"settings.tray.textModeResetTime": "Réinitialisation (23m)",
-	"settings.tray.textModeBoth": "Pourcentage et réinitialisation",
+	"settings.tray.textModeBoth": "Pourcentage et délai",
 	"settings.tray.textModePace": "Pourcentage et rythme",
 	"settings.tray.textModeIconOnly": "Icône seule",
-	"settings.tray.showWindowLabel": "Afficher les libellés des quotas",
+	"settings.tray.showWindowLabel": "Afficher les libellés",
 	"settings.tray.showWindowLabelHint":
 		"Si un outil a plusieurs quotas, ajoute un libellé comme 5h devant la valeur.",
 	"settings.tray.mergedSource": "Outil affiché",
@@ -1040,9 +1039,9 @@ export const fr: Record<TranslationKey, string> = {
 		"Choisissez l’outil dont le quota s’affiche lorsque les icônes sont regroupées.",
 	"settings.tray.mergedSourceCurrent": "Sélection actuelle",
 	"settings.tray.mergedSourceAuto": "Automatique",
-	"settings.tray.mergedSourceLowest": "Quota restant le plus faible",
+	"settings.tray.mergedSourceLowest": "Quota le plus bas",
 	"settings.tray.mergedSourcePrimary": "Outil préféré",
-	"settings.tray.providerWindows": "Outils de la barre des menus",
+	"settings.tray.providerWindows": "Outils affichés",
 	"settings.tray.providerWindowsHint":
 		"Choisissez les outils à afficher dans la barre des menus et le quota à afficher pour chacun.",
 	"settings.tray.windowAuto": "Automatique",
@@ -1055,7 +1054,7 @@ export const fr: Record<TranslationKey, string> = {
 	"settings.tray.showUsed": "Afficher la part utilisée",
 	"settings.tray.showUsedHint":
 		"Les barres et le pourcentage indiquent la part utilisée. Désactivez cette option pour voir la part restante.",
-	"settings.tray.resetTimeStyle": "Format de l'heure de réinitialisation",
+	"settings.tray.resetTimeStyle": "Format de réinitialisation",
 	"settings.tray.resetTimeStyleHint":
 		"Affiche la réinitialisation dans la barre des menus sous forme de compte à rebours ou d'heure locale.",
 	"settings.tray.resetTimeCountdown": "Compte à rebours",
@@ -1063,10 +1062,10 @@ export const fr: Record<TranslationKey, string> = {
 	"settings.tray.launchAtLogin": "Lancer à l’ouverture de session",
 	"settings.tray.launchAtLoginHint":
 		"Démarre automatiquement Coding Tokens en arrière-plan lorsque vous ouvrez votre session.",
-	"settings.tray.closeToTray": "Garder l’application en arrière-plan",
+	"settings.tray.closeToTray": "Rester actif en arrière-plan",
 	"settings.tray.closeToTrayHint":
 		"Après avoir fermé la fenêtre principale, vous pouvez la rouvrir depuis la barre des menus ou la zone de notification.",
-	"settings.tray.alwaysHideDockIcon": "Toujours masquer l’icône du Dock",
+	"settings.tray.alwaysHideDockIcon": "Masquer l’icône du Dock",
 	"settings.tray.alwaysHideDockIconHint":
 		"Par défaut, l’icône du Dock se masque automatiquement lorsque la fenêtre principale est fermée. Activez cette option pour la masquer même lorsque la fenêtre est ouverte.",
 	"settings.tray.quotaAutoRefresh": "Fréquence d’actualisation",

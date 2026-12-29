@@ -580,10 +580,10 @@ export const en = {
 	"settings.concurrencyWorkers": "{{formatted}} workers",
 	"settings.concurrencyWorkers_one": "{{formatted}} worker",
 	"settings.concurrencyWorkers_other": "{{formatted}} workers",
-	"settings.defaultSidebarOpen": "Open session list sidebar",
+	"settings.defaultSidebarOpen": "Show session list",
 	"settings.defaultSidebarOpenHint":
 		"Dock the session list on the left when opening a session.",
-	"settings.displayDefaults": "Display defaults",
+	"settings.displayDefaults": "Display",
 	"settings.exploreAndPricing": "Explore & pricing",
 	"settings.heightCompact": "Compact",
 	"settings.heightStandard": "Standard",
@@ -597,15 +597,14 @@ export const en = {
 	"settings.liveTrackingHint":
 		"Stream newly appended turns and tool steps for active sessions.",
 	"settings.rawIoHint": "Disabled by default for cleaner transcripts.",
-	"settings.subtitle":
-		"Workspace layout, display layers, live tracking, and pricing preferences.",
-	"settings.syncAndLive": "Live tracking & sync",
+	"settings.subtitle": "Workspace layout, display options, sync, and pricing.",
+	"settings.syncAndLive": "Sync",
 	"settings.syncConcurrency": "Worker concurrency",
 	"settings.syncConcurrencyHint":
 		"Maximum background parser workers used during indexing.",
 	"settings.themeHint":
 		"Match the desktop appearance or lock to light or dark.",
-	"settings.workBlockHeight": "Work group scroll height",
+	"settings.workBlockHeight": "Work block height",
 	"settings.workBlockHeightHint":
 		"Maximum height of an expanded reasoning and tool block before scrolling.",
 	"settings.workspace": "Workspace",
@@ -993,10 +992,10 @@ export const en = {
 	"quotas.region.global": "Global",
 	"quotas.region.cn": "China (CN)",
 	"quotas.region.sgp": "Singapore",
-	"settings.tray.section": "Menu bar & background activity",
-	"settings.tray.sectionSystemTray": "System tray & background activity",
+	"settings.tray.section": "Menu bar",
+	"settings.tray.sectionSystemTray": "System tray",
 	"settings.tray.subtitle":
-		"Choose how to display quotas and how often to refresh them.",
+		"Configure menu bar display, background behavior, and refresh interval.",
 	"settings.tray.preview": "Live preview",
 	"settings.tray.mergeIcons": "Use a single icon",
 	"settings.tray.mergeIconsHint":
@@ -1022,7 +1021,7 @@ export const en = {
 	"settings.tray.mergedSourceAuto": "Automatic",
 	"settings.tray.mergedSourceLowest": "Least quota left",
 	"settings.tray.mergedSourcePrimary": "Preferred tool",
-	"settings.tray.providerWindows": "Tools in the menu bar",
+	"settings.tray.providerWindows": "Menu bar tools",
 	"settings.tray.providerWindowsHint":
 		"Choose which tools to show and which quota to display for each.",
 	"settings.tray.windowAuto": "Automatic",
@@ -1043,7 +1042,7 @@ export const en = {
 	"settings.tray.launchAtLogin": "Launch at login",
 	"settings.tray.launchAtLoginHint":
 		"Start Coding Tokens automatically in the background when you sign in to your computer.",
-	"settings.tray.closeToTray": "Keep running in the background",
+	"settings.tray.closeToTray": "Keep running in background",
 	"settings.tray.closeToTrayHint":
 		"After you close the main window, you can reopen it from the menu bar or system tray.",
 	"settings.tray.alwaysHideDockIcon": "Always hide Dock icon",

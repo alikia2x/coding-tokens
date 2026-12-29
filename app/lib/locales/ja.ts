@@ -589,11 +589,11 @@ export const ja: Record<TranslationKey, string> = {
 	"settings.concurrencyWorkers": "{{formatted}} ワーカー",
 	"settings.concurrencyWorkers_one": "{{formatted}} ワーカー",
 	"settings.concurrencyWorkers_other": "{{formatted}} ワーカー",
-	"settings.defaultSidebarOpen": "セッション一覧サイドバーを開く",
+	"settings.defaultSidebarOpen": "セッション一覧を常に表示",
 	"settings.defaultSidebarOpenHint":
 		"セッション表示時に左側にセッション一覧を固定表示します。",
-	"settings.displayDefaults": "表示レイヤー初期設定",
-	"settings.exploreAndPricing": "探索と価格設定",
+	"settings.displayDefaults": "表示",
+	"settings.exploreAndPricing": "探索と価格",
 	"settings.heightCompact": "コンパクト",
 	"settings.heightStandard": "標準",
 	"settings.heightTall": "ゆったり",
@@ -606,15 +606,14 @@ export const ja: Record<TranslationKey, string> = {
 	"settings.liveTrackingHint":
 		"進行中セッションの新しいターンやツール実行をリアルタイムで反映します。",
 	"settings.rawIoHint": "画面をすっきり保つため初期状態ではオフです。",
-	"settings.subtitle":
-		"ワークスペース配置、表示レイヤー、ライブ追跡、価格設定の環境設定。",
-	"settings.syncAndLive": "ライブ追跡と同期",
+	"settings.subtitle": "ワークスペース構成、表示項目、同期、価格設定。",
+	"settings.syncAndLive": "同期",
 	"settings.syncConcurrency": "ワーカー並列数",
 	"settings.syncConcurrencyHint":
 		"インデックス作成時に使用するバックグラウンド解析ワーカーの最大数。",
 	"settings.themeHint":
 		"システム外観に合わせるかライトまたはダークに固定します。",
-	"settings.workBlockHeight": "作業ブロックのスクロール高さ",
+	"settings.workBlockHeight": "作業ブロック高さ",
 	"settings.workBlockHeightHint": "展開された思考とツールブロックの最大高さ。",
 	"settings.workspace": "ワークスペース",
 	"status.cancel": "同期をキャンセル",
@@ -1009,9 +1008,10 @@ export const ja: Record<TranslationKey, string> = {
 	"quotas.region.global": "グローバル",
 	"quotas.region.cn": "中国 (CN)",
 	"quotas.region.sgp": "シンガポール",
-	"settings.tray.section": "メニューバーとバックグラウンド動作",
-	"settings.tray.sectionSystemTray": "システムトレイとバックグラウンド動作",
-	"settings.tray.subtitle": "クォータの表示方法と更新頻度を設定します。",
+	"settings.tray.section": "メニューバー",
+	"settings.tray.sectionSystemTray": "システムトレイ",
+	"settings.tray.subtitle":
+		"メニューバー表示、バックグラウンド動作、更新頻度を設定します。",
 	"settings.tray.preview": "ライブプレビュー",
 	"settings.tray.mergeIcons": "アイコンをまとめる",
 	"settings.tray.mergeIconsHint":
@@ -1058,7 +1058,7 @@ export const ja: Record<TranslationKey, string> = {
 	"settings.tray.launchAtLogin": "ログイン時に自動起動",
 	"settings.tray.launchAtLoginHint":
 		"システムへのログイン時に Coding Tokens をバックグラウンドで自動起動します。",
-	"settings.tray.closeToTray": "ウインドウを閉じても実行を続ける",
+	"settings.tray.closeToTray": "閉じてもバックグラウンドで実行",
 	"settings.tray.closeToTrayHint":
 		"メインウインドウを閉じても、メニューバーやシステムトレイから開き直せます。",
 	"settings.tray.alwaysHideDockIcon": "Dockアイコンを常に隠す",

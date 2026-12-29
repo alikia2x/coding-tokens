@@ -442,7 +442,7 @@ export const ko: Record<TranslationKey, string> = {
 	"sessions.sort": "정렬",
 	"sessions.sortRecent": "최신순",
 	"sessions.sortTitle": "제목순",
-	"settings.appearance": "화면 스타일",
+	"settings.appearance": "모양",
 	"settings.autoRefresh": "자동 새로고침",
 	"settings.data": "데이터",
 	"settings.defaults": "기본값",
@@ -584,7 +584,7 @@ export const ko: Record<TranslationKey, string> = {
 	"settings.defaultSidebarOpen": "세션 목록 사이드바 열기",
 	"settings.defaultSidebarOpenHint":
 		"세션을 열 때 왼쪽에 세션 목록을 고정합니다.",
-	"settings.displayDefaults": "표시 레이어 기본값",
+	"settings.displayDefaults": "표시",
 	"settings.exploreAndPricing": "탐색 및 가격",
 	"settings.heightCompact": "간결하게",
 	"settings.heightStandard": "표준",
@@ -598,9 +598,8 @@ export const ko: Record<TranslationKey, string> = {
 	"settings.liveTrackingHint":
 		"진행 중인 세션에 추가되는 턴과 도구 단계를 실시간으로 스트리밍합니다.",
 	"settings.rawIoHint": "깔끔한 대화를 위해 기본적으로 꺼져 있습니다.",
-	"settings.subtitle":
-		"작업 공간 레이아웃, 표시 레이어, 실시간 추적 및 가격 기본 설정.",
-	"settings.syncAndLive": "실시간 추적 및 동기화",
+	"settings.subtitle": "작업 공간 레이아웃, 표시 항목, 동기화 및 가격 설정.",
+	"settings.syncAndLive": "동기화",
 	"settings.syncConcurrency": "워커 동시성",
 	"settings.syncConcurrencyHint":
 		"인덱싱 중 사용할 최대 백그라운드 파서 워커 수입니다.",
@@ -996,9 +995,10 @@ export const ko: Record<TranslationKey, string> = {
 	"quotas.region.global": "글로벌",
 	"quotas.region.cn": "중국 (CN)",
 	"quotas.region.sgp": "싱가포르",
-	"settings.tray.section": "메뉴 막대 및 백그라운드 실행",
-	"settings.tray.sectionSystemTray": "시스템 트레이 및 백그라운드 실행",
-	"settings.tray.subtitle": "할당량 표시 방식과 새로고침 주기를 설정합니다.",
+	"settings.tray.section": "메뉴 막대",
+	"settings.tray.sectionSystemTray": "시스템 트레이",
+	"settings.tray.subtitle":
+		"메뉴 막대 표시, 백그라운드 실행, 새로고침 주기를 설정합니다.",
 	"settings.tray.preview": "실시간 미리보기",
 	"settings.tray.mergeIcons": "아이콘 하나로 표시",
 	"settings.tray.mergeIconsHint":
@@ -1024,7 +1024,7 @@ export const ko: Record<TranslationKey, string> = {
 	"settings.tray.mergedSourceAuto": "자동",
 	"settings.tray.mergedSourceLowest": "잔여량이 가장 적은 도구",
 	"settings.tray.mergedSourcePrimary": "선호 도구",
-	"settings.tray.providerWindows": "메뉴 막대의 도구",
+	"settings.tray.providerWindows": "메뉴 막대 도구",
 	"settings.tray.providerWindowsHint":
 		"메뉴 막대에 표시할 도구와 각 도구에서 보여 줄 할당량을 선택합니다.",
 	"settings.tray.windowAuto": "자동",

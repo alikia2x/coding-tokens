@@ -454,7 +454,7 @@ export const de: Record<TranslationKey, string> = {
 	"settings.defaults": "Standardwerte",
 	"settings.exploreDefaults": "Erkunden-Standards",
 	"settings.includeInternalAria": "Interne Sitzungen einschließen",
-	"settings.includeReviewsSubagents": "Prüfungen und Subagenten einschließen",
+	"settings.includeReviewsSubagents": "Prüfungen & Subagenten einschließen",
 	"settings.language": "Sprache",
 	"settings.off": "Aus",
 	"settings.saving": "Speichert",
@@ -588,10 +588,10 @@ export const de: Record<TranslationKey, string> = {
 	"settings.concurrencyWorkers": "{{formatted}} Worker",
 	"settings.concurrencyWorkers_one": "{{formatted}} Worker",
 	"settings.concurrencyWorkers_other": "{{formatted}} Worker",
-	"settings.defaultSidebarOpen": "Sitzungsliste standardmäßig öffnen",
+	"settings.defaultSidebarOpen": "Sitzungsliste öffnen",
 	"settings.defaultSidebarOpenHint":
 		"Dockt die Sitzungsliste links an, wenn eine Sitzung geöffnet wird.",
-	"settings.displayDefaults": "Anzeigestandards",
+	"settings.displayDefaults": "Anzeige",
 	"settings.exploreAndPricing": "Erkunden & Preise",
 	"settings.heightCompact": "Kompakt",
 	"settings.heightStandard": "Standard",
@@ -607,14 +607,14 @@ export const de: Record<TranslationKey, string> = {
 	"settings.rawIoHint":
 		"Standardmäßig deaktiviert für übersichtlichere Verläufe.",
 	"settings.subtitle":
-		"Arbeitsbereich, Anzeigeebenen, Live-Verfolgung und Preiseinstellungen.",
-	"settings.syncAndLive": "Live-Verfolgung & Sync",
-	"settings.syncConcurrency": "Worker-Parallelität",
+		"Arbeitsbereich, Anzeigeoptionen, Synchronisierung und Preise.",
+	"settings.syncAndLive": "Synchronisierung",
+	"settings.syncConcurrency": "Parallelität",
 	"settings.syncConcurrencyHint":
 		"Maximale Anzahl paralleler Parser-Worker bei der Indexierung.",
 	"settings.themeHint":
 		"Systemdesign übernehmen oder hell bzw. dunkel festlegen.",
-	"settings.workBlockHeight": "Scrollhöhe der Arbeitsgruppen",
+	"settings.workBlockHeight": "Höhe der Arbeitsgruppen",
 	"settings.workBlockHeightHint":
 		"Maximale Höhe einer geöffneten Denk- und Werkzeuggruppe.",
 	"settings.workspace": "Arbeitsbereich",
@@ -662,7 +662,7 @@ export const de: Record<TranslationKey, string> = {
 	"inspector.lines": "{{formatted}} Zeilen",
 	"settings.shortcuts": "Kurzbefehle",
 	"settings.shortcutsHint": "Tastaturnavigation und Arbeitsbereichsaktionen",
-	"settings.search": "Einstellungen suchen...",
+	"settings.search": "Suchen...",
 	"settings.noResults": "Keine passenden Einstellungen",
 	"settings.sessionContentWidth": "Gesprächsbreite",
 	"settings.sessionContentWidthHint":
@@ -913,7 +913,7 @@ export const de: Record<TranslationKey, string> = {
 	"quotas.popover.refreshQuotas": "Kontingente aktualisieren",
 	"quotas.popover.refreshingQuotas": "Kontingente werden aktualisiert...",
 	"quotas.popover.refreshNow": "Jetzt aktualisieren",
-	"quotas.popover.menuBarSettings": "Einstellungen für die Menüleiste...",
+	"quotas.popover.menuBarSettings": "Menüleisten-Einstellungen...",
 	"quotas.popover.openWindow": "Hauptfenster öffnen",
 	"quotas.popover.quit": "Beenden",
 	"quotas.popover.quitApp": "Coding Tokens beenden",
@@ -1013,10 +1013,10 @@ export const de: Record<TranslationKey, string> = {
 	"quotas.region.global": "Global",
 	"quotas.region.cn": "China (CN)",
 	"quotas.region.sgp": "Singapur",
-	"settings.tray.section": "Menüleiste und Hintergrundbetrieb",
-	"settings.tray.sectionSystemTray": "Infobereich und Hintergrundbetrieb",
+	"settings.tray.section": "Menüleiste",
+	"settings.tray.sectionSystemTray": "Infobereich",
 	"settings.tray.subtitle":
-		"Legen Sie fest, wie Kontingente angezeigt und wie oft sie aktualisiert werden.",
+		"Menüleisten-Anzeige, Hintergrundbetrieb und Aktualisierungsintervall.",
 	"settings.tray.preview": "Live-Vorschau",
 	"settings.tray.mergeIcons": "Symbole gruppieren",
 	"settings.tray.mergeIconsHint":
@@ -1043,7 +1043,7 @@ export const de: Record<TranslationKey, string> = {
 	"settings.tray.mergedSourceAuto": "Automatisch",
 	"settings.tray.mergedSourceLowest": "Geringstes Restkontingent",
 	"settings.tray.mergedSourcePrimary": "Bevorzugtes Tool",
-	"settings.tray.providerWindows": "Tools in der Menüleiste",
+	"settings.tray.providerWindows": "Menüleisten-Tools",
 	"settings.tray.providerWindowsHint":
 		"Wählen Sie die Tools für die Menüleiste und das jeweils angezeigte Kontingent aus.",
 	"settings.tray.windowAuto": "Automatisch",

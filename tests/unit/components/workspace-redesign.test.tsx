@@ -767,12 +767,12 @@ describe("Workspace Redesign UI Suite", () => {
 		await sleep(60);
 
 		expect(container.textContent).toContain("Workspace");
-		expect(container.textContent).toContain("Display defaults");
-		expect(container.textContent).toContain("Live tracking & sync");
+		expect(container.textContent).toContain("Display");
+		expect(container.textContent).toContain("Sync");
 		expect(container.textContent).toContain("Explore & pricing");
 
 		const syncTab = Array.from(container.querySelectorAll("nav button")).find(
-			(button) => button.textContent?.includes("Live tracking & sync"),
+			(button) => button.textContent?.includes("Sync"),
 		);
 		expect(syncTab).toBeDefined();
 		click(syncTab);
@@ -796,7 +796,7 @@ describe("Workspace Redesign UI Suite", () => {
 		await sleep(30);
 
 		const sidebarSwitch = container.querySelector(
-			"button[aria-label='Open session list sidebar']",
+			"button[aria-label='Show session list']",
 		);
 		expect(sidebarSwitch).not.toBeNull();
 		click(sidebarSwitch);

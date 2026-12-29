@@ -585,11 +585,11 @@ export const es: Record<TranslationKey, string> = {
 	"settings.concurrencyWorkers": "{{formatted}} procesos",
 	"settings.concurrencyWorkers_one": "{{formatted}} proceso",
 	"settings.concurrencyWorkers_other": "{{formatted}} procesos",
-	"settings.defaultSidebarOpen": "Abrir barra lateral de sesiones",
+	"settings.defaultSidebarOpen": "Mostrar lista de sesiones",
 	"settings.defaultSidebarOpenHint":
 		"Acopla la lista de sesiones a la izquierda al abrir una sesión.",
-	"settings.displayDefaults": "Capas visibles por defecto",
-	"settings.exploreAndPricing": "Explorar y precios",
+	"settings.displayDefaults": "Visualización",
+	"settings.exploreAndPricing": "Exploración y precios",
 	"settings.heightCompact": "Compacto",
 	"settings.heightStandard": "Estándar",
 	"settings.heightTall": "Amplio",
@@ -603,15 +603,14 @@ export const es: Record<TranslationKey, string> = {
 		"Transmite nuevos turnos y herramientas en sesiones activas.",
 	"settings.rawIoHint":
 		"Desactivado por defecto para conversaciones más limpias.",
-	"settings.subtitle":
-		"Diseño del espacio de trabajo, capas de vista, seguimiento en vivo y precios.",
-	"settings.syncAndLive": "Seguimiento en vivo y sincronización",
-	"settings.syncConcurrency": "Concurrencia de análisis",
+	"settings.subtitle": "Diseño, visualización, sincronización y precios.",
+	"settings.syncAndLive": "Sincronización",
+	"settings.syncConcurrency": "Concurrencia",
 	"settings.syncConcurrencyHint":
 		"Número máximo de procesos en segundo plano durante la indexación.",
 	"settings.themeHint":
 		"Sigue la apariencia del sistema o fija claro u oscuro.",
-	"settings.workBlockHeight": "Altura de desplazamiento de trabajo",
+	"settings.workBlockHeight": "Altura de bloques",
 	"settings.workBlockHeightHint":
 		"Altura máxima de un grupo de razonamiento y herramientas expandido.",
 	"settings.workspace": "Espacio de trabajo",
@@ -909,7 +908,7 @@ export const es: Record<TranslationKey, string> = {
 	"quotas.popover.refreshQuotas": "Actualizar cuotas",
 	"quotas.popover.refreshingQuotas": "Actualizando cuotas...",
 	"quotas.popover.refreshNow": "Actualizar ahora",
-	"quotas.popover.menuBarSettings": "Ajustes de la barra de menús...",
+	"quotas.popover.menuBarSettings": "Ajustes de menú...",
 	"quotas.popover.openWindow": "Abrir ventana principal",
 	"quotas.popover.quit": "Salir",
 	"quotas.popover.quitApp": "Salir de Coding Tokens",
@@ -1009,10 +1008,10 @@ export const es: Record<TranslationKey, string> = {
 	"quotas.region.global": "Global",
 	"quotas.region.cn": "China (CN)",
 	"quotas.region.sgp": "Singapur",
-	"settings.tray.section": "Barra de menús y segundo plano",
-	"settings.tray.sectionSystemTray": "Bandeja del sistema y segundo plano",
+	"settings.tray.section": "Barra de menús",
+	"settings.tray.sectionSystemTray": "Bandeja del sistema",
 	"settings.tray.subtitle":
-		"Elige cómo se muestran las cuotas y con qué frecuencia se actualizan.",
+		"Configura la barra de menús, el segundo plano y la frecuencia de actualización.",
 	"settings.tray.preview": "Vista previa",
 	"settings.tray.mergeIcons": "Agrupar iconos",
 	"settings.tray.mergeIconsHint":
@@ -1029,7 +1028,7 @@ export const es: Record<TranslationKey, string> = {
 	"settings.tray.textModeBoth": "Porcentaje y reinicio",
 	"settings.tray.textModePace": "Porcentaje y ritmo de uso",
 	"settings.tray.textModeIconOnly": "Solo icono",
-	"settings.tray.showWindowLabel": "Mostrar etiquetas de cuota",
+	"settings.tray.showWindowLabel": "Mostrar etiquetas",
 	"settings.tray.showWindowLabelHint":
 		"Si la herramienta tiene varias cuotas, añade una etiqueta como 5h antes del valor.",
 	"settings.tray.mergedSource": "Herramienta visible",
@@ -1039,7 +1038,7 @@ export const es: Record<TranslationKey, string> = {
 	"settings.tray.mergedSourceAuto": "Automática",
 	"settings.tray.mergedSourceLowest": "Menor cuota restante",
 	"settings.tray.mergedSourcePrimary": "Herramienta preferida",
-	"settings.tray.providerWindows": "Herramientas en la barra de menús",
+	"settings.tray.providerWindows": "Herramientas visibles",
 	"settings.tray.providerWindowsHint":
 		"Elige qué herramientas mostrar en la barra de menús y qué cuota ver de cada una.",
 	"settings.tray.windowAuto": "Automático",
@@ -1060,7 +1059,7 @@ export const es: Record<TranslationKey, string> = {
 	"settings.tray.launchAtLogin": "Iniciar al iniciar sesión",
 	"settings.tray.launchAtLoginHint":
 		"Inicia Coding Tokens automáticamente en segundo plano al iniciar sesión en tu equipo.",
-	"settings.tray.closeToTray": "Mantener la aplicación en segundo plano",
+	"settings.tray.closeToTray": "Seguir en segundo plano",
 	"settings.tray.closeToTrayHint":
 		"Al cerrar la ventana principal, puedes volver a abrirla desde la barra de menús o la bandeja del sistema.",
 	"settings.tray.alwaysHideDockIcon": "Ocultar siempre el icono del Dock",
