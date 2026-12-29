@@ -15,6 +15,7 @@ import {
 	formatNumber,
 	formatSmartDate,
 	formatTokens,
+	sessionDisplayTotals,
 	totalTokens,
 } from "~/lib/format";
 import { useProgressiveLimit } from "~/lib/hooks";
@@ -55,6 +56,10 @@ const SessionRow = memo(function SessionRow({
 	const hasChildren = childrenSessions.length > 0;
 	const isChildrenExpanded =
 		hasChildren && (childrenOpen || defaultChildrenOpen);
+	const displayTotals = sessionDisplayTotals(
+		session,
+		nested || isChildrenExpanded,
+	);
 	const roleLabel = session.subagentRole || session.subagentType || null;
 	const localizedTitle = localizeLabel(t, session.title);
 	const displayTitle = nested
@@ -140,10 +145,10 @@ const SessionRow = memo(function SessionRow({
 					className="hidden shrink-0 items-center gap-5 text-right text-[12px] tabular sm:flex"
 				>
 					<div className="w-20 select-text text-foreground/85">
-						{formatTokens(totalTokens(session.totals))}
+						{formatTokens(totalTokens(displayTotals))}
 					</div>
 					<div className="w-16 select-text font-medium text-foreground">
-						{formatCost(session.totals.costUsd)}
+						{formatCost(displayTotals.costUsd)}
 					</div>
 				</Link>
 			</div>

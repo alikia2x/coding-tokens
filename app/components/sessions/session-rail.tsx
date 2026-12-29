@@ -24,6 +24,7 @@ import {
 	formatCost,
 	formatSmartDate,
 	formatTokens,
+	sessionDisplayTotals,
 	totalTokens,
 } from "~/lib/format";
 import { useT } from "~/lib/i18n";
@@ -49,10 +50,11 @@ const RailSessionItem = memo(function RailSessionItem({
 }) {
 	const t = useT();
 	const active = session.key === activeKey;
+	const displayTotals = sessionDisplayTotals(session, showRoleBadge);
 	const metric =
-		session.totals.costUsd > 0
-			? formatCost(session.totals.costUsd)
-			: formatTokens(totalTokens(session.totals));
+		displayTotals.costUsd > 0
+			? formatCost(displayTotals.costUsd)
+			: formatTokens(totalTokens(displayTotals));
 
 	return (
 		<div className="min-w-0">

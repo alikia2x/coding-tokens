@@ -212,6 +212,9 @@ export interface SessionSummary {
 	lastActivityAt: number | null;
 	durationMs: number | null;
 	totals: UsageTotals;
+	subagentTotals?: UsageTotals;
+	combinedTotals?: UsageTotals;
+	subagentCount?: number;
 	isSubagent: boolean;
 	isReview: boolean;
 	hasTranscript: boolean;

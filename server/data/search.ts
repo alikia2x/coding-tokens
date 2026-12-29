@@ -248,7 +248,10 @@ function sessionSearchable(
 		sessionId: session.sessionId,
 		isSubagent: session.isSubagent,
 		hasTranscript: session.hasTranscript,
-		costUsd: session.totals.costUsd,
+		costUsd:
+			session.isSubagent || session.isReview
+				? session.totals.costUsd
+				: (session.combinedTotals?.costUsd ?? session.totals.costUsd),
 		body,
 		lastActivityAt: session.lastActivityAt,
 	};
@@ -384,7 +387,10 @@ function toSearchSession(
 		cwd: session.cwd,
 		models: session.models,
 		lastActivityAt: session.lastActivityAt,
-		costUsd: session.totals.costUsd,
+		costUsd:
+			session.isSubagent || session.isReview
+				? session.totals.costUsd
+				: (session.combinedTotals?.costUsd ?? session.totals.costUsd),
 		score,
 		snippet,
 	};

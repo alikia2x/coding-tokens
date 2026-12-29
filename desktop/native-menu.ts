@@ -42,6 +42,38 @@ export interface NativeStatusBarHandle
 	wasLaunchedAtLogin(): boolean;
 }
 
+function formatNativeMenuRefreshedTime(
+	fetchedAt: number,
+	locale: string,
+	now: number,
+	justNowLabel: string,
+): string {
+	if (!Number.isFinite(fetchedAt)) return "";
+	const deltaMs = now - fetchedAt;
+	if (deltaMs >= 0 && deltaMs < 24 * 3_600_000) {
+		if (deltaMs < 60_000) {
+			return justNowLabel;
+		}
+		try {
+			const relative = new Intl.RelativeTimeFormat(locale, {
+				numeric: "auto",
+			});
+			const minutes = Math.floor(deltaMs / 60_000);
+			if (minutes < 60) {
+				return relative.format(-minutes, "minute");
+			}
+			const hours = Math.floor(minutes / 60);
+			return relative.format(-hours, "hour");
+		} catch {
+			// Fall back to local clock time when RelativeTimeFormat is unavailable.
+		}
+	}
+	return new Date(fetchedAt).toLocaleTimeString(locale, {
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
 export function nativeMenuModel(
 	payload: QuotaStatusPayload | null,
 	settings: AppSettings,
@@ -140,10 +172,12 @@ export function nativeMenuModel(
 					: state !== "healthy"
 						? t(getQuotaStateMeta(state).labelKey)
 						: t("quotas.lastRefreshed", {
-								time: new Date(s.fetchedAt).toLocaleTimeString(locale, {
-									hour: "2-digit",
-									minute: "2-digit",
-								}),
+								time: formatNativeMenuRefreshedTime(
+									s.fetchedAt,
+									locale,
+									now,
+									t("common.justNow"),
+								),
 							}),
 				rows,
 				details: [

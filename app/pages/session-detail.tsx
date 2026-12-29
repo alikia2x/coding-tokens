@@ -469,6 +469,22 @@ const SESSION_CONTENT_WIDTH_CLASSES: Record<SessionContentWidth, string> = {
 	wide: "max-w-[980px]",
 	full: "max-w-[1280px]",
 };
+const CONVERSATION_WIDTH_STORAGE_KEY = "coding-tokens:session-content-width-px";
+const MIN_CONVERSATION_WIDTH_PX = 320;
+
+function readStoredConversationWidth(): number | null {
+	try {
+		const raw = window.localStorage.getItem(CONVERSATION_WIDTH_STORAGE_KEY);
+		if (!raw) return null;
+		const parsed = Number(raw);
+		if (!Number.isFinite(parsed) || parsed < MIN_CONVERSATION_WIDTH_PX) {
+			return null;
+		}
+		return Math.round(parsed);
+	} catch {
+		return null;
+	}
+}
 
 export function SessionDetailPage() {
 	const { harness = "", sessionId = "" } = useParams();
@@ -477,6 +493,85 @@ export function SessionDetailPage() {
 	const { settings } = useSettings();
 	const t = useT();
 	const backToSessionsPath = sessionsPath(range);
+	const contentColumnRef = useRef<HTMLDivElement>(null);
+	const [customContentWidth, setCustomContentWidth] = useState<number | null>(
+		readStoredConversationWidth,
+	);
+	const [resizingContentSide, setResizingContentSide] = useState<
+		"left" | "right" | null
+	>(null);
+	const contentDragRef = useRef<{
+		side: "left" | "right";
+		startX: number;
+		startWidth: number;
+	} | null>(null);
+
+	useEffect(() => {
+		if (!resizingContentSide) return;
+		const prevCursor = document.body.style.cursor;
+		const prevUserSelect = document.body.style.userSelect;
+		document.body.style.cursor = "col-resize";
+		document.body.style.userSelect = "none";
+		const onMove = (event: PointerEvent) => {
+			const drag = contentDragRef.current;
+			if (!drag) return;
+			const sign = drag.side === "right" ? 1 : -1;
+			const nextWidth = Math.max(
+				MIN_CONVERSATION_WIDTH_PX,
+				Math.round(drag.startWidth + sign * (event.clientX - drag.startX) * 2),
+			);
+			setCustomContentWidth(nextWidth);
+			try {
+				window.localStorage.setItem(
+					CONVERSATION_WIDTH_STORAGE_KEY,
+					String(nextWidth),
+				);
+			} catch {
+				// ignore storage restrictions
+			}
+		};
+		const onEnd = () => {
+			contentDragRef.current = null;
+			setResizingContentSide(null);
+		};
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onEnd);
+		window.addEventListener("pointercancel", onEnd);
+		return () => {
+			document.body.style.cursor = prevCursor;
+			document.body.style.userSelect = prevUserSelect;
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onEnd);
+			window.removeEventListener("pointercancel", onEnd);
+		};
+	}, [resizingContentSide]);
+
+	const beginContentResize = useCallback(
+		(side: "left" | "right", event: React.PointerEvent<HTMLHRElement>) => {
+			if (event.button !== 0) return;
+			const el = contentColumnRef.current;
+			const startWidth = el
+				? el.getBoundingClientRect().width
+				: (customContentWidth ?? 780);
+			event.preventDefault();
+			contentDragRef.current = {
+				side,
+				startX: event.clientX,
+				startWidth,
+			};
+			setResizingContentSide(side);
+		},
+		[customContentWidth],
+	);
+
+	const resetContentWidth = useCallback(() => {
+		setCustomContentWidth(null);
+		try {
+			window.localStorage.removeItem(CONVERSATION_WIDTH_STORAGE_KEY);
+		} catch {
+			// ignore storage restrictions
+		}
+	}, []);
 
 	const detail = useSessionDetail(harness, sessionId);
 	useLiveSessionStream(
@@ -1318,14 +1413,49 @@ export function SessionDetailPage() {
 							overflow="y"
 						>
 							<div
+								ref={contentColumnRef}
+								style={
+									customContentWidth !== null
+										? { maxWidth: `${customContentWidth}px` }
+										: undefined
+								}
 								className={cn(
-									"mx-auto w-full px-4 pb-24 pt-5 sm:px-8 xl:px-11",
-									SESSION_CONTENT_WIDTH_CLASSES[
-										settings.sessionContentWidth ?? "standard"
-									],
+									"relative mx-auto w-full px-4 pb-24 pt-5 sm:px-8 xl:px-11",
+									customContentWidth === null &&
+										SESSION_CONTENT_WIDTH_CLASSES[
+											settings.sessionContentWidth ?? "standard"
+										],
 									!leftSidebarOpen && "max-lg:pt-14",
 								)}
 							>
+								<hr
+									aria-orientation="vertical"
+									aria-label={t("settings.sessionContentWidth")}
+									data-conversation-resize="left"
+									onPointerDown={(event) => beginContentResize("left", event)}
+									onDoubleClick={resetContentWidth}
+									className={cn(
+										"group absolute inset-y-0 -left-1.5 z-20 m-0 hidden h-full w-3 cursor-col-resize touch-none border-0 bg-transparent md:block",
+										"after:absolute after:inset-y-4 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:transition-colors",
+										resizingContentSide === "left"
+											? "after:bg-primary/60"
+											: "after:bg-transparent hover:after:bg-border/80",
+									)}
+								/>
+								<hr
+									aria-orientation="vertical"
+									aria-label={t("settings.sessionContentWidth")}
+									data-conversation-resize="right"
+									onPointerDown={(event) => beginContentResize("right", event)}
+									onDoubleClick={resetContentWidth}
+									className={cn(
+										"group absolute inset-y-0 -right-1.5 z-20 m-0 hidden h-full w-3 cursor-col-resize touch-none border-0 bg-transparent md:block",
+										"after:absolute after:inset-y-4 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:transition-colors",
+										resizingContentSide === "right"
+											? "after:bg-primary/60"
+											: "after:bg-transparent hover:after:bg-border/80",
+									)}
+								/>
 								{detail.isLoading && !data ? (
 									<div className="space-y-4">
 										<Skeleton className="ml-auto h-12 w-72 rounded-2xl" />

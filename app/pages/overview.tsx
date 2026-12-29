@@ -23,6 +23,7 @@ import {
 	formatPercent,
 	formatRelativeTime,
 	formatTokens,
+	sessionDisplayTotals,
 	totalTokens,
 } from "~/lib/format";
 import { useResolvedRange } from "~/lib/hooks";
@@ -397,7 +398,7 @@ export function OverviewPage() {
 								</div>
 								<div className="shrink-0 text-right">
 									<div className="select-text whitespace-nowrap text-[12px] font-medium tabular">
-										{formatCost(session.totals.costUsd)}
+										{formatCost(sessionDisplayTotals(session).costUsd)}
 									</div>
 									<div className="select-text whitespace-nowrap text-[10.5px] text-muted-foreground">
 										{formatRelativeTime(session.lastActivityAt)}

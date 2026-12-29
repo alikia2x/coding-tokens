@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Added hidden left and right drag handles along the conversation column edges in session detail so reading width can be resized symmetrically without an upper limit (keeping a 320px defensive minimum), persisted in `localStorage`, and double-clicked to reset to the preset.
+
+### Changed
+
+- Updated macOS native menu bar quota refresh timestamps (`desktop/native-menu.ts`) to use locale-aware relative time (`just now`, `3 minutes ago`, hours ago) within 24 hours, matching the WebView tray popover.
+- Defaulted session cost and token displays across Overview recent sessions, Sessions list rows (when children are collapsed or hidden), the session detail rail, and search results to include descendant subagent and review usage via new `subagentTotals`, `combinedTotals`, and `subagentCount` fields on `SessionSummary`, while keeping raw parent `totals` unchanged to prevent double-counting in group subtotals and expanded trees.
+
 ## [0.10.7] - 2026-12-29
 
 ### Changed

@@ -81,8 +81,11 @@ import {
 } from "./sync-coordinator";
 import {
 	appendAll,
+	emptyTotals,
+	mergeTotals,
 	projectName,
 	recordMatches,
+	roundTotals,
 	sessionKey,
 	summarizeRecords,
 	summarizeSessionRecords,
@@ -1868,6 +1871,53 @@ export class DataStore {
 				(right.lastActivityAt ?? right.startedAt ?? 0) -
 				(left.lastActivityAt ?? left.startedAt ?? 0),
 		);
+		const childrenByParentKey = new Map<string, SessionSummary[]>();
+		for (const summary of summaries) {
+			if (!summary.parentSessionId) continue;
+			const parentKey = sessionKey({
+				harness: summary.harness,
+				sessionId: summary.parentSessionId,
+			});
+			const list = childrenByParentKey.get(parentKey) ?? [];
+			list.push(summary);
+			childrenByParentKey.set(parentKey, list);
+		}
+		if (childrenByParentKey.size > 0) {
+			for (const summary of summaries) {
+				const direct = childrenByParentKey.get(summary.key);
+				if (!direct || direct.length === 0) continue;
+				const visited = new Set<string>([summary.key]);
+				const stack = [...direct];
+				const sub = emptyTotals();
+				let count = 0;
+				while (stack.length > 0) {
+					const child = stack.pop();
+					if (!child || visited.has(child.key)) continue;
+					visited.add(child.key);
+					if (child.isSubagent || child.isReview) {
+						mergeTotals(sub, child.totals);
+						count += 1;
+					}
+					const nested = childrenByParentKey.get(child.key);
+					if (nested) {
+						for (const grandChild of nested) {
+							if (!visited.has(grandChild.key)) {
+								stack.push(grandChild);
+							}
+						}
+					}
+				}
+				if (count > 0) {
+					const subagentTotals = roundTotals(sub);
+					const combined = emptyTotals();
+					mergeTotals(combined, summary.totals);
+					mergeTotals(combined, subagentTotals);
+					summary.subagentTotals = subagentTotals;
+					summary.combinedTotals = roundTotals(combined);
+					summary.subagentCount = count;
+				}
+			}
+		}
 		return summaries;
 	}
 

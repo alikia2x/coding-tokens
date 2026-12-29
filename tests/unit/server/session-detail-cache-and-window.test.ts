@@ -485,4 +485,112 @@ describe("Desktop window toggle-maximize route and session-detail LRU cache", ()
 		expect(warm).toBe(cold);
 		expect(warmMs).toBeLessThan(10);
 	});
+
+	test("sessionSummaries computes recursive subagentTotals and combinedTotals without mutating parent totals", () => {
+		const internals = store as unknown as {
+			catalog: Map<string, Record<string, unknown>>;
+			recordsBySession: Map<string, Array<Record<string, unknown>>>;
+		};
+		const parentKey = "codex:parent-agg-1";
+		const childKey = "codex:child-agg-1";
+		const grandChildKey = "codex:grandchild-agg-1";
+		const addedKeys = [parentKey, childKey, grandChildKey];
+		try {
+			internals.catalog.set(parentKey, {
+				key: parentKey,
+				harness: "codex",
+				sessionId: "parent-agg-1",
+				title: "Parent session",
+				cwd: "/repo",
+				projectName: "repo",
+				parentSessionId: "grandchild-agg-1", // intentional cycle to test guard
+				isSubagent: false,
+				isReview: false,
+				hasTranscript: false,
+				startedAt: 1000,
+				lastActivityAt: 3000,
+				models: ["gpt-5"],
+			});
+			internals.catalog.set(childKey, {
+				key: childKey,
+				harness: "codex",
+				sessionId: "child-agg-1",
+				title: "Child subagent",
+				cwd: "/repo",
+				projectName: "repo",
+				parentSessionId: "parent-agg-1",
+				isSubagent: true,
+				isReview: false,
+				hasTranscript: false,
+				startedAt: 1500,
+				lastActivityAt: 2500,
+				models: ["gpt-5"],
+			});
+			internals.catalog.set(grandChildKey, {
+				key: grandChildKey,
+				harness: "codex",
+				sessionId: "grandchild-agg-1",
+				title: "Grandchild subagent",
+				cwd: "/repo",
+				projectName: "repo",
+				parentSessionId: "child-agg-1",
+				isSubagent: true,
+				isReview: false,
+				hasTranscript: false,
+				startedAt: 2000,
+				lastActivityAt: 2200,
+				models: ["gpt-5"],
+			});
+			const makeRec = (
+				messageId: string,
+				sessionId: string,
+				timestamp: number,
+				inputTokens: number,
+				outputTokens: number,
+				costUsd: number,
+				isSubagent: boolean,
+			) => ({
+				messageId,
+				harness: "codex",
+				sessionId,
+				timestamp,
+				model: "gpt-5",
+				cwd: "/repo",
+				inputTokens,
+				outputTokens,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				reasoningTokens: 0,
+				costUsd,
+				costSource: "pricing",
+				isSubagent,
+				isReview: false,
+			});
+			internals.recordsBySession.set(parentKey, [
+				makeRec("r-p", "parent-agg-1", 1000, 100, 50, 1.0, false),
+			]);
+			internals.recordsBySession.set(childKey, [
+				makeRec("r-c", "child-agg-1", 1500, 200, 100, 2.5, true),
+			]);
+			internals.recordsBySession.set(grandChildKey, [
+				makeRec("r-g", "grandchild-agg-1", 2000, 300, 150, 0.75, true),
+			]);
+
+			const summaries = store.sessionSummaries({ from: null, until: null });
+			const parent = summaries.find(
+				(item) => item.sessionId === "parent-agg-1",
+			);
+			expect(parent).toBeDefined();
+			expect(parent?.totals.costUsd).toBe(1);
+			expect(parent?.subagentCount).toBe(2);
+			expect(parent?.subagentTotals?.costUsd).toBe(3.25);
+			expect(parent?.combinedTotals?.costUsd).toBe(4.25);
+			expect(parent?.combinedTotals?.inputTokens).toBe(600);
+		} finally {
+			for (const key of addedKeys) {
+				internals.catalog.delete(key);
+				internals.recordsBySession.delete(key);
+			}
+		}
+	});
 });

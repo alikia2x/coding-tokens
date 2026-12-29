@@ -11,6 +11,7 @@ import {
 	type QuotaWindow,
 } from "@shared/types";
 import type { MenuItemConfig } from "electrobun/main";
+import { nativeMenuModel } from "../../../desktop/native-menu";
 import {
 	buildProviderTrayMenu,
 	buildTrayMenu,
@@ -370,5 +371,48 @@ describe("Tray extreme input & copy integrity probes", () => {
 		}
 
 		expect(violations).toEqual([]);
+	});
+
+	test("nativeMenuModel formats recent refreshed timestamps as relative time", () => {
+		const now = 1_750_000_000_000;
+		const justNowModel = nativeMenuModel(
+			makePayload([makeSnapshot({ fetchedAt: now - 15_000 })]),
+			makeSettings({ locale: "en" }),
+			true,
+			now,
+		);
+		expect(justNowModel.providers[0]?.status).toBe("Updated just now");
+
+		const threeMinEn = nativeMenuModel(
+			makePayload([makeSnapshot({ fetchedAt: now - 3 * 60_000 })]),
+			makeSettings({ locale: "en" }),
+			true,
+			now,
+		);
+		expect(threeMinEn.providers[0]?.status).toBe("Updated 3 minutes ago");
+
+		const threeMinZh = nativeMenuModel(
+			makePayload([makeSnapshot({ fetchedAt: now - 3 * 60_000 })]),
+			makeSettings({ locale: "zh-CN" }),
+			true,
+			now,
+		);
+		expect(threeMinZh.providers[0]?.status).toBe("更新于 3分钟前");
+
+		const twoHoursEn = nativeMenuModel(
+			makePayload([makeSnapshot({ fetchedAt: now - 2 * 3_600_000 })]),
+			makeSettings({ locale: "en" }),
+			true,
+			now,
+		);
+		expect(twoHoursEn.providers[0]?.status).toBe("Updated 2 hours ago");
+
+		const olderModel = nativeMenuModel(
+			makePayload([makeSnapshot({ fetchedAt: now - 30 * 3_600_000 })]),
+			makeSettings({ locale: "en" }),
+			true,
+			now,
+		);
+		expect(olderModel.providers[0]?.status).toMatch(/^Updated \d{1,2}:\d{2}/);
 	});
 });

@@ -1,3 +1,4 @@
+import type { SessionSummary, UsageTotals } from "@shared/types";
 import { dateLocaleFor, formatRangeDates } from "./date-locale";
 
 export interface RangeTextFormatter {
@@ -242,4 +243,23 @@ export function truncate(value: string, length: number): string {
 		.slice(0, length - 1)
 		.join("")
 		.trimEnd()}…`;
+}
+
+export function sessionDisplayTotals(
+	session: Pick<
+		SessionSummary,
+		"totals" | "combinedTotals" | "subagentCount" | "isSubagent" | "isReview"
+	>,
+	useOwnOnly = false,
+): UsageTotals {
+	if (
+		useOwnOnly ||
+		session.isSubagent ||
+		session.isReview ||
+		!session.combinedTotals ||
+		!(session.subagentCount && session.subagentCount > 0)
+	) {
+		return session.totals;
+	}
+	return session.combinedTotals;
 }
