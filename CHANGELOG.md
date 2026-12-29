@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.7] - 2026-12-29
+
 ### Changed
 
 - Shortened and tightened Settings sidebar navigation titles, search placeholders, and awkward literal translations (such as display layers, resident/background suffixes, and overly verbose menu bar labels) across all eight locales (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`) so sidebar items fit cleanly without truncation.
