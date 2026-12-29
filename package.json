@@ -1,6 +1,6 @@
 {
 	"name": "coding-tokens",
-	"version": "0.10.7",
+	"version": "0.10.8",
 	"private": true,
 	"type": "module",
 	"description": "Local token usage reports for coding harnesses",

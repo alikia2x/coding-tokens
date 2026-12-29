@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.8] - 2026-12-29
+
 ### Added
 
 - Added hidden left and right drag handles along the conversation column edges in session detail so reading width can be resized symmetrically without an upper limit (keeping a 320px defensive minimum), persisted in `localStorage`, and double-clicked to reset to the preset.
