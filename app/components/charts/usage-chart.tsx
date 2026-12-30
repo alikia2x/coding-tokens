@@ -4,6 +4,7 @@ import { useId, useMemo } from "react";
 import {
 	Bar,
 	BarChart,
+	BarStack,
 	CartesianGrid,
 	ResponsiveContainer,
 	Tooltip,
@@ -36,6 +37,7 @@ import { useT } from "~/lib/i18n";
 export type UsageMetric = "tokens" | "cost";
 
 const CHART_MARGIN = { top: 8, right: 12, left: 0, bottom: 2 };
+const BAR_TOP_RADIUS: [number, number, number, number] = [4, 4, 0, 0];
 const TOOLTIP_CURSOR = {
 	fill: "var(--active-surface)",
 	fillOpacity: 0.45,
@@ -346,22 +348,25 @@ export function UsageChart({
 								isAnimationActive={false}
 							/>
 							{metric === "tokens" ? (
-								tokenSeries.map((series, index) => (
-									<Bar
-										key={series.key}
-										dataKey={series.key}
-										stackId="tokens"
-										fill={`url(#${gradientPrefix}-${series.key})`}
-										radius={index === tokenSeries.length - 1 ? [4, 4, 0, 0] : 0}
-										isAnimationActive={false}
-										maxBarSize={28}
-									/>
-								))
+								<BarStack
+									stackId={`tokens-${gradientPrefix}`}
+									radius={BAR_TOP_RADIUS}
+								>
+									{tokenSeries.map((series) => (
+										<Bar
+											key={series.key}
+											dataKey={series.key}
+											fill={`url(#${gradientPrefix}-${series.key})`}
+											isAnimationActive={false}
+											maxBarSize={28}
+										/>
+									))}
+								</BarStack>
 							) : (
 								<Bar
 									dataKey="costUsd"
 									fill={`url(#${gradientPrefix}-costUsd)`}
-									radius={[4, 4, 0, 0]}
+									radius={BAR_TOP_RADIUS}
 									isAnimationActive={false}
 									maxBarSize={28}
 								/>

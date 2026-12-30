@@ -25,6 +25,7 @@ import {
 	type AreaRevealShapeProps,
 	Bar,
 	BarChart,
+	BarStack,
 	CartesianGrid,
 	Line,
 	LineChart,
@@ -86,6 +87,8 @@ type Dimension = "harness" | "project" | "model";
 type Mode = "time" | "dimension";
 type Bucket = "hour" | "day" | "week" | "month";
 type Chart = "bar" | "line" | "area";
+
+const STACKED_BAR_TOP_RADIUS: [number, number, number, number] = [4, 4, 0, 0];
 
 function isExploreBucket(value: string | null): value is Bucket {
 	return (
@@ -505,6 +508,7 @@ export function ExplorePage() {
 	);
 
 	const seriesKeys = useMemo(() => series.map((item) => item.key), [series]);
+	const barStackKey = useMemo(() => seriesKeys.join("\0"), [seriesKeys]);
 
 	const tableRows =
 		mode === "dimension"
@@ -1163,18 +1167,22 @@ export function ExplorePage() {
 										isAnimationActive={false}
 										cursor={{ fill: "var(--hover)", fillOpacity: 0.65 }}
 									/>
-									{series.map((item, index) => (
-										<Bar
-											key={item.key}
-											stackId="series"
-											dataKey={item.key}
-											name={item.label}
-											fill={item.color ?? categoricalColors[0]}
-											radius={index === series.length - 1 ? [4, 4, 0, 0] : 0}
-											maxBarSize={32}
-											isAnimationActive={false}
-										/>
-									))}
+									<BarStack
+										key={barStackKey}
+										stackId={`series-${areaClipPrefix}`}
+										radius={STACKED_BAR_TOP_RADIUS}
+									>
+										{series.map((item) => (
+											<Bar
+												key={item.key}
+												dataKey={item.key}
+												name={item.label}
+												fill={item.color ?? categoricalColors[0]}
+												maxBarSize={32}
+												isAnimationActive={false}
+											/>
+										))}
+									</BarStack>
 								</BarChart>
 							)}
 						</ResponsiveContainer>
