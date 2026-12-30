@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.9] - 2026-12-30
+
 ### Fixed
 
 - Fixed inconsistent rounded and square top corners and drifted stack ordering in stacked bar charts (`UsageChart` and `ExplorePage`) by wrapping stacked `<Bar>` series in Recharts `BarStack` with a shared `[4, 4, 0, 0]` clip radius and remounting `ExplorePage` bar stacks whenever series order changes.
