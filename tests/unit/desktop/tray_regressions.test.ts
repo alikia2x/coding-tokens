@@ -415,4 +415,24 @@ describe("Tray extreme input & copy integrity probes", () => {
 		);
 		expect(olderModel.providers[0]?.status).toMatch(/^Updated \d{1,2}:\d{2}/);
 	});
+
+	test("nativeMenuModel exposes refreshingLabel and keeps Refresh at action index 1", () => {
+		const enModel = nativeMenuModel(
+			makePayload([makeSnapshot()]),
+			makeSettings({ locale: "en" }),
+			true,
+		);
+		expect(enModel.refreshingLabel).toBe("Refreshing…");
+		expect(enModel.actions[1]?.key).toBe("r");
+		expect(enModel.actions[1]?.disabled).toBe(false);
+
+		const zhModel = nativeMenuModel(
+			{ ...makePayload([makeSnapshot()]), refreshing: true },
+			makeSettings({ locale: "zh-CN" }),
+			true,
+		);
+		expect(zhModel.refreshingLabel).toBe("正在刷新…");
+		expect(zhModel.actions[1]?.label).toBe("正在刷新…");
+		expect(zhModel.actions[1]?.disabled).toBe(true);
+	});
 });

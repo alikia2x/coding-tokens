@@ -206,6 +206,7 @@ export function nativeMenuModel(
 		providers,
 		overview: t("quotas.popover.overview"),
 		empty: t("quotas.popover.empty"),
+		refreshingLabel: t("quotas.popover.refreshing"),
 		actions: [
 			{ label: t("quotas.popover.openQuotas"), key: "" },
 			{

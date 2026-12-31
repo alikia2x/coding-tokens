@@ -574,7 +574,7 @@ unsubscribeEvents = store.subscribeEvents((event) => {
 		trayController.update({ payload: event.data });
 	} else if (event.event === "settings:updated") {
 		trayController.update({ settings: event.data });
-		syncDockIconVisibility(event.data, { activateWindow: mainWindowVisible });
+		syncDockIconVisibility(event.data, { activateWindow: false });
 		if (
 			typeof event.data.pageZoom === "number" &&
 			Math.abs(clampPageZoom(event.data.pageZoom) - currentPageZoom) > 0.001

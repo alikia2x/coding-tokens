@@ -42,6 +42,7 @@ private struct Model: Decodable {
     }
     let providers: [Provider]
     let overview, empty, icons: String
+    let refreshingLabel: String?
     let selected: String?
     let items, choices: [Readout]
     let actions: [Command]
@@ -410,12 +411,24 @@ private final class MenuHostingView<Content: View>: NSHostingView<Content> {
         frame = NSRect(origin: .zero, size: NSSize(width: width, height: height))
     }
 
+    func updateContent(makeRootView: @escaping (CGFloat) -> Content) {
+        self.updatedRootViewBuilder = makeRootView
+        cachedHeight = nil
+        rootView = makeRootView(fixedWidth)
+        let height = computeHeight()
+        cachedHeight = height
+        frame = NSRect(origin: .zero, size: NSSize(width: fixedWidth, height: height))
+        invalidateIntrinsicContentSize()
+    }
+
+    private var updatedRootViewBuilder: ((CGFloat) -> Content)?
+
     func updateWidth(_ newWidth: CGFloat) {
         let targetWidth = ceil(newWidth)
         guard targetWidth > fixedWidth + 0.5 else { return }
         fixedWidth = targetWidth
         cachedHeight = nil
-        rootView = makeRootView(targetWidth)
+        rootView = (updatedRootViewBuilder ?? makeRootView)(targetWidth)
         let height = computeHeight()
         cachedHeight = height
         frame = NSRect(origin: .zero, size: NSSize(width: targetWidth, height: height))
@@ -752,9 +765,20 @@ private final class ProviderSwitcherView: NSView {
         updateButtonStyles()
     }
 
+    private func locationInView(for event: NSEvent) -> NSPoint {
+        guard let eventWindow = event.window,
+              let viewWindow = self.window,
+              eventWindow !== viewWindow
+        else {
+            return convert(event.locationInWindow, from: nil)
+        }
+        let screenPoint = eventWindow.convertPoint(toScreen: event.locationInWindow)
+        return convert(viewWindow.convertPoint(fromScreen: screenPoint), from: nil)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard event.type == .leftMouseDown else { return }
-        let location = convert(event.locationInWindow, from: nil)
+        let location = locationInView(for: event)
         pressedTag = button(at: location)?.tag
     }
 
@@ -762,7 +786,7 @@ private final class ProviderSwitcherView: NSView {
         guard event.type == .leftMouseUp else { return }
         defer { pressedTag = nil }
         guard let pressedTag else { return }
-        let location = convert(event.locationInWindow, from: nil)
+        let location = locationInView(for: event)
         guard let releasedTag = button(at: location)?.tag, releasedTag == pressedTag else { return }
         guard selectedTag != pressedTag else { return }
         selectedTag = pressedTag
@@ -829,21 +853,275 @@ private final class ProviderSwitcherView: NSView {
 
 // MARK: - QuotaMenu Controller
 
+// MARK: - Persistent Refresh Row & Menu Subclass
+
+private final class PersistentRefreshMenuView: NSView {
+    private let onTrigger: () -> Void
+    private let titleField: NSTextField
+    private let shortcutField: NSTextField?
+    private let highlightView = NSVisualEffectView()
+    private var trackingArea: NSTrackingArea?
+    private var preferredWidth: CGFloat
+    private let rowHeight: CGFloat = 24
+    private var isEnabled: Bool
+    private var isHovered = false
+    private var isPressed = false
+
+    override var allowsVibrancy: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: preferredWidth, height: rowHeight)
+    }
+
+    static func minimumWidth(title: String, shortcut: String) -> CGFloat {
+        let titleFont = NSFont.menuFont(ofSize: 0)
+        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
+        let shortcutWidth = shortcut.isEmpty
+            ? 0
+            : ceil((shortcut as NSString).size(withAttributes: [.font: titleFont]).width) + 24
+        return max(CardLayout.baseWidth, 28 + titleWidth + shortcutWidth)
+    }
+
+    init(
+        title: String,
+        shortcut: String,
+        enabled: Bool,
+        width: CGFloat,
+        onTrigger: @escaping () -> Void
+    ) {
+        self.onTrigger = onTrigger
+        self.isEnabled = enabled
+        self.preferredWidth = width
+        self.titleField = NSTextField(labelWithString: title)
+        self.shortcutField = shortcut.isEmpty ? nil : NSTextField(labelWithString: shortcut)
+        super.init(frame: NSRect(origin: .zero, size: NSSize(width: width, height: rowHeight)))
+        autoresizingMask = [.width]
+
+        highlightView.material = .selection
+        highlightView.blendingMode = .withinWindow
+        highlightView.state = .active
+        highlightView.isEmphasized = true
+        highlightView.isHidden = true
+        highlightView.wantsLayer = true
+        highlightView.layer?.cornerRadius = 5
+        highlightView.layer?.masksToBounds = true
+        addSubview(highlightView)
+
+        let font = NSFont.menuFont(ofSize: 0)
+        titleField.font = font
+        titleField.lineBreakMode = .byTruncatingTail
+        titleField.maximumNumberOfLines = 1
+        titleField.backgroundColor = .clear
+        addSubview(titleField)
+
+        if let shortcutField {
+            shortcutField.font = font
+            shortcutField.alignment = .right
+            shortcutField.maximumNumberOfLines = 1
+            shortcutField.backgroundColor = .clear
+            addSubview(shortcutField)
+        }
+
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+        layoutContent()
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+
+    func update(title: String, enabled: Bool) {
+        titleField.stringValue = title
+        setAccessibilityLabel(title)
+        isEnabled = enabled
+        if !enabled {
+            isHovered = false
+            isPressed = false
+        }
+        layoutContent()
+        updateAppearance()
+    }
+
+    func updateWidth(_ newWidth: CGFloat) {
+        let targetWidth = ceil(newWidth)
+        guard targetWidth > preferredWidth + 0.5 else { return }
+        preferredWidth = targetWidth
+        frame.size = NSSize(width: targetWidth, height: rowHeight)
+        layoutContent()
+        invalidateIntrinsicContentSize()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutContent()
+    }
+
+    private func layoutContent() {
+        let width = bounds.width > 0 ? bounds.width : preferredWidth
+        highlightView.frame = NSRect(x: 5, y: 1, width: max(0, width - 10), height: max(0, rowHeight - 2))
+
+        let leadingX: CGFloat = 14
+        let trailingX: CGFloat = width - 14
+        var titleMaxX = trailingX
+        if let shortcutField {
+            let shortcutSize = shortcutField.intrinsicContentSize
+            shortcutField.frame = NSRect(
+                x: trailingX - shortcutSize.width,
+                y: floor((rowHeight - shortcutSize.height) / 2),
+                width: shortcutSize.width,
+                height: shortcutSize.height
+            )
+            titleMaxX = shortcutField.frame.minX - 12
+        }
+        let titleSize = titleField.intrinsicContentSize
+        titleField.frame = NSRect(
+            x: leadingX,
+            y: floor((rowHeight - titleSize.height) / 2),
+            width: max(0, titleMaxX - leadingX),
+            height: titleSize.height
+        )
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            window.acceptsMouseMovedEvents = true
+        } else if isHovered || isPressed {
+            isHovered = false
+            isPressed = false
+            updateAppearance()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit != nil, hit !== self {
+            return self
+        }
+        return hit
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        onTrigger()
+        return true
+    }
+
+    private func locationInView(for event: NSEvent) -> NSPoint {
+        guard let eventWindow = event.window,
+              let viewWindow = self.window,
+              eventWindow !== viewWindow
+        else {
+            return convert(event.locationInWindow, from: nil)
+        }
+        let screenPoint = eventWindow.convertPoint(toScreen: event.locationInWindow)
+        return convert(viewWindow.convertPoint(fromScreen: screenPoint), from: nil)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let inside = isEnabled && bounds.contains(locationInView(for: event))
+        guard inside != isHovered else { return }
+        isHovered = inside
+        updateAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard isHovered else { return }
+        isHovered = false
+        updateAppearance()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.type == .leftMouseDown, isEnabled else { return }
+        isPressed = bounds.contains(locationInView(for: event))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard event.type == .leftMouseUp else { return }
+        let wasPressed = isPressed
+        isPressed = false
+        guard wasPressed, isEnabled else { return }
+        guard bounds.contains(locationInView(for: event)) else { return }
+        onTrigger()
+    }
+
+    private func updateAppearance() {
+        highlightView.isHidden = !(isEnabled && isHovered)
+        if !isEnabled {
+            titleField.textColor = .disabledControlTextColor
+            shortcutField?.textColor = .disabledControlTextColor
+        } else if isHovered {
+            titleField.textColor = .selectedMenuItemTextColor
+            shortcutField?.textColor = .selectedMenuItemTextColor
+        } else {
+            titleField.textColor = .labelColor
+            shortcutField?.textColor = .tertiaryLabelColor
+        }
+    }
+}
+
+private final class QuotaNSMenu: NSMenu {
+    var onRefreshShortcut: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown {
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "r" {
+                onRefreshShortcut?()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+// MARK: - QuotaMenu Controller
+
 private final class QuotaMenu: NSObject {
-    let menu = NSMenu()
-    let model: Model
+    let menu = QuotaNSMenu()
+    var model: Model
     var selected = 0
     weak var slot: StatusSlot?
     var switcher: ProviderSwitcherView?
+    var refreshView: PersistentRefreshMenuView?
     var cardViews = [MenuHostingView<ProviderCardView>]()
     var resolvedWidth: CGFloat = CardLayout.baseWidth
     var groups = [(Int, NSMenuItem)]()
+    private var isRefreshing = false
 
     init(_ data: Model, slot: StatusSlot) {
         model = data
         self.slot = slot
         super.init()
         menu.autoenablesItems = false
+        menu.onRefreshShortcut = { [weak self] in
+            self?.triggerRefresh()
+        }
         selected = data.providers.firstIndex { $0.id == (slot.merged ? data.selected : slot.key) }.map { $0 + 1 } ?? 0
         if data.providers.count == 1 { selected = 1 }
 
@@ -852,9 +1130,33 @@ private final class QuotaMenu: NSObject {
             item.isEnabled = false
         }
 
+        var minRefreshWidth = CardLayout.baseWidth
         for (i, command) in data.actions.enumerated() {
             if i == 0 || i == 4 || i == 5 {
                 divider(0)
+            }
+            if i == 1 {
+                let shortcutDisplay = command.key.isEmpty ? "" : "⌘" + command.key.uppercased()
+                minRefreshWidth = max(
+                    minRefreshWidth,
+                    PersistentRefreshMenuView.minimumWidth(title: command.label, shortcut: shortcutDisplay),
+                    PersistentRefreshMenuView.minimumWidth(
+                        title: data.refreshingLabel ?? command.label,
+                        shortcut: shortcutDisplay
+                    )
+                )
+                isRefreshing = command.disabled == true
+                let view = PersistentRefreshMenuView(
+                    title: command.label,
+                    shortcut: shortcutDisplay,
+                    enabled: !isRefreshing,
+                    width: CardLayout.baseWidth
+                ) { [weak self] in
+                    self?.triggerRefresh()
+                }
+                refreshView = view
+                menu.addItem(MenuCardMenuItem(view: view, isEnabled: false))
+                continue
             }
             let item = menu.addItem(withTitle: command.label, action: #selector(run), keyEquivalent: command.key)
             item.target = self
@@ -862,7 +1164,8 @@ private final class QuotaMenu: NSObject {
             item.isEnabled = command.disabled != true
         }
 
-        resolvedWidth = max(CardLayout.baseWidth, ceil(menu.size.width))
+        resolvedWidth = max(minRefreshWidth, ceil(menu.size.width))
+        refreshView?.updateWidth(resolvedWidth)
 
         var insertIndex = 0
         if slot.merged && data.providers.count > 1 {
@@ -874,7 +1177,7 @@ private final class QuotaMenu: NSObject {
                 self?.selectTab(tag)
             }
             switcher = view
-            menu.insertItem(MenuCardMenuItem(view: view, isEnabled: true), at: insertIndex)
+            menu.insertItem(MenuCardMenuItem(view: view, isEnabled: false), at: insertIndex)
             insertIndex += 1
         }
 
@@ -899,14 +1202,45 @@ private final class QuotaMenu: NSObject {
         update()
     }
 
+    func canUpdateInPlace(with nextModel: Model) -> Bool {
+        nextModel.providers.map(\.id) == model.providers.map(\.id)
+            && nextModel.actions.count == model.actions.count
+            && cardViews.count == nextModel.providers.count
+    }
+
+    func updateInPlace(_ nextModel: Model) {
+        model = nextModel
+        for (index, nextProvider) in nextModel.providers.enumerated() {
+            cardViews[index].updateContent { width in
+                ProviderCardView(provider: nextProvider, width: width)
+            }
+        }
+        if nextModel.actions.count > 1 {
+            let refreshAction = nextModel.actions[1]
+            isRefreshing = refreshAction.disabled == true
+            refreshView?.update(title: refreshAction.label, enabled: !isRefreshing)
+        }
+        refreshWidthIfNeeded()
+    }
+
     func refreshWidthIfNeeded() {
         let measured = ceil(menu.size.width)
         guard measured > resolvedWidth else { return }
         resolvedWidth = measured
         switcher?.updateWidth(measured)
+        refreshView?.updateWidth(measured)
         for view in cardViews {
             view.updateWidth(measured)
         }
+    }
+
+    private func triggerRefresh() {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        if let label = model.refreshingLabel ?? (model.actions.count > 1 ? model.actions[1].label : nil) {
+            refreshView?.update(title: label, enabled: false)
+        }
+        sendEvent(2, provider)
     }
 
     private func divider(_ group: Int) {
@@ -928,14 +1262,18 @@ private final class QuotaMenu: NSObject {
     private func selectTab(_ tag: Int) {
         guard selected != tag else { return }
         selected = tag
+        let nextProvider = provider
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             update()
-            if let readout = model.choices.first(where: { $0.key == (provider?.id ?? slot?.key) }) {
-                slot?.display(readout)
+        }
+        if let readout = model.choices.first(where: { $0.key == (nextProvider?.id ?? slot?.key) }) {
+            let targetSlot = slot
+            DispatchQueue.main.async {
+                targetSlot?.display(readout)
             }
         }
-        sendEvent(0, provider)
+        sendEvent(0, nextProvider)
     }
 
     private func update() {
@@ -976,6 +1314,12 @@ private final class StatusSlot: NSObject, NSMenuDelegate {
 
     func apply(_ model: Model, _ readout: Model.Readout) {
         if tracking {
+            if let content, content.canUpdateInPlace(with: model) {
+                content.updateInPlace(model)
+                display(readout)
+                pending = nil
+                return
+            }
             pending = (model, readout)
             return
         }
