@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.10] - 2026-12-31
+
 ### Fixed
 
 - Fixed width and layout jumps when toggling between All and Custom turn ranges in `SessionExportPopover` by locking the popover to a constant `w-96` width inside a `scrollbar-gutter: stable` scroll container and preventing the range toggle from shrinking.
