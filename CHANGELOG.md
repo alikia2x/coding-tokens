@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-12-31
+
 ### Changed
 
 - Offloaded single-session Markdown export into the isolated export worker process with NDJSON streaming progress, async disk writes, end-to-end cancellation, spinning header status with a non-blocking progress and cancel bar, and session-switch isolation.
