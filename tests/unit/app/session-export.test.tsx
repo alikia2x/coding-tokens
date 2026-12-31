@@ -845,6 +845,58 @@ describe("SessionExportPopover UI & API integration", () => {
 		expect(useAppStore.getState().sessionDetail.exportRanges).toEqual({});
 	});
 
+	test("keeps popover width, scroll container, and toggle layout invariant when switching between All and Custom", async () => {
+		renderPopover({
+			turnOptions: makeTurnOptions(15),
+			currentTurn: 6,
+			onExport: () => {},
+		});
+		await sleep(40);
+
+		click(container.querySelector("button"));
+		await sleep(50);
+
+		const popover = document.body.querySelector(
+			"[data-slot='popover-content']",
+		);
+		const scrollArea = popover?.querySelector("[data-slot='scroll-area']");
+		const toggleGroup = popover?.querySelector("[data-slot='toggle-group']");
+		expect(popover).not.toBeNull();
+		expect(scrollArea).not.toBeNull();
+		expect(toggleGroup).not.toBeNull();
+
+		const allPopoverClass = popover?.className ?? "";
+		const allScrollClass = scrollArea?.className ?? "";
+		expect(allPopoverClass).toContain("w-96");
+		expect(allScrollClass).toContain("[scrollbar-gutter:stable]");
+		expect(toggleGroup?.className ?? "").toContain("shrink-0");
+
+		const customBtn = Array.from(
+			document.body.querySelectorAll("[role='radio']"),
+		).find((el) => el.textContent?.includes("Custom"));
+		click(customBtn);
+		await sleep(40);
+
+		expect(popover?.className).toBe(allPopoverClass);
+		expect(scrollArea?.className).toBe(allScrollClass);
+
+		// Opening the inline turn picker must also keep popover width classes unchanged
+		click(
+			document.body.querySelector("[data-testid='export-range-start-card']"),
+		);
+		await sleep(40);
+		expect(popover?.className).toBe(allPopoverClass);
+
+		// Switching back to All keeps identical popover and scroll classes
+		const allBtn = Array.from(
+			document.body.querySelectorAll("[role='radio']"),
+		).find((el) => el.textContent?.includes("All"));
+		click(allBtn);
+		await sleep(40);
+		expect(popover?.className).toBe(allPopoverClass);
+		expect(scrollArea?.className).toBe(allScrollClass);
+	});
+
 	test("scopeSubagentsToRange shows live matched count, persists setting, and forwards option when active", async () => {
 		const exports: SingleExportOptions[] = [];
 		const settingsPatches: Array<Record<string, unknown>> = [];

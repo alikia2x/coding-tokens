@@ -213,7 +213,10 @@ export function SessionUsagePopover({
 				sideOffset={8}
 				className="w-[min(94vw,560px)] rounded-xl p-0"
 			>
-				<ScrollArea className="max-h-[min(78vh,540px)]" overflow="y">
+				<ScrollArea
+					className="max-h-[min(78vh,540px)] [scrollbar-gutter:stable]"
+					overflow="y"
+				>
 					<div className="p-4">
 						<SessionUsagePanel
 							summary={summary}

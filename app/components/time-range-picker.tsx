@@ -424,7 +424,13 @@ export function TimeRangePicker() {
 						</div>
 					</aside>
 
-					<section className="min-w-0 p-3">
+					<section
+						data-range-picker-panel
+						className={cn(
+							"min-w-0 p-3",
+							twoMonths ? "w-[516px]" : "w-[min(92vw,312px)]",
+						)}
+					>
 						<div className="flex items-center justify-between">
 							<div className="text-[12px] font-medium">{t("range.custom")}</div>
 							<button
@@ -479,7 +485,7 @@ export function TimeRangePicker() {
 							}}
 						>
 							{calendarView === "days" ? (
-								<div>
+								<div className="min-h-[284px]">
 									<div className="mb-1 flex h-8 items-center justify-between gap-2">
 										<button
 											type="button"
@@ -594,12 +600,7 @@ export function TimeRangePicker() {
 									/>
 								</div>
 							) : calendarView === "months" ? (
-								<div
-									className={cn(
-										"mx-auto flex min-h-[248px] flex-col",
-										twoMonths ? "w-[492px]" : "w-[238px]",
-									)}
-								>
+								<div className="mx-auto flex min-h-[284px] w-full flex-col">
 									<div className="mb-2 flex h-8 items-center justify-between">
 										<button
 											type="button"
@@ -662,12 +663,7 @@ export function TimeRangePicker() {
 									</div>
 								</div>
 							) : (
-								<div
-									className={cn(
-										"mx-auto flex min-h-[248px] flex-col",
-										twoMonths ? "w-[492px]" : "w-[238px]",
-									)}
-								>
+								<div className="mx-auto flex min-h-[284px] w-full flex-col">
 									<div className="mb-2 flex h-8 items-center justify-between">
 										<button
 											type="button"

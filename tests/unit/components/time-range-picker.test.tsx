@@ -888,4 +888,49 @@ describe("Date Picker & Calendar Interactive Regression Suite", () => {
 
 		expect(captured.current?.key).toBe("all");
 	});
+
+	test("TimeRangePicker keeps explicit panel width and matching calendar height across days, months, and years views", async () => {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client: qc },
+				React.createElement(
+					SettingsProvider,
+					null,
+					React.createElement(
+						MemoryRouter,
+						{ initialEntries: ["/"] },
+						React.createElement(
+							RangeProvider,
+							null,
+							React.createElement(TimeRangePicker),
+						),
+					),
+				),
+			),
+		);
+		await sleep(40);
+
+		click(document.querySelector("[data-range-picker]"));
+		await sleep(50);
+
+		const panel = document.querySelector("[data-range-picker-panel]");
+		expect(panel).not.toBeNull();
+		const initialPanelClass = panel?.className ?? "";
+		expect(initialPanelClass).toMatch(/w-\[/);
+		expect(panel?.querySelector(".min-h-\\[284px\\]")).not.toBeNull();
+
+		click(document.querySelector("button[data-calendar-year-trigger]"));
+		await sleep(30);
+		expect(panel?.className).toBe(initialPanelClass);
+		expect(panel?.querySelector(".min-h-\\[284px\\]")).not.toBeNull();
+
+		click(document.querySelector('button[data-calendar-year="2025"]'));
+		await sleep(30);
+		expect(panel?.className).toBe(initialPanelClass);
+		expect(panel?.querySelector(".min-h-\\[284px\\]")).not.toBeNull();
+	});
 });

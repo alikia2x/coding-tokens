@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed width and layout jumps when toggling between All and Custom turn ranges in `SessionExportPopover` by locking the popover to a constant `w-96` width inside a `scrollbar-gutter: stable` scroll container and preventing the range toggle from shrinking.
+- Stabilized `TimeRangePicker` popover panel width and calendar view height across date/time edits and day, month, and year view switches, and added `scrollbar-gutter: stable` to `SessionUsagePopover` to prevent scrollbar width shifts across tabs.
+
 ## [0.10.9] - 2026-12-30
 
 ### Fixed

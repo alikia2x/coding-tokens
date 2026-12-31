@@ -660,365 +660,367 @@ export function SessionExportPopover({
 						setSearchQuery("");
 					}
 				}}
-				className={cn(
-					"space-y-3.5 rounded-xl p-4",
-					hasMultipleTurns && rangeMode === "custom"
-						? "max-h-[min(85vh,38rem)] w-96 overflow-y-auto"
-						: "w-80",
-				)}
+				className="w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
 			>
-				<div className="text-[12px] font-medium">
-					{t("common.exportMarkdown")}
-				</div>
-
-				<DetailLevelSlider
-					label={t("sessions.exportDetailLevel")}
-					level={level}
-					onChange={(next) => {
-						setLevel(next);
-						updateSettings({ singleExportDetailLevel: next });
-					}}
-				/>
-
-				{hasMultipleTurns ? (
-					<div className="space-y-2.5">
-						<div className="flex items-center justify-between gap-2">
-							<div className="flex min-w-0 items-baseline gap-2">
-								<span className="shrink-0 text-[12px] font-normal text-muted-foreground">
-									{t("sessions.exportRange")}
-								</span>
-								<span
-									data-testid="export-range-summary"
-									className="truncate text-[11px] text-muted-foreground/75 tabular"
-								>
-									{rangeMode === "custom"
-										? t("sessions.exportSelectedTurns", {
-												count: selectedCount,
-												formatted: formatNumber(selectedCount),
-											})
-										: t("count.turns", {
-												count: totalTurns,
-												formatted: formatNumber(totalTurns),
-											})}
-								</span>
-							</div>
-							<ToggleGroup
-								type="single"
-								size="sm"
-								value={rangeMode}
-								aria-label={t("sessions.exportRange")}
-								onValueChange={(value) => {
-									if (value !== "all" && value !== "custom") return;
-									updateRangeState({ mode: value });
-									setActivePicker(null);
-									setSearchQuery("");
-								}}
-							>
-								<ToggleGroupItem value="all" className="px-2 text-[11px]">
-									{t("common.all")}
-								</ToggleGroupItem>
-								<ToggleGroupItem value="custom" className="px-2 text-[11px]">
-									{t("sessions.exportRangeCustom")}
-								</ToggleGroupItem>
-							</ToggleGroup>
-						</div>
-
-						{rangeMode === "custom" ? (
-							<div className="space-y-2.5">
-								{presets.length > 0 ? (
-									<div className="flex flex-wrap items-center gap-1.5">
-										{presets.map((preset) => {
-											const isActive =
-												clampedStart === preset.start &&
-												clampedEnd === preset.end;
-											return (
-												<Button
-													key={preset.id}
-													type="button"
-													variant={isActive ? "subtle" : "ghost"}
-													size="xs"
-													aria-pressed={isActive}
-													onClick={() => {
-														updateRangeState({
-															bounds: [preset.start, preset.end],
-														});
-														setActivePicker(null);
-													}}
-													className={cn(
-														"h-6 rounded-md px-2 text-[11px]",
-														!isActive &&
-															"bg-surface/65 text-muted-foreground hover:text-foreground",
-													)}
-												>
-													{t(PRESET_LABEL_KEYS[preset.id])}
-												</Button>
-											);
-										})}
-									</div>
-								) : null}
-
-								<div className="space-y-1.5 pt-0.5">
-									<Slider
-										min={1}
-										max={totalTurns}
-										step={1}
-										minStepsBetweenThumbs={0}
-										value={[clampedStart, clampedEnd]}
-										aria-label={t("sessions.exportRange")}
-										onValueChange={(values) => {
-											if (values.length < 2) return;
-											const [nextStart, nextEnd] = clampTurnRange(
-												values[0] ?? 1,
-												values[1] ?? totalTurns,
-												totalTurns,
-											);
-											updateRangeState({ bounds: [nextStart, nextEnd] });
-										}}
-									/>
-									<div className="flex justify-between text-[10px] text-muted-foreground/80 tabular">
-										<span>1</span>
-										<span>{totalTurns}</span>
-									</div>
-								</div>
-
-								<div className="space-y-1.5">
-									{startOption ? (
-										<TurnRangeBoundaryCard
-											testId="export-range-start-card"
-											roleLabel={t("sessions.exportRangeStart")}
-											turnLabel={t("session.turnNumber", {
-												index: clampedStart,
-											})}
-											timestampLabel={formatTurnTimestamp(
-												startOption.startedAt,
-												localeCode,
-												spansMultipleDays,
-											)}
-											promptText={startOption.promptText}
-											expanded={activePicker === "start"}
-											onClick={() => {
-												setSearchQuery("");
-												setActivePicker((prev) =>
-													prev === "start" ? null : "start",
-												);
-											}}
-										/>
-									) : null}
-
-									{activePicker === "start" ? (
-										<TurnRangeInlinePicker
-											options={turns}
-											selectedTurn={clampedStart}
-											searchQuery={searchQuery}
-											spansMultipleDays={spansMultipleDays}
-											localeCode={localeCode}
-											onSearchChange={setSearchQuery}
-											onSelectTurn={applyStartTurn}
-											onClose={() => setActivePicker(null)}
-										/>
-									) : null}
-
-									{endOption ? (
-										<TurnRangeBoundaryCard
-											testId="export-range-end-card"
-											roleLabel={t("sessions.exportRangeEnd")}
-											turnLabel={t("session.turnNumber", {
-												index: clampedEnd,
-											})}
-											timestampLabel={formatTurnTimestamp(
-												endOption.startedAt,
-												localeCode,
-												spansMultipleDays,
-											)}
-											promptText={endOption.promptText}
-											expanded={activePicker === "end"}
-											onClick={() => {
-												setSearchQuery("");
-												setActivePicker((prev) =>
-													prev === "end" ? null : "end",
-												);
-											}}
-										/>
-									) : null}
-
-									{activePicker === "end" ? (
-										<TurnRangeInlinePicker
-											options={turns}
-											selectedTurn={clampedEnd}
-											searchQuery={searchQuery}
-											spansMultipleDays={spansMultipleDays}
-											localeCode={localeCode}
-											onSearchChange={setSearchQuery}
-											onSelectTurn={applyEndTurn}
-											onClose={() => setActivePicker(null)}
-										/>
-									) : null}
-								</div>
-							</div>
-						) : null}
+				<ScrollArea
+					className="max-h-[min(85vh,38rem)] [scrollbar-gutter:stable]"
+					overflow="y"
+					contentClassName="space-y-3.5 p-4"
+				>
+					<div className="text-[12px] font-medium">
+						{t("common.exportMarkdown")}
 					</div>
-				) : null}
 
-				<div className="flex items-center justify-between gap-3">
-					<Label
-						htmlFor="single-export-timestamps"
-						className="text-[12px] font-normal text-muted-foreground"
-					>
-						{t("sessions.exportIncludeTimestamps")}
-					</Label>
-					<Switch
-						id="single-export-timestamps"
-						checked={includeTimestamps}
-						onCheckedChange={(checked) => {
-							setIncludeTimestamps(checked);
-							updateSettings({ singleExportIncludeTimestamps: checked });
+					<DetailLevelSlider
+						label={t("sessions.exportDetailLevel")}
+						level={level}
+						onChange={(next) => {
+							setLevel(next);
+							updateSettings({ singleExportDetailLevel: next });
 						}}
-						aria-label={t("sessions.exportIncludeTimestamps")}
 					/>
-				</div>
 
-				<div className="flex items-center justify-between gap-3">
-					<Label
-						htmlFor="single-export-token-stats"
-						className="text-[12px] font-normal text-muted-foreground"
-					>
-						{t("sessions.exportIncludeTokenStats")}
-					</Label>
-					<Switch
-						id="single-export-token-stats"
-						checked={includeTokenStats}
-						onCheckedChange={(checked) => {
-							setIncludeTokenStats(checked);
-							updateSettings({ singleExportIncludeTokenStats: checked });
-						}}
-						aria-label={t("sessions.exportIncludeTokenStats")}
-					/>
-				</div>
+					{hasMultipleTurns ? (
+						<div className="space-y-2.5">
+							<div className="flex items-center justify-between gap-2">
+								<div className="flex min-w-0 items-baseline gap-2">
+									<span className="shrink-0 text-[12px] font-normal text-muted-foreground">
+										{t("sessions.exportRange")}
+									</span>
+									<span
+										data-testid="export-range-summary"
+										className="truncate text-[11px] text-muted-foreground/75 tabular"
+									>
+										{rangeMode === "custom"
+											? t("sessions.exportSelectedTurns", {
+													count: selectedCount,
+													formatted: formatNumber(selectedCount),
+												})
+											: t("count.turns", {
+													count: totalTurns,
+													formatted: formatNumber(totalTurns),
+												})}
+									</span>
+								</div>
+								<ToggleGroup
+									type="single"
+									size="sm"
+									value={rangeMode}
+									className="shrink-0"
+									aria-label={t("sessions.exportRange")}
+									onValueChange={(value) => {
+										if (value !== "all" && value !== "custom") return;
+										updateRangeState({ mode: value });
+										setActivePicker(null);
+										setSearchQuery("");
+									}}
+								>
+									<ToggleGroupItem value="all" className="px-2 text-[11px]">
+										{t("common.all")}
+									</ToggleGroupItem>
+									<ToggleGroupItem value="custom" className="px-2 text-[11px]">
+										{t("sessions.exportRangeCustom")}
+									</ToggleGroupItem>
+								</ToggleGroup>
+							</div>
 
-				<div className="flex items-center justify-between gap-3">
-					<Label
-						htmlFor="single-export-reasoning"
-						className="text-[12px] font-normal text-muted-foreground"
-					>
-						{t("sessions.exportIncludeReasoning")}
-					</Label>
-					<Switch
-						id="single-export-reasoning"
-						checked={includeReasoning}
-						onCheckedChange={(checked) => {
-							setIncludeReasoning(checked);
-							updateSettings({ singleExportIncludeReasoning: checked });
-						}}
-						aria-label={t("sessions.exportIncludeReasoning")}
-					/>
-				</div>
+							{rangeMode === "custom" ? (
+								<div className="space-y-2.5">
+									{presets.length > 0 ? (
+										<div className="flex flex-wrap items-center gap-1.5">
+											{presets.map((preset) => {
+												const isActive =
+													clampedStart === preset.start &&
+													clampedEnd === preset.end;
+												return (
+													<Button
+														key={preset.id}
+														type="button"
+														variant={isActive ? "subtle" : "ghost"}
+														size="xs"
+														aria-pressed={isActive}
+														onClick={() => {
+															updateRangeState({
+																bounds: [preset.start, preset.end],
+															});
+															setActivePicker(null);
+														}}
+														className={cn(
+															"h-6 rounded-md px-2 text-[11px]",
+															!isActive &&
+																"bg-surface/65 text-muted-foreground hover:text-foreground",
+														)}
+													>
+														{t(PRESET_LABEL_KEYS[preset.id])}
+													</Button>
+												);
+											})}
+										</div>
+									) : null}
 
-				<div className="flex items-center justify-between gap-3">
-					<Label
-						htmlFor="single-export-agent-messages"
-						className="text-[12px] font-normal text-muted-foreground"
-					>
-						{t("sessions.exportIncludeAgentMessages")}
-					</Label>
-					<Switch
-						id="single-export-agent-messages"
-						checked={includeAgentMessages}
-						onCheckedChange={(checked) => {
-							setIncludeAgentMessages(checked);
-							updateSettings({ singleExportIncludeAgentMessages: checked });
-						}}
-						aria-label={t("sessions.exportIncludeAgentMessages")}
-					/>
-				</div>
+									<div className="space-y-1.5 pt-0.5">
+										<Slider
+											min={1}
+											max={totalTurns}
+											step={1}
+											minStepsBetweenThumbs={0}
+											value={[clampedStart, clampedEnd]}
+											aria-label={t("sessions.exportRange")}
+											onValueChange={(values) => {
+												if (values.length < 2) return;
+												const [nextStart, nextEnd] = clampTurnRange(
+													values[0] ?? 1,
+													values[1] ?? totalTurns,
+													totalTurns,
+												);
+												updateRangeState({ bounds: [nextStart, nextEnd] });
+											}}
+										/>
+										<div className="flex justify-between text-[10px] text-muted-foreground/80 tabular">
+											<span>1</span>
+											<span>{totalTurns}</span>
+										</div>
+									</div>
 
-				<div className="space-y-2.5">
+									<div className="space-y-1.5">
+										{startOption ? (
+											<TurnRangeBoundaryCard
+												testId="export-range-start-card"
+												roleLabel={t("sessions.exportRangeStart")}
+												turnLabel={t("session.turnNumber", {
+													index: clampedStart,
+												})}
+												timestampLabel={formatTurnTimestamp(
+													startOption.startedAt,
+													localeCode,
+													spansMultipleDays,
+												)}
+												promptText={startOption.promptText}
+												expanded={activePicker === "start"}
+												onClick={() => {
+													setSearchQuery("");
+													setActivePicker((prev) =>
+														prev === "start" ? null : "start",
+													);
+												}}
+											/>
+										) : null}
+
+										{activePicker === "start" ? (
+											<TurnRangeInlinePicker
+												options={turns}
+												selectedTurn={clampedStart}
+												searchQuery={searchQuery}
+												spansMultipleDays={spansMultipleDays}
+												localeCode={localeCode}
+												onSearchChange={setSearchQuery}
+												onSelectTurn={applyStartTurn}
+												onClose={() => setActivePicker(null)}
+											/>
+										) : null}
+
+										{endOption ? (
+											<TurnRangeBoundaryCard
+												testId="export-range-end-card"
+												roleLabel={t("sessions.exportRangeEnd")}
+												turnLabel={t("session.turnNumber", {
+													index: clampedEnd,
+												})}
+												timestampLabel={formatTurnTimestamp(
+													endOption.startedAt,
+													localeCode,
+													spansMultipleDays,
+												)}
+												promptText={endOption.promptText}
+												expanded={activePicker === "end"}
+												onClick={() => {
+													setSearchQuery("");
+													setActivePicker((prev) =>
+														prev === "end" ? null : "end",
+													);
+												}}
+											/>
+										) : null}
+
+										{activePicker === "end" ? (
+											<TurnRangeInlinePicker
+												options={turns}
+												selectedTurn={clampedEnd}
+												searchQuery={searchQuery}
+												spansMultipleDays={spansMultipleDays}
+												localeCode={localeCode}
+												onSearchChange={setSearchQuery}
+												onSelectTurn={applyEndTurn}
+												onClose={() => setActivePicker(null)}
+											/>
+										) : null}
+									</div>
+								</div>
+							) : null}
+						</div>
+					) : null}
+
 					<div className="flex items-center justify-between gap-3">
 						<Label
-							htmlFor="single-export-subagents"
-							className="flex min-w-0 flex-col items-start gap-1 text-[12px] font-normal text-muted-foreground"
+							htmlFor="single-export-timestamps"
+							className="text-[12px] font-normal text-muted-foreground"
 						>
-							<span>{t("sessions.exportIncludeSubagents")}</span>
-							{totalSubagents > 0 ? (
-								<span className="text-[11px] text-muted-foreground/75 tabular">
-									{t("count.subagents", {
-										count: totalSubagents,
-										formatted: formatNumber(totalSubagents),
-									})}
-								</span>
-							) : null}
+							{t("sessions.exportIncludeTimestamps")}
 						</Label>
 						<Switch
-							id="single-export-subagents"
-							checked={includeSubagents}
+							id="single-export-timestamps"
+							checked={includeTimestamps}
 							onCheckedChange={(checked) => {
-								setIncludeSubagents(checked);
-								updateSettings({ singleExportIncludeSubagents: checked });
+								setIncludeTimestamps(checked);
+								updateSettings({ singleExportIncludeTimestamps: checked });
 							}}
-							aria-label={t("sessions.exportIncludeSubagents")}
+							aria-label={t("sessions.exportIncludeTimestamps")}
 						/>
 					</div>
 
-					{includeSubagents && hasCustomRange ? (
-						<div className="ml-3 flex items-center justify-between gap-3 border-l border-border-subtle pl-3">
+					<div className="flex items-center justify-between gap-3">
+						<Label
+							htmlFor="single-export-token-stats"
+							className="text-[12px] font-normal text-muted-foreground"
+						>
+							{t("sessions.exportIncludeTokenStats")}
+						</Label>
+						<Switch
+							id="single-export-token-stats"
+							checked={includeTokenStats}
+							onCheckedChange={(checked) => {
+								setIncludeTokenStats(checked);
+								updateSettings({ singleExportIncludeTokenStats: checked });
+							}}
+							aria-label={t("sessions.exportIncludeTokenStats")}
+						/>
+					</div>
+
+					<div className="flex items-center justify-between gap-3">
+						<Label
+							htmlFor="single-export-reasoning"
+							className="text-[12px] font-normal text-muted-foreground"
+						>
+							{t("sessions.exportIncludeReasoning")}
+						</Label>
+						<Switch
+							id="single-export-reasoning"
+							checked={includeReasoning}
+							onCheckedChange={(checked) => {
+								setIncludeReasoning(checked);
+								updateSettings({ singleExportIncludeReasoning: checked });
+							}}
+							aria-label={t("sessions.exportIncludeReasoning")}
+						/>
+					</div>
+
+					<div className="flex items-center justify-between gap-3">
+						<Label
+							htmlFor="single-export-agent-messages"
+							className="text-[12px] font-normal text-muted-foreground"
+						>
+							{t("sessions.exportIncludeAgentMessages")}
+						</Label>
+						<Switch
+							id="single-export-agent-messages"
+							checked={includeAgentMessages}
+							onCheckedChange={(checked) => {
+								setIncludeAgentMessages(checked);
+								updateSettings({ singleExportIncludeAgentMessages: checked });
+							}}
+							aria-label={t("sessions.exportIncludeAgentMessages")}
+						/>
+					</div>
+
+					<div className="space-y-2.5">
+						<div className="flex items-center justify-between gap-3">
 							<Label
-								htmlFor="single-export-scope-subagents"
-								className="flex min-w-0 flex-col items-start gap-1 text-[11.5px] font-normal text-muted-foreground"
+								htmlFor="single-export-subagents"
+								className="flex min-w-0 flex-col items-start gap-1 text-[12px] font-normal text-muted-foreground"
 							>
-								<span>{t("sessions.exportScopeSubagentsToRange")}</span>
+								<span>{t("sessions.exportIncludeSubagents")}</span>
 								{totalSubagents > 0 ? (
-									<Badge
-										variant="subtle"
-										data-testid="export-subagents-in-range-count"
-										className="text-[10.5px] font-normal tabular"
-									>
-										{t("sessions.exportSubagentsInRange", {
-											matched: formatNumber(matchedSubagentCount),
-											total: formatNumber(totalSubagents),
+									<span className="text-[11px] text-muted-foreground/75 tabular">
+										{t("count.subagents", {
+											count: totalSubagents,
+											formatted: formatNumber(totalSubagents),
 										})}
-									</Badge>
+									</span>
 								) : null}
 							</Label>
 							<Switch
-								id="single-export-scope-subagents"
-								checked={scopeSubagentsToRange}
+								id="single-export-subagents"
+								checked={includeSubagents}
 								onCheckedChange={(checked) => {
-									setScopeSubagentsToRange(checked);
-									updateSettings({
-										singleExportScopeSubagentsToRange: checked,
-									});
+									setIncludeSubagents(checked);
+									updateSettings({ singleExportIncludeSubagents: checked });
 								}}
-								aria-label={t("sessions.exportScopeSubagentsToRange")}
+								aria-label={t("sessions.exportIncludeSubagents")}
 							/>
 						</div>
-					) : null}
-				</div>
 
-				<div className="pt-1">
-					<Button
-						size="sm"
-						data-testid="export-submit-button"
-						className="w-full"
-						disabled={exporting}
-						onClick={() => {
-							setOpen(false);
-							void onExport({
-								level,
-								includeTimestamps,
-								includeTokenStats,
-								includeReasoning,
-								includeAgentMessages,
-								includeSubagents,
-								...(includeSubagents && hasCustomRange
-									? { scopeSubagentsToRange }
-									: {}),
-								...activeBounds,
-							});
-						}}
-					>
-						<Download />
-						{exporting ? t("common.exporting") : t("common.export")}
-					</Button>
-				</div>
+						{includeSubagents && hasCustomRange ? (
+							<div className="ml-3 flex items-center justify-between gap-3 border-l border-border-subtle pl-3">
+								<Label
+									htmlFor="single-export-scope-subagents"
+									className="flex min-w-0 flex-col items-start gap-1 text-[11.5px] font-normal text-muted-foreground"
+								>
+									<span>{t("sessions.exportScopeSubagentsToRange")}</span>
+									{totalSubagents > 0 ? (
+										<Badge
+											variant="subtle"
+											data-testid="export-subagents-in-range-count"
+											className="text-[10.5px] font-normal tabular"
+										>
+											{t("sessions.exportSubagentsInRange", {
+												matched: formatNumber(matchedSubagentCount),
+												total: formatNumber(totalSubagents),
+											})}
+										</Badge>
+									) : null}
+								</Label>
+								<Switch
+									id="single-export-scope-subagents"
+									checked={scopeSubagentsToRange}
+									onCheckedChange={(checked) => {
+										setScopeSubagentsToRange(checked);
+										updateSettings({
+											singleExportScopeSubagentsToRange: checked,
+										});
+									}}
+									aria-label={t("sessions.exportScopeSubagentsToRange")}
+								/>
+							</div>
+						) : null}
+					</div>
+
+					<div className="pt-1">
+						<Button
+							size="sm"
+							data-testid="export-submit-button"
+							className="w-full"
+							disabled={exporting}
+							onClick={() => {
+								setOpen(false);
+								void onExport({
+									level,
+									includeTimestamps,
+									includeTokenStats,
+									includeReasoning,
+									includeAgentMessages,
+									includeSubagents,
+									...(includeSubagents && hasCustomRange
+										? { scopeSubagentsToRange }
+										: {}),
+									...activeBounds,
+								});
+							}}
+						>
+							<Download />
+							{exporting ? t("common.exporting") : t("common.export")}
+						</Button>
+					</div>
+				</ScrollArea>
 			</PopoverContent>
 		</Popover>
 	);
