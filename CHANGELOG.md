@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.12] - 2026-12-31
+
 ### Fixed
 
 - Fixed macOS menu bar quota menu dismissing on in-menu interactions by preventing `settings:updated` from stealing window focus (`activateWindow: false`), marking the native `ProviderSwitcherView` menu item non-activating (`isEnabled: false`), deferring status button readout updates past `mouseUp`, converting pointer coordinates across windows, and keeping the Refresh (`Cmd+R`) menu row open with live in-place updates while tracking.
