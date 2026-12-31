@@ -15,7 +15,8 @@ export interface ExportWorkerItem {
 	records: UsageRecord[];
 }
 
-export interface ExportWorkerRequest {
+export interface BatchExportWorkerRequest {
+	mode?: "batch";
 	items: ExportWorkerItem[];
 	detail: SessionDetailLevel;
 	includeTimestamps: boolean;
@@ -25,6 +26,25 @@ export interface ExportWorkerRequest {
 	organization: BatchExportOrganization;
 	pathTemplate?: string;
 }
+
+export interface SingleExportWorkerRequest {
+	mode: "single";
+	parent: ExportWorkerItem;
+	subagents: ExportWorkerItem[];
+	detail: SessionDetailLevel;
+	includeTimestamps: boolean;
+	includeTokenStats: boolean;
+	includeReasoning?: boolean;
+	includeAgentMessages?: boolean;
+	scopeSubagentsToRange: boolean;
+	turnStart?: number;
+	turnEnd?: number;
+	buildZip?: boolean;
+}
+
+export type ExportWorkerRequest =
+	| BatchExportWorkerRequest
+	| SingleExportWorkerRequest;
 
 export type ExportWorkerEvent =
 	| {
@@ -40,6 +60,63 @@ export type ExportWorkerEvent =
 			warning: string;
 			currentTitle?: string;
 	  };
+
+export type SingleExportWorkerEvent =
+	| {
+			type: "progress";
+			completed: number;
+			total: number;
+			currentTitle?: string;
+	  }
+	| {
+			type: "result";
+			filename: string;
+			markdown: string;
+			subagents: Array<{ filename: string; markdown: string }>;
+			zipBase64?: string;
+			zipBytesLength?: number;
+	  }
+	| {
+			type: "error";
+			error: string;
+	  };
+
+export interface TimestampWindow {
+	min: number;
+	max: number;
+}
+
+export function sessionTimestampWindow(
+	session: Pick<TranscriptSession, "items" | "startedAt">,
+	records: readonly UsageRecord[],
+	metaStartedAt?: number | null,
+): TimestampWindow | null {
+	let min = Infinity;
+	let max = -Infinity;
+	const consider = (ts: number | null | undefined) => {
+		if (ts !== null && ts !== undefined && Number.isFinite(ts)) {
+			if (ts < min) min = ts;
+			if (ts > max) max = ts;
+		}
+	};
+	consider(session.startedAt);
+	consider(metaStartedAt);
+	for (const item of session.items) {
+		consider(item.timestamp);
+	}
+	for (const record of records) {
+		consider(record.timestamp);
+	}
+	return min <= max ? { min, max } : null;
+}
+
+export function timestampWindowsOverlap(
+	a: TimestampWindow | null,
+	b: TimestampWindow | null,
+): boolean {
+	if (!a || !b) return true;
+	return a.max >= b.min && a.min <= b.max;
+}
 
 export function exportProjectName(cwd: string | null): string {
 	return projectName(cwd);

@@ -910,7 +910,7 @@ describe("Workspace Redesign UI Suite", () => {
 		);
 		await sleep(30);
 
-		const btn = container.querySelector("button[aria-label='Cancel sync']");
+		const btn = container.querySelector("button[aria-label='Stop']");
 		expect(btn).not.toBeNull();
 		expect(btn?.querySelector("svg circle")).not.toBeNull();
 		click(btn);

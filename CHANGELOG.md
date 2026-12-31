@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Offloaded single-session Markdown export into the isolated export worker process with NDJSON streaming progress, async disk writes, end-to-end cancellation, spinning header status with a non-blocking progress and cancel bar, and session-switch isolation.
+- Replaced linear gradient fills in `UsageChart` and `Sparkline` with flat solid colors while keeping `BarStack` rounded top corners intact.
+- Audited and refined UI copy across all eight locales (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`), replacing awkward labels such as `Cancel sync` (`Stop`), `Backend connection interrupted` (`Connection lost`), and macOS-only file reveal wording (`Show in folder`), standardizing terminology and punctuation, and pruning 118 unused keys.
+
 ## [0.10.10] - 2026-12-31
 
 ### Fixed

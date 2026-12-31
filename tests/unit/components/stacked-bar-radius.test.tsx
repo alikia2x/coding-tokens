@@ -165,6 +165,8 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { UsageChart } = await import("~/components/charts/usage-chart");
+const { Sparkline } = await import("~/components/charts/sparkline");
+const { tokenColors } = await import("~/lib/chart-colors");
 const { ExplorePage } = await import("~/pages/explore");
 const { SettingsProvider } = await import("~/lib/settings");
 const { RangeProvider } = await import("~/lib/range");
@@ -328,6 +330,89 @@ describe("Stacked bar chart corner radius and stack ordering", () => {
 			expect(segmentPath).not.toBeNull();
 			expect(countArcs(segmentPath?.getAttribute("d") ?? null)).toBe(0);
 		}
+
+		// No SVG gradients: token series bars use flat solid fills directly.
+		expect(container.querySelectorAll("linearGradient").length).toBe(0);
+		const expectedTokenFills = new Set([
+			tokenColors.input,
+			tokenColors.output,
+			tokenColors.cacheRead,
+			tokenColors.cacheWrite,
+		]);
+		const renderedFills = new Set<string>();
+		for (const layer of barLayers) {
+			const fill = layer.querySelector("path")?.getAttribute("fill") ?? "";
+			expect(fill.startsWith("url(")).toBe(false);
+			expect(expectedTokenFills.has(fill)).toBe(true);
+			renderedFills.add(fill);
+		}
+		expect(renderedFills).toEqual(expectedTokenFills);
+	});
+
+	test("UsageChart in cost mode renders flat solid bars with rounded tops and zero gradients", async () => {
+		const buckets: UsageBucket[] = [
+			{
+				key: "2026-12-04",
+				label: "Dec 4",
+				start: Date.UTC(2026, 11, 4),
+				end: Date.UTC(2026, 11, 5),
+				totals: { ...emptyTotals(), costUsd: 1.25, requests: 2 },
+			},
+			{
+				key: "2026-12-05",
+				label: "Dec 5",
+				start: Date.UTC(2026, 11, 5),
+				end: Date.UTC(2026, 11, 6),
+				totals: { ...emptyTotals(), costUsd: 3.5, requests: 4 },
+			},
+		];
+
+		root.render(
+			React.createElement(
+				I18nextProvider,
+				{ i18n },
+				React.createElement(UsageChart, {
+					buckets,
+					metric: "cost",
+					onMetricChange: () => {},
+					unit: "day",
+				}),
+			),
+		);
+		await flush(8);
+
+		expect(container.querySelectorAll("linearGradient").length).toBe(0);
+		const barLayers = Array.from(
+			container.querySelectorAll(".recharts-bar-rectangle"),
+		);
+		expect(barLayers.length).toBe(2);
+
+		for (const layer of barLayers) {
+			const path = layer.querySelector("path");
+			expect(path).not.toBeNull();
+			expect(path?.getAttribute("fill")).toBe("var(--chart-1)");
+			expect(countArcs(path?.getAttribute("d") ?? null)).toBe(2);
+		}
+	});
+
+	test("Sparkline renders a clean line without SVG linearGradient fills", async () => {
+		root.render(
+			React.createElement(
+				I18nextProvider,
+				{ i18n },
+				React.createElement(Sparkline, {
+					values: [1, 4, 2, 5],
+				}),
+			),
+		);
+		await flush(4);
+
+		expect(container.querySelectorAll("linearGradient").length).toBe(0);
+		expect(container.querySelectorAll("defs").length).toBe(0);
+		const paths = Array.from(container.querySelectorAll("path"));
+		expect(paths.length).toBe(1);
+		expect(paths[0]?.getAttribute("fill")).toBe("none");
+		expect(paths[0]?.getAttribute("stroke")).toBe("var(--chart-1)");
 	});
 
 	test("ExplorePage stacked bar chart rounds every column top consistently and preserves series stack order across dynamic series updates", async () => {

@@ -1664,7 +1664,7 @@ describe("quota-format helpers", () => {
 			resolveSecondaryWindowLabel(tEn, monthlyFallback.secondaryWindow),
 		).toEqual({
 			badgeLabel: "Monthly",
-			headerLabel: "Monthly Capacity",
+			headerLabel: "Monthly capacity",
 		});
 		expect(
 			resolveSecondaryWindowLabel(
@@ -1678,7 +1678,7 @@ describe("quota-format helpers", () => {
 			),
 		).toEqual({
 			badgeLabel: "48h Limit",
-			headerLabel: "48h Limit Capacity",
+			headerLabel: "48h Limit capacity",
 		});
 	});
 

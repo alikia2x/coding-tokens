@@ -428,7 +428,7 @@ describe("Inspector Subagent & File Navigation Suite", () => {
 			expect(
 				inspector?.querySelector("button[aria-label='Copy']"),
 			).not.toBeNull();
-			expect(inspector?.textContent).toContain("Reveal in Finder");
+			expect(inspector?.textContent).toContain("Show in folder");
 			expect(inspector?.textContent).toContain("const line2 = 2;");
 			expect(scrolledToLineElement).toBe(true);
 

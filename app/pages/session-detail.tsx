@@ -9,6 +9,7 @@ import {
 	ChevronLeft,
 	FolderOpen,
 	GitBranch,
+	Loader2,
 	PanelLeftOpen,
 	PanelRightClose,
 	PanelRightOpen,
@@ -39,6 +40,7 @@ import {
 	type ExportTurnOption,
 	SessionExportPopover,
 	type SingleExportOptions,
+	type SingleExportProgress,
 } from "~/components/sessions/session-export-popover";
 import { SessionRail } from "~/components/sessions/session-rail";
 import {
@@ -601,7 +603,13 @@ export function SessionDetailPage() {
 		(state) => state.resetInspectorTarget,
 	);
 
-	const [exporting, setExporting] = useState(false);
+	const [exportState, setExportState] = useState<{
+		runId: number;
+		sessionKey: string;
+		progress: SingleExportProgress | null;
+	} | null>(null);
+	const exportRunIdRef = useRef(0);
+	const exportAbortRef = useRef<AbortController | null>(null);
 	const [exportedResult, setExportedResult] =
 		useState<ExportDialogResult | null>(null);
 	const [exportError, setExportError] = useState<string | null>(null);
@@ -692,6 +700,8 @@ export function SessionDetailPage() {
 	});
 
 	const detailKey = `${harness}:${sessionId}`;
+	const activeDetailKeyRef = useRef(detailKey);
+	activeDetailKeyRef.current = detailKey;
 	const prevDetailKeyRef = useRef<string | null>(null);
 	const [windowRange, setWindowRange] = useState<{
 		key: string;
@@ -719,9 +729,19 @@ export function SessionDetailPage() {
 			prevDetailKeyRef.current !== detailKey
 		) {
 			resetInspectorTarget();
+			setExportedResult(null);
+			setExportError(null);
 		}
 		prevDetailKeyRef.current = detailKey;
 	}, [detailKey, resetInspectorTarget]);
+
+	useEffect(() => {
+		return () => {
+			exportRunIdRef.current += 1;
+			exportAbortRef.current?.abort();
+			exportAbortRef.current = null;
+		};
+	}, []);
 
 	const forceAllTurns = find.open || searchParams.has("find");
 	const activeStart =
@@ -1168,15 +1188,56 @@ export function SessionDetailPage() {
 		};
 	}, [displayTurns, activeTurnIndex, handleSelectTurn]);
 
+	const isExportingCurrentSession = exportState?.sessionKey === detailKey;
+	const currentExportProgress = isExportingCurrentSession
+		? exportState.progress
+		: null;
+
+	const cancelExport = useCallback(() => {
+		exportRunIdRef.current += 1;
+		exportAbortRef.current?.abort();
+		exportAbortRef.current = null;
+		setExportState(null);
+	}, []);
+
 	async function exportMarkdown(options: SingleExportOptions): Promise<void> {
-		setExporting(true);
+		const targetHarness = harness;
+		const targetSessionId = sessionId;
+		const targetSessionKey = detailKey;
+		if (exportState?.sessionKey === targetSessionKey) return;
+
+		exportAbortRef.current?.abort();
+		exportAbortRef.current = null;
+
+		const runId = exportRunIdRef.current + 1;
+		exportRunIdRef.current = runId;
+		const controller = new AbortController();
+		exportAbortRef.current = controller;
+
+		const estimatedTotal = options.includeSubagents
+			? 1 + childSessions.length
+			: 1;
 		setExportError(null);
+		setExportedResult(null);
+		setExportState({
+			runId,
+			sessionKey: targetSessionKey,
+			progress: { completed: 0, total: estimatedTotal },
+		});
+
+		const isCurrentRun = () =>
+			exportRunIdRef.current === runId && !controller.signal.aborted;
+		const isCurrentSession = () =>
+			isCurrentRun() && activeDetailKeyRef.current === targetSessionKey;
+
 		try {
 			const picked = await api.chooseExportDirectory().catch(() => ({
 				supported: false,
 				path: null,
 				cancelled: false,
 			}));
+			if (!isCurrentSession()) return;
+
 			const exportOptions = {
 				includeTimestamps: options.includeTimestamps,
 				includeTokenStats: options.includeTokenStats,
@@ -1191,15 +1252,27 @@ export function SessionDetailPage() {
 					: {}),
 				...(options.turnEnd !== undefined ? { turnEnd: options.turnEnd } : {}),
 			};
+			const onProgress = (progress: SingleExportProgress) => {
+				if (!isCurrentRun()) return;
+				setExportState((prev) =>
+					prev && prev.runId === runId ? { ...prev, progress } : prev,
+				);
+			};
+
 			if (picked.supported) {
 				if (picked.cancelled || !picked.path) return;
-				const result = await api.exportSession(
-					harness,
-					sessionId,
+				const result = await api.exportSessionStream(
+					targetHarness,
+					targetSessionId,
 					options.level,
-					picked.path,
-					exportOptions,
+					{
+						...exportOptions,
+						directory: picked.path,
+						signal: controller.signal,
+						onProgress,
+					},
 				);
+				if (!isCurrentSession()) return;
 				setExportedResult({
 					path: result.path,
 					filesWritten: result.filesWritten,
@@ -1207,18 +1280,41 @@ export function SessionDetailPage() {
 				});
 				void api.revealPath(result.path).catch(() => {});
 			} else {
-				const filename = await api.downloadSessionMarkdown(
-					harness,
-					sessionId,
+				const result = await api.exportSessionStream(
+					targetHarness,
+					targetSessionId,
 					options.level,
-					exportOptions,
+					{
+						...exportOptions,
+						download: true,
+						signal: controller.signal,
+						onProgress,
+					},
 				);
-				setExportedResult({ path: filename });
+				if (!isCurrentSession()) return;
+				setExportedResult({
+					path: result.filename || result.path,
+					filesWritten: result.filesWritten,
+					subagentCount: result.subagentCount,
+				});
 			}
 		} catch (error) {
+			if (
+				controller.signal.aborted ||
+				(error instanceof DOMException && error.name === "AbortError") ||
+				(error instanceof Error && error.name === "AbortError")
+			) {
+				return;
+			}
+			if (!isCurrentSession()) return;
 			setExportError(error instanceof Error ? error.message : String(error));
 		} finally {
-			setExporting(false);
+			if (exportAbortRef.current === controller) {
+				exportAbortRef.current = null;
+			}
+			if (exportRunIdRef.current === runId) {
+				setExportState(null);
+			}
 		}
 	}
 
@@ -1332,13 +1428,15 @@ export function SessionDetailPage() {
 				key={detailKey}
 				sessionKey={detailKey}
 				defaultDetailLevel={settings.defaultDetailLevel}
-				exporting={exporting}
+				exporting={isExportingCurrentSession}
+				exportProgress={currentExportProgress}
 				iconOnly
 				subagentCount={childSessions.length}
 				subagents={exportSubagents}
 				turnOptions={exportTurnOptions}
 				currentTurn={currentExportTurn}
 				onExport={exportMarkdown}
+				onCancelExport={cancelExport}
 			/>
 			<Tooltip>
 				<TooltipTrigger asChild>
@@ -1406,6 +1504,67 @@ export function SessionDetailPage() {
 								activeTurnIndex={activeTurnIndex}
 								onSelectTurn={handleSelectTurn}
 							/>
+						) : null}
+						{isExportingCurrentSession ? (
+							<div
+								role="status"
+								aria-live="polite"
+								data-testid="session-export-status-pill"
+								className="absolute bottom-4 right-4 z-30 w-[min(calc(100%-2rem),320px)] rounded-xl border border-border/70 bg-popover/95 px-3.5 py-2.5 shadow-lg backdrop-blur-md"
+							>
+								<div className="flex items-center justify-between gap-2">
+									<div className="flex min-w-0 flex-1 items-center gap-2">
+										<Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+										<span className="truncate text-[12px] font-medium text-foreground">
+											{t("common.exporting")}
+										</span>
+										{currentExportProgress &&
+										currentExportProgress.total > 1 ? (
+											<span className="shrink-0 text-[11px] text-muted-foreground tabular">
+												{formatNumber(currentExportProgress.completed)} /{" "}
+												{formatNumber(currentExportProgress.total)}
+											</span>
+										) : null}
+									</div>
+									<Button
+										type="button"
+										variant="ghost"
+										size="xs"
+										data-testid="session-export-pill-cancel"
+										onClick={cancelExport}
+										className="h-6 shrink-0 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
+									>
+										{t("common.cancel")}
+									</Button>
+								</div>
+								{currentExportProgress?.currentTitle ? (
+									<p className="mt-1 truncate text-[11px] text-muted-foreground">
+										{currentExportProgress.currentTitle}
+									</p>
+								) : null}
+								<div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+									{currentExportProgress && currentExportProgress.total > 1 ? (
+										<div
+											className="h-full bg-foreground transition-[width] duration-150"
+											style={{
+												width: `${Math.max(
+													6,
+													Math.min(
+														100,
+														Math.round(
+															(currentExportProgress.completed /
+																currentExportProgress.total) *
+																100,
+														),
+													),
+												)}%`,
+											}}
+										/>
+									) : (
+										<div className="h-full w-2/5 animate-pulse rounded-full bg-foreground/75" />
+									)}
+								</div>
+							</div>
 						) : null}
 						<ScrollArea
 							ref={scrollAreaRef}

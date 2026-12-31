@@ -120,12 +120,16 @@ applyHappyDomGlobals();
 const React = await import("react");
 const ReactDOM = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
+const { MemoryRouter, Route, Routes, useNavigate } = await import(
+	"react-router"
+);
 const { QueryClient, QueryClientProvider } = await import(
 	"@tanstack/react-query"
 );
 const { I18nextProvider } = await import("react-i18next");
 const { TooltipProvider } = await import("~/components/ui/tooltip");
 const { SettingsProvider } = await import("~/lib/settings");
+const { RangeProvider } = await import("~/lib/range");
 const { default: i18n } = await import("~/lib/i18n");
 const { api } = await import("~/lib/api");
 const { LOCALE_RESOURCES } = await import("~/lib/locale-resources");
@@ -133,6 +137,7 @@ const { useAppStore } = await import("~/lib/store");
 const { BatchExportDialog } = await import(
 	"~/components/sessions/batch-export-dialog"
 );
+const { SessionDetailPage } = await import("~/pages/session-detail");
 const {
 	SessionExportPopover,
 	clampTurnRange,
@@ -147,6 +152,8 @@ type ExportTurnOption =
 	import("~/components/sessions/session-export-popover").ExportTurnOption;
 type SingleExportOptions =
 	import("~/components/sessions/session-export-popover").SingleExportOptions;
+type SingleExportProgress =
+	import("~/components/sessions/session-export-popover").SingleExportProgress;
 
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -302,11 +309,15 @@ describe("SessionExportPopover UI & API integration", () => {
 
 	function renderPopover(props: {
 		sessionKey?: string;
+		exporting?: boolean;
+		exportProgress?: SingleExportProgress | null;
+		iconOnly?: boolean;
 		subagentCount?: number;
 		subagents?: ExportSubagentWindow[];
 		turnOptions?: ExportTurnOption[];
 		currentTurn?: number;
 		onExport: (options: SingleExportOptions) => void;
+		onCancelExport?: () => void;
 	}) {
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false } },
@@ -327,12 +338,15 @@ describe("SessionExportPopover UI & API integration", () => {
 							React.createElement(SessionExportPopover, {
 								sessionKey: props.sessionKey,
 								defaultDetailLevel: "chat",
-								exporting: false,
+								exporting: props.exporting ?? false,
+								exportProgress: props.exportProgress,
+								iconOnly: props.iconOnly,
 								subagentCount: props.subagentCount,
 								subagents: props.subagents,
 								turnOptions: props.turnOptions,
 								currentTurn: props.currentTurn,
 								onExport: props.onExport,
+								onCancelExport: props.onCancelExport,
 							}),
 						),
 					),
@@ -1253,5 +1267,571 @@ describe("SessionExportPopover UI & API integration", () => {
 				expect(value).not.toMatch(/[·;；|•]/u);
 			}
 		}
+	});
+
+	test("api.exportSessionStream streams progress, handles directory and browser downloads, and propagates stream errors", async () => {
+		const origCreateObjectUrl = URL.createObjectURL;
+		const origRevokeObjectUrl = URL.revokeObjectURL;
+		const downloaded: Array<{ blob: Blob; filename: string }> = [];
+		let lastBlob: Blob | null = null;
+		URL.createObjectURL = (obj: Blob | MediaSource) => {
+			lastBlob = obj as Blob;
+			return "blob:stream-mock";
+		};
+		URL.revokeObjectURL = () => {};
+		const origAnchorClick = win.HTMLAnchorElement.prototype.click;
+		win.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+			if (lastBlob) {
+				downloaded.push({ blob: lastBlob, filename: this.download });
+			}
+		};
+
+		const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+		const encoder = new TextEncoder();
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const body = init?.body ? JSON.parse(String(init.body)) : {};
+			requests.push({ url, body });
+
+			if (body.turnStart === 99) {
+				const stream = new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							encoder.encode(
+								`${JSON.stringify({ type: "error", error: "No messages in the selected turn range at this detail level" })}\n`,
+							),
+						);
+						controller.close();
+					},
+				});
+				return new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson; charset=utf-8" },
+				});
+			}
+
+			if (body.download) {
+				const zipBase64 = Buffer.from("PK\x03\x04fake-zip").toString("base64");
+				const stream = new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							encoder.encode(
+								`${JSON.stringify({ type: "progress", completed: 1, total: 2, currentTitle: "Parent" })}\n`,
+							),
+						);
+						controller.enqueue(
+							encoder.encode(
+								`${JSON.stringify({
+									type: "done",
+									result: {
+										path: "parent.zip",
+										filename: "parent.zip",
+										bytes: 12,
+										filesWritten: 2,
+										subagentCount: 1,
+									},
+									fileBase64: zipBase64,
+									filename: "parent.zip",
+									contentType: "application/zip",
+								})}\n`,
+							),
+						);
+						controller.close();
+					},
+				});
+				return new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson; charset=utf-8" },
+				});
+			}
+
+			const stream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(
+						encoder.encode(
+							`${JSON.stringify({ type: "progress", completed: 0, total: 3, currentTitle: "Parent" })}\n`,
+						),
+					);
+					controller.enqueue(
+						encoder.encode(
+							`${JSON.stringify({ type: "progress", completed: 2, total: 3, currentTitle: "Explorer" })}\n`,
+						),
+					);
+					controller.enqueue(
+						encoder.encode(
+							`${JSON.stringify({
+								type: "done",
+								result: {
+									path: "/tmp/out/parent.md",
+									filename: "parent.md",
+									bytes: 256,
+									filesWritten: 3,
+									subagentCount: 2,
+								},
+							})}\n`,
+						),
+					);
+					controller.close();
+				},
+			});
+			return new Response(stream, {
+				status: 200,
+				headers: { "Content-Type": "application/x-ndjson; charset=utf-8" },
+			});
+		}) as unknown as typeof fetch;
+
+		try {
+			const progressLog: SingleExportProgress[] = [];
+			const diskResult = await api.exportSessionStream(
+				"claude",
+				"s-stream",
+				"chat",
+				{
+					directory: "/tmp/out",
+					includeSubagents: true,
+					scopeSubagentsToRange: true,
+					turnStart: 1,
+					turnEnd: 4,
+					onProgress: (p) => progressLog.push(p),
+				},
+			);
+			expect(diskResult).toEqual({
+				path: "/tmp/out/parent.md",
+				filename: "parent.md",
+				bytes: 256,
+				filesWritten: 3,
+				subagentCount: 2,
+			});
+			expect(progressLog).toEqual([
+				{ completed: 0, total: 3, currentTitle: "Parent" },
+				{ completed: 2, total: 3, currentTitle: "Explorer" },
+			]);
+			expect(requests[0]?.body).toMatchObject({
+				level: "chat",
+				directory: "/tmp/out",
+				includeSubagents: true,
+				scopeSubagentsToRange: true,
+				turnStart: 1,
+				turnEnd: 4,
+				stream: true,
+			});
+
+			const downloadResult = await api.exportSessionStream(
+				"claude",
+				"s-stream",
+				"chat",
+				{
+					includeSubagents: true,
+					download: true,
+				},
+			);
+			expect(downloadResult.filename).toBe("parent.zip");
+			expect(downloaded.length).toBe(1);
+			expect(downloaded[0]?.filename).toBe("parent.zip");
+			expect(downloaded[0]?.blob.type).toBe("application/zip");
+
+			await expect(
+				api.exportSessionStream("claude", "s-stream", "chat", {
+					turnStart: 99,
+					turnEnd: 100,
+				}),
+			).rejects.toThrow(
+				"No messages in the selected turn range at this detail level",
+			);
+		} finally {
+			URL.createObjectURL = origCreateObjectUrl;
+			URL.revokeObjectURL = origRevokeObjectUrl;
+			win.HTMLAnchorElement.prototype.click = origAnchorClick;
+		}
+	});
+
+	test("SessionExportPopover shows spinning clickable trigger, progress bar, and cancel action while exporting", async () => {
+		let cancelled = 0;
+		renderPopover({
+			sessionKey: "claude:s-exporting",
+			exporting: true,
+			exportProgress: { completed: 2, total: 5, currentTitle: "Explorer" },
+			iconOnly: true,
+			turnOptions: makeTurnOptions(10),
+			currentTurn: 4,
+			onExport: () => {},
+			onCancelExport: () => {
+				cancelled += 1;
+			},
+		});
+		await sleep(40);
+
+		const trigger = container.querySelector("button") as HTMLButtonElement;
+		expect(trigger).not.toBeNull();
+		expect(trigger.disabled).toBe(false);
+		expect(trigger.getAttribute("data-exporting")).toBe("true");
+		expect(trigger.querySelector(".animate-spin")).not.toBeNull();
+
+		// Clicking the spinning trigger opens the popover with progress and Cancel button
+		click(trigger);
+		await sleep(50);
+
+		const popover = document.body.querySelector(
+			"[data-slot='popover-content']",
+		);
+		expect(popover?.className).toContain("w-96");
+		const progressBlock = document.body.querySelector(
+			"[data-testid='single-export-progress']",
+		);
+		expect(progressBlock).not.toBeNull();
+		expect(progressBlock?.textContent).toContain("Explorer");
+		expect(progressBlock?.textContent).toContain("2 / 5 (40%)");
+
+		const submitBtn = document.body.querySelector(
+			"[data-testid='export-submit-button']",
+		) as HTMLButtonElement | null;
+		expect(submitBtn?.disabled).toBe(true);
+
+		const cancelBtn = document.body.querySelector(
+			"[data-testid='export-cancel-button']",
+		);
+		expect(cancelBtn).not.toBeNull();
+		click(cancelBtn);
+		await sleep(20);
+		expect(cancelled).toBe(1);
+	});
+
+	test("SessionDetailPage shows progress pill, aborts stream cleanly on Cancel, and guards against mid-export session switches", async () => {
+		const encoder = new TextEncoder();
+		const state: {
+			streamController: ReadableStreamDefaultController<Uint8Array> | null;
+			activeSignal: AbortSignal | null;
+			navigateTo: ((to: string) => void) | null;
+		} = {
+			streamController: null,
+			activeSignal: null,
+			navigateTo: null,
+		};
+		const revealCalls: string[] = [];
+
+		const makeSessionPayload = (id: string, title: string) => ({
+			summary: {
+				key: `claude:${id}`,
+				harness: "claude",
+				sessionId: id,
+				title,
+				cwd: "/workspace/demo",
+				projectName: "demo",
+				models: ["claude-sonnet-4"],
+				startedAt: Date.UTC(2026, 6, 10, 9, 0, 0),
+				lastActivityAt: Date.UTC(2026, 6, 10, 9, 5, 0),
+				durationMs: 300_000,
+				totals: {
+					sessions: 1,
+					messages: 2,
+					requests: 1,
+					inputTokens: 100,
+					outputTokens: 50,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					reasoningTokens: 0,
+					costUsd: 0.01,
+					estimatedRequests: 0,
+					unpricedRequests: 0,
+				},
+				isSubagent: false,
+				isReview: false,
+				hasTranscript: true,
+			},
+			stats: {
+				turns: 1,
+				userMessages: 1,
+				assistantMessages: 1,
+				toolCalls: 0,
+				toolErrors: 0,
+				reasoningBlocks: 0,
+				models: [],
+				tools: [],
+			},
+			level: "agent_full",
+			items: [
+				{
+					id: `${id}-u1`,
+					order: 0,
+					turnId: "t1",
+					role: "user",
+					kind: "message",
+					phase: "unknown",
+					text: `Prompt for ${title}`,
+					name: null,
+					inputText: null,
+					outputText: null,
+					toolCallId: null,
+					category: null,
+					status: null,
+					timestamp: Date.UTC(2026, 6, 10, 9, 0, 0),
+					truncated: false,
+				},
+				{
+					id: `${id}-a1`,
+					order: 1,
+					turnId: "t1",
+					role: "assistant",
+					kind: "message",
+					phase: "final",
+					text: `Answer for ${title}`,
+					name: null,
+					inputText: null,
+					outputText: null,
+					toolCallId: null,
+					category: null,
+					status: null,
+					timestamp: Date.UTC(2026, 6, 10, 9, 0, 5),
+					truncated: false,
+				},
+			],
+			turns: [
+				{
+					id: "t1",
+					index: 0,
+					startedAt: Date.UTC(2026, 6, 10, 9, 0, 0),
+					endedAt: Date.UTC(2026, 6, 10, 9, 0, 5),
+					requests: 1,
+					totals: {
+						sessions: 1,
+						messages: 2,
+						requests: 1,
+						inputTokens: 100,
+						outputTokens: 50,
+						cacheReadTokens: 0,
+						cacheWriteTokens: 0,
+						reasoningTokens: 0,
+						costUsd: 0.01,
+						estimatedRequests: 0,
+						unpricedRequests: 0,
+					},
+					models: ["claude-sonnet-4"],
+				},
+			],
+			totalItems: 2,
+			truncated: false,
+			warnings: [],
+			childSessions: [],
+		});
+
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url === "/api/settings") {
+				return new Response(
+					JSON.stringify({
+						defaultDetailLevel: "chat",
+						singleExportDetailLevel: "chat",
+						singleExportIncludeTimestamps: true,
+						singleExportIncludeTokenStats: false,
+						singleExportIncludeReasoning: false,
+						singleExportIncludeSubagents: false,
+						singleExportScopeSubagentsToRange: true,
+						liveTrackingEnabled: false,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.startsWith("/api/sessions/claude/sess-a/export")) {
+				state.activeSignal = init?.signal ?? null;
+				const stream = new ReadableStream<Uint8Array>({
+					start(controller) {
+						state.streamController = controller;
+						controller.enqueue(
+							encoder.encode(
+								`${JSON.stringify({ type: "progress", completed: 1, total: 3, currentTitle: "Session A" })}\n`,
+							),
+						);
+						init?.signal?.addEventListener(
+							"abort",
+							() => {
+								try {
+									controller.error(new DOMException("Aborted", "AbortError"));
+								} catch {}
+							},
+							{ once: true },
+						);
+					},
+				});
+				return new Response(stream, {
+					status: 200,
+					headers: { "Content-Type": "application/x-ndjson; charset=utf-8" },
+				});
+			}
+			if (url.startsWith("/api/sessions/claude/sess-a")) {
+				return new Response(
+					JSON.stringify(makeSessionPayload("sess-a", "Session A")),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.startsWith("/api/sessions/claude/sess-b")) {
+				return new Response(
+					JSON.stringify(makeSessionPayload("sess-b", "Session B")),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url === "/api/dialog/directory") {
+				return new Response(
+					JSON.stringify({
+						supported: true,
+						path: "/tmp/exports",
+						cancelled: false,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url === "/api/dialog/reveal") {
+				const body = init?.body
+					? (JSON.parse(String(init.body)) as { path?: string })
+					: {};
+				if (body.path) revealCalls.push(body.path);
+				return new Response(JSON.stringify({ ok: true }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url.startsWith("/api/sessions")) {
+				return new Response(
+					JSON.stringify({ sessions: [], indexedAt: null, warnings: [] }),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({}), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		function NavBridge() {
+			const navigate = useNavigate();
+			state.navigateTo = (to: string) => {
+				void navigate(to);
+			};
+			return null;
+		}
+
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		root.render(
+			React.createElement(
+				I18nextProvider,
+				{ i18n },
+				React.createElement(
+					QueryClientProvider,
+					{ client: queryClient },
+					React.createElement(
+						SettingsProvider,
+						null,
+						React.createElement(
+							MemoryRouter,
+							{ initialEntries: ["/sessions/claude/sess-a"] },
+							React.createElement(
+								RangeProvider,
+								null,
+								React.createElement(NavBridge),
+								React.createElement(
+									Routes,
+									null,
+									React.createElement(Route, {
+										path: "/sessions/:harness/:sessionId",
+										element: React.createElement(SessionDetailPage),
+									}),
+								),
+							),
+						),
+					),
+				),
+			),
+		);
+		await sleep(80);
+
+		// 1. Start export on Session A -> spinning trigger + status pill with progress appear
+		const exportTrigger = document.body.querySelector(
+			"button[aria-label='Export']",
+		);
+		expect(exportTrigger).not.toBeNull();
+		click(exportTrigger);
+		await sleep(50);
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(80);
+
+		const pill = document.body.querySelector(
+			"[data-testid='session-export-status-pill']",
+		);
+		expect(pill).not.toBeNull();
+		expect(pill?.textContent).toContain("Exporting");
+		expect(pill?.textContent).toContain("1 / 3");
+		expect(pill?.textContent).toContain("Session A");
+		const spinningTrigger = document.body.querySelector(
+			"button[data-exporting='true']",
+		) as HTMLButtonElement | null;
+		expect(spinningTrigger).not.toBeNull();
+		expect(spinningTrigger?.disabled).toBe(false);
+
+		// 2. Click Cancel on the pill -> aborts fetch signal, clears UI, shows NO error dialog
+		click(
+			document.body.querySelector("[data-testid='session-export-pill-cancel']"),
+		);
+		await sleep(50);
+		expect(state.activeSignal?.aborted).toBe(true);
+		expect(
+			document.body.querySelector("[data-testid='session-export-status-pill']"),
+		).toBeNull();
+		expect(document.body.textContent).not.toContain("Export failed");
+
+		// 3. Start export on Session A again, then switch to Session B mid-export
+		state.streamController = null;
+		click(document.body.querySelector("button[aria-label='Export']"));
+		await sleep(50);
+		click(document.body.querySelector("[data-testid='export-submit-button']"));
+		await sleep(80);
+		expect(
+			document.body.querySelector("[data-testid='session-export-status-pill']"),
+		).not.toBeNull();
+
+		state.navigateTo?.("/sessions/claude/sess-b");
+		await sleep(80);
+
+		// Session B must NOT show Session A's progress pill or spinning icon
+		expect(
+			document.body.querySelector("[data-testid='session-export-status-pill']"),
+		).toBeNull();
+		expect(
+			document.body.querySelector("button[data-exporting='true']"),
+		).toBeNull();
+
+		// When Session A's in-flight export now resolves, Session B must NOT show a stale result dialog or revealPath
+		const getController = () => state.streamController;
+		const ctrl = getController();
+		expect(ctrl).not.toBeNull();
+		ctrl?.enqueue(
+			encoder.encode(
+				`${JSON.stringify({
+					type: "done",
+					result: {
+						path: "/tmp/exports/session-a.md",
+						filename: "session-a.md",
+						bytes: 120,
+						filesWritten: 1,
+						subagentCount: 0,
+					},
+				})}\n`,
+			),
+		);
+		ctrl?.close();
+		await sleep(80);
+
+		expect(revealCalls).toEqual([]);
+		expect(document.body.textContent).not.toContain(
+			"/tmp/exports/session-a.md",
+		);
+		expect(document.body.textContent).not.toContain("Saved to");
 	});
 });

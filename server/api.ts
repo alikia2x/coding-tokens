@@ -1677,31 +1677,163 @@ export async function handleApi(
 				);
 			}
 			const directory = validateExportDirectory(body.directory);
+			const singleExportOptions = {
+				includeTimestamps,
+				includeTokenStats,
+				includeReasoning,
+				includeAgentMessages,
+				includeSubagents,
+				scopeSubagentsToRange,
+				turnStart,
+				turnEnd,
+			};
+
+			if (body.stream === true) {
+				const encoder = new TextEncoder();
+				const downloadMode = body.download === true;
+				const exportAbort = new AbortController();
+				const onRequestAbort = () => exportAbort.abort();
+				if (request.signal.aborted) {
+					exportAbort.abort();
+				} else {
+					request.signal.addEventListener("abort", onRequestAbort, {
+						once: true,
+					});
+				}
+				const stream = new ReadableStream({
+					async start(controller) {
+						const emit = (payload: unknown) => {
+							try {
+								controller.enqueue(
+									encoder.encode(`${JSON.stringify(payload)}\n`),
+								);
+							} catch {}
+						};
+						try {
+							if (downloadMode) {
+								const rendered = await renderSingleSessionExport(
+									`${harness}:${sessionId}`,
+									level,
+									{
+										...singleExportOptions,
+										buildZip: true,
+										signal: exportAbort.signal,
+										onProgress: (progress) =>
+											emit({ type: "progress", ...progress }),
+									},
+								);
+								if (rendered.subagents.length > 0) {
+									const zipFilename = rendered.filename.replace(
+										/\.md$/iu,
+										".zip",
+									);
+									const zipBase64 =
+										rendered.zipBase64 ??
+										Buffer.from(
+											createZipArchive([
+												{ name: rendered.filename, content: rendered.markdown },
+												...rendered.subagents.map((sub) => ({
+													name: `subagents/${sub.filename}`,
+													content: sub.markdown,
+												})),
+											]),
+										).toString("base64");
+									const bytes =
+										rendered.zipBytesLength ??
+										Buffer.from(zipBase64, "base64").byteLength;
+									emit({
+										type: "done",
+										result: {
+											path: zipFilename,
+											filename: zipFilename,
+											bytes,
+											filesWritten: 1 + rendered.subagents.length,
+											subagentCount: rendered.subagents.length,
+										},
+										fileBase64: zipBase64,
+										filename: zipFilename,
+										contentType: "application/zip",
+									});
+								} else {
+									const mdBytes = Buffer.from(rendered.markdown, "utf8");
+									emit({
+										type: "done",
+										result: {
+											path: rendered.filename,
+											filename: rendered.filename,
+											bytes: mdBytes.byteLength,
+											filesWritten: 1,
+											subagentCount: 0,
+										},
+										fileBase64: mdBytes.toString("base64"),
+										filename: rendered.filename,
+										contentType: "text/markdown; charset=utf-8",
+									});
+								}
+							} else {
+								const result = await exportSessionMarkdown(
+									`${harness}:${sessionId}`,
+									level,
+									directory,
+									{
+										...singleExportOptions,
+										signal: exportAbort.signal,
+										onProgress: (progress) =>
+											emit({ type: "progress", ...progress }),
+									},
+								);
+								emit({ type: "done", result });
+							}
+						} catch (err) {
+							if (!(err instanceof DOMException && err.name === "AbortError")) {
+								emit({
+									type: "error",
+									error: err instanceof Error ? err.message : String(err),
+								});
+							}
+						} finally {
+							request.signal.removeEventListener("abort", onRequestAbort);
+							try {
+								controller.close();
+							} catch {}
+						}
+					},
+					cancel() {
+						exportAbort.abort();
+					},
+				});
+				return new Response(stream, {
+					headers: {
+						"Content-Type": "application/x-ndjson; charset=utf-8",
+						"Cache-Control": "no-cache",
+					},
+				});
+			}
+
 			if (body.download === true) {
 				const rendered = await renderSingleSessionExport(
 					`${harness}:${sessionId}`,
 					level,
 					{
-						includeTimestamps,
-						includeTokenStats,
-						includeReasoning,
-						includeAgentMessages,
-						includeSubagents,
-						scopeSubagentsToRange,
-						turnStart,
-						turnEnd,
+						...singleExportOptions,
+						buildZip: true,
+						signal: request.signal,
 					},
 				);
 				if (rendered.subagents.length > 0) {
-					const zipBytes = createZipArchive([
-						{ name: rendered.filename, content: rendered.markdown },
-						...rendered.subagents.map((sub) => ({
-							name: `subagents/${sub.filename}`,
-							content: sub.markdown,
-						})),
-					]);
+					const zipBuffer = rendered.zipBase64
+						? Buffer.from(rendered.zipBase64, "base64")
+						: Buffer.from(
+								createZipArchive([
+									{ name: rendered.filename, content: rendered.markdown },
+									...rendered.subagents.map((sub) => ({
+										name: `subagents/${sub.filename}`,
+										content: sub.markdown,
+									})),
+								]),
+							);
 					const zipFilename = rendered.filename.replace(/\.md$/iu, ".zip");
-					return new Response(Buffer.from(zipBytes), {
+					return new Response(zipBuffer, {
 						headers: {
 							"Content-Type": "application/zip",
 							"Content-Disposition": `attachment; filename="${zipFilename}"`,
@@ -1720,14 +1852,8 @@ export async function handleApi(
 				level,
 				directory,
 				{
-					includeTimestamps,
-					includeTokenStats,
-					includeReasoning,
-					includeAgentMessages,
-					includeSubagents,
-					scopeSubagentsToRange,
-					turnStart,
-					turnEnd,
+					...singleExportOptions,
+					signal: request.signal,
 				},
 			);
 			return json(result);

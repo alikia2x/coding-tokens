@@ -184,7 +184,7 @@ export function UsageChart({
 }) {
 	const t = useT();
 	const { code } = useDateLocale();
-	const gradientPrefix = useId().replace(/:/g, "");
+	const stackPrefix = useId().replace(/:/g, "");
 	const data = useMemo(
 		() => buckets.map((bucket) => pointOf(bucket, unit, code)),
 		[buckets, unit, code],
@@ -273,47 +273,6 @@ export function UsageChart({
 				<div className="mt-4 min-h-[270px] flex-1">
 					<ResponsiveContainer width="100%" height="100%">
 						<BarChart data={data} margin={CHART_MARGIN}>
-							<defs>
-								{tokenSeries.map((series) => (
-									<linearGradient
-										key={series.key}
-										id={`${gradientPrefix}-${series.key}`}
-										x1="0"
-										y1="0"
-										x2="0"
-										y2="1"
-									>
-										<stop
-											offset="0%"
-											stopColor={series.color}
-											stopOpacity={0.96}
-										/>
-										<stop
-											offset="100%"
-											stopColor={series.color}
-											stopOpacity={0.72}
-										/>
-									</linearGradient>
-								))}
-								<linearGradient
-									id={`${gradientPrefix}-costUsd`}
-									x1="0"
-									y1="0"
-									x2="0"
-									y2="1"
-								>
-									<stop
-										offset="0%"
-										stopColor="var(--chart-1)"
-										stopOpacity={0.96}
-									/>
-									<stop
-										offset="100%"
-										stopColor="var(--chart-1)"
-										stopOpacity={0.68}
-									/>
-								</linearGradient>
-							</defs>
 							<CartesianGrid
 								vertical={false}
 								stroke="var(--chart-grid)"
@@ -349,14 +308,14 @@ export function UsageChart({
 							/>
 							{metric === "tokens" ? (
 								<BarStack
-									stackId={`tokens-${gradientPrefix}`}
+									stackId={`tokens-${stackPrefix}`}
 									radius={BAR_TOP_RADIUS}
 								>
 									{tokenSeries.map((series) => (
 										<Bar
 											key={series.key}
 											dataKey={series.key}
-											fill={`url(#${gradientPrefix}-${series.key})`}
+											fill={series.color}
 											isAnimationActive={false}
 											maxBarSize={28}
 										/>
@@ -365,7 +324,7 @@ export function UsageChart({
 							) : (
 								<Bar
 									dataKey="costUsd"
-									fill={`url(#${gradientPrefix}-costUsd)`}
+									fill="var(--chart-1)"
 									radius={BAR_TOP_RADIUS}
 									isAnimationActive={false}
 									maxBarSize={28}

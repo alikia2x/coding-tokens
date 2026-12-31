@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -8,40 +9,50 @@ import type {
 	SessionDetailLevel,
 	SessionExportOptions,
 	SessionExportResult,
-	UsageRecord,
 } from "@shared/types";
-import {
-	createZipArchive,
-	filterSessionByTurnRange,
-	renderSessionMarkdown,
-} from "../../src/exporter";
+import { createZipArchive } from "../../src/exporter";
 import { defaultPlatformPathService } from "../../src/platform/paths";
-import type { TranscriptSession } from "../../src/types";
 import {
-	loadSessionTranscript,
-	loadSessionTranscriptsBatch,
-} from "./session-detail";
-import {
+	type BatchExportWorkerRequest,
 	collectDescendantSubagentKeys,
 	computeExportRelativePath,
 	type ExportWorkerEvent,
 	type ExportWorkerItem,
-	type ExportWorkerRequest,
 	groupSubagentRelativePath,
 	planBatchExportKeys,
 	resolveExportTitle,
-	safeFilename,
+	type SingleExportWorkerEvent,
+	type SingleExportWorkerRequest,
+	sessionTimestampWindow,
+	type TimestampWindow,
+	timestampWindowsOverlap,
 	uniqueRelativePath,
 } from "./session-export-format";
 import { store } from "./store";
 import { resolveWorkerCommand } from "./worker-command";
 
-export type { SessionExportResult };
+export type { SessionExportResult, TimestampWindow };
+export { sessionTimestampWindow, timestampWindowsOverlap };
+
+export interface SingleExportProgress {
+	completed: number;
+	total: number;
+	currentTitle?: string;
+}
+
+export interface SingleSessionExportExecutionOptions
+	extends SessionExportOptions {
+	signal?: AbortSignal;
+	onProgress?: (progress: SingleExportProgress) => void;
+	buildZip?: boolean;
+}
 
 export interface RenderedSingleSessionExport {
 	filename: string;
 	markdown: string;
 	subagents: Array<{ filename: string; markdown: string }>;
+	zipBase64?: string;
+	zipBytesLength?: number;
 }
 
 const WORKER_STALL_TIMEOUT_MS = 45_000;
@@ -65,10 +76,6 @@ function uniqueExtensionPath(
 	return candidate;
 }
 
-function uniquePath(directory: string, base: string): string {
-	return uniqueExtensionPath(directory, base, ".md");
-}
-
 function uniqueFolderPath(directory: string, base: string): string {
 	let candidate = path.join(directory, base);
 	let index = 2;
@@ -79,41 +86,39 @@ function uniqueFolderPath(directory: string, base: string): string {
 	return candidate;
 }
 
-export interface TimestampWindow {
-	min: number;
-	max: number;
+async function pathExists(candidate: string): Promise<boolean> {
+	try {
+		await access(candidate);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
-export function sessionTimestampWindow(
-	session: Pick<TranscriptSession, "items" | "startedAt">,
-	records: readonly UsageRecord[],
-	metaStartedAt?: number | null,
-): TimestampWindow | null {
-	let min = Infinity;
-	let max = -Infinity;
-	const consider = (ts: number | null | undefined) => {
-		if (ts !== null && ts !== undefined && Number.isFinite(ts)) {
-			if (ts < min) min = ts;
-			if (ts > max) max = ts;
-		}
-	};
-	consider(session.startedAt);
-	consider(metaStartedAt);
-	for (const item of session.items) {
-		consider(item.timestamp);
+async function uniquePathAsync(
+	directory: string,
+	base: string,
+): Promise<string> {
+	let candidate = path.join(directory, `${base}.md`);
+	let index = 2;
+	while (await pathExists(candidate)) {
+		candidate = path.join(directory, `${base}-${index}.md`);
+		index += 1;
 	}
-	for (const record of records) {
-		consider(record.timestamp);
-	}
-	return min <= max ? { min, max } : null;
+	return candidate;
 }
 
-export function timestampWindowsOverlap(
-	a: TimestampWindow | null,
-	b: TimestampWindow | null,
-): boolean {
-	if (!a || !b) return true;
-	return a.max >= b.min && a.min <= b.max;
+async function uniqueFolderPathAsync(
+	directory: string,
+	base: string,
+): Promise<string> {
+	let candidate = path.join(directory, base);
+	let index = 2;
+	while (await pathExists(candidate)) {
+		candidate = path.join(directory, `${base}-${index}`);
+		index += 1;
+	}
+	return candidate;
 }
 
 function validateTurnRangeOptions(turnStart?: number, turnEnd?: number): void {
@@ -140,157 +145,309 @@ function validateTurnRangeOptions(turnStart?: number, turnEnd?: number): void {
 	}
 }
 
+async function runSingleSessionExportWorker(
+	payload: SingleExportWorkerRequest,
+	options?: {
+		signal?: AbortSignal;
+		onProgress?: (progress: SingleExportProgress) => void;
+	},
+): Promise<RenderedSingleSessionExport> {
+	if (options?.signal?.aborted) {
+		throw new DOMException("Export cancelled", "AbortError");
+	}
+
+	const cmd = resolveWorkerCommand("export-worker.ts");
+	const [command, ...cmdArgs] = cmd;
+	if (!command) {
+		throw new Error("Worker command is empty");
+	}
+	const proc = spawn(command, cmdArgs, {
+		env: {
+			...process.env,
+			CODING_TOKENS_WORKER: "batch-export",
+		},
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+
+	let stalled = false;
+	let watchdog: ReturnType<typeof setTimeout> | null = null;
+	const resetWatchdog = () => {
+		if (watchdog) clearTimeout(watchdog);
+		watchdog = setTimeout(() => {
+			stalled = true;
+			try {
+				proc.kill("SIGKILL");
+			} catch {}
+		}, WORKER_STALL_TIMEOUT_MS);
+	};
+	resetWatchdog();
+
+	const killWorker = () => {
+		if (watchdog) {
+			clearTimeout(watchdog);
+			watchdog = null;
+		}
+		try {
+			proc.kill("SIGKILL");
+		} catch {}
+	};
+
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let stderrTail = "";
+	let workerResult: RenderedSingleSessionExport | null = null;
+	let workerError: string | null = null;
+
+	const processLine = (line: string) => {
+		if (!line.trim()) return;
+		resetWatchdog();
+		const event = JSON.parse(line) as SingleExportWorkerEvent;
+		if (event.type === "progress") {
+			options?.onProgress?.({
+				completed: event.completed,
+				total: event.total,
+				currentTitle: event.currentTitle,
+			});
+		} else if (event.type === "result") {
+			workerResult = {
+				filename: event.filename,
+				markdown: event.markdown,
+				subagents: event.subagents,
+				...(event.zipBase64 !== undefined
+					? { zipBase64: event.zipBase64 }
+					: {}),
+				...(event.zipBytesLength !== undefined
+					? { zipBytesLength: event.zipBytesLength }
+					: {}),
+			};
+		} else if (event.type === "error") {
+			workerError = event.error;
+		}
+	};
+
+	return await new Promise<RenderedSingleSessionExport>((resolve, reject) => {
+		let settled = false;
+		const cleanup = () => {
+			if (watchdog) {
+				clearTimeout(watchdog);
+				watchdog = null;
+			}
+			options?.signal?.removeEventListener("abort", onAbort);
+		};
+
+		const onAbort = () => {
+			killWorker();
+			if (!settled) {
+				settled = true;
+				cleanup();
+				reject(new DOMException("Export cancelled", "AbortError"));
+			}
+		};
+
+		if (options?.signal?.aborted) {
+			onAbort();
+			return;
+		}
+		options?.signal?.addEventListener("abort", onAbort, { once: true });
+
+		proc.stdout?.on("data", (chunk: Buffer | string) => {
+			if (options?.signal?.aborted) {
+				onAbort();
+				return;
+			}
+			const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+			buffer += decoder.decode(bytes, { stream: true });
+			let nl = buffer.indexOf("\n");
+			while (nl !== -1) {
+				const line = buffer.slice(0, nl);
+				buffer = buffer.slice(nl + 1);
+				try {
+					processLine(line);
+				} catch (err) {
+					killWorker();
+					if (!settled) {
+						settled = true;
+						cleanup();
+						reject(err);
+					}
+					return;
+				}
+				nl = buffer.indexOf("\n");
+			}
+		});
+
+		proc.stderr?.on("data", (chunk: Buffer | string) => {
+			const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+			if (stderrTail.length < 4096) {
+				stderrTail += text.slice(0, 4096 - stderrTail.length);
+			}
+		});
+
+		proc.on("error", (err) => {
+			cleanup();
+			if (!settled) {
+				settled = true;
+				reject(err);
+			}
+		});
+
+		proc.on("close", (code) => {
+			cleanup();
+			if (settled) return;
+			if (options?.signal?.aborted) {
+				settled = true;
+				reject(new DOMException("Export cancelled", "AbortError"));
+				return;
+			}
+			try {
+				const tail = (buffer + decoder.decode()).trim();
+				if (tail) processLine(tail);
+			} catch (err) {
+				settled = true;
+				reject(err);
+				return;
+			}
+			settled = true;
+			if (workerResult) {
+				resolve(workerResult);
+				return;
+			}
+			if (workerError) {
+				reject(new Error(workerError));
+				return;
+			}
+			if (stalled) {
+				reject(new Error("Session export timed out in isolated worker"));
+				return;
+			}
+			reject(
+				new Error(
+					stderrTail.trim() ||
+						`Session export worker exited with code ${code ?? 1}`,
+				),
+			);
+		});
+
+		if (proc.stdin) {
+			proc.stdin.on("error", () => {
+				// Ignore broken pipe if worker exits early.
+			});
+			proc.stdin.end(JSON.stringify(payload));
+		}
+	});
+}
+
 export async function renderSingleSessionExport(
 	key: string,
 	detail: SessionDetailLevel,
-	options?: SessionExportOptions,
+	options?: SingleSessionExportExecutionOptions,
 ): Promise<RenderedSingleSessionExport> {
 	validateTurnRangeOptions(options?.turnStart, options?.turnEnd);
-	const loaded = await loadSessionTranscript(key);
-	if (!loaded.ok)
-		throw new Error(loaded.warnings.at(-1) ?? "Session could not be loaded");
-	const { meta, records, session } = loaded.value;
-	session.usageRecords = records;
-	session.isSubagent = session.isSubagent || meta.isSubagent;
-	session.isReview = session.isReview || meta.isReview;
-	session.parentSessionId ??= meta.parentSessionId ?? null;
-	session.title = resolveExportTitle(
-		meta.title,
-		session.title,
-		session.harness,
-	);
-	const includeTimestamps = options?.includeTimestamps ?? true;
-	const includeTokenStats = options?.includeTokenStats ?? false;
-	const includeReasoning = options?.includeReasoning;
-	const includeAgentMessages = options?.includeAgentMessages;
-	const scopeSubagentsToRange = options?.scopeSubagentsToRange !== false;
-	const hasTurnRange =
-		options?.turnStart !== undefined || options?.turnEnd !== undefined;
-	const filtered = hasTurnRange
-		? filterSessionByTurnRange(session, {
-				start: options?.turnStart,
-				end: options?.turnEnd,
-			})
-		: null;
-	const rangeWindow: TimestampWindow | null =
-		filtered && filtered.minTimestamp !== null && filtered.maxTimestamp !== null
-			? { min: filtered.minTimestamp, max: filtered.maxTimestamp }
-			: null;
-	const turnSuffix =
-		filtered && filtered.totalTurns > 0 && filtered.start <= filtered.end
-			? `-turns-${filtered.start}-${filtered.end}`
-			: "";
-
-	const markdown = renderSessionMarkdown(session, {
-		detail,
-		includeTimestamps,
-		includeTokenStats,
-		includeReasoning,
-		includeAgentMessages,
-		turnStart: options?.turnStart,
-		turnEnd: options?.turnEnd,
-	});
-	if (!markdown) {
-		throw new Error(
-			hasTurnRange
-				? "No messages in the selected turn range at this detail level"
-				: "No messages at this detail level",
-		);
+	if (options?.signal?.aborted) {
+		throw new DOMException("Export cancelled", "AbortError");
 	}
-	const base = `${safeFilename(session.title ?? session.sessionId)}-${safeFilename(
-		session.sessionId,
-	).slice(-8)}${turnSuffix}`;
-	const filename = `${base}.md`;
-	const subagents: Array<{ filename: string; markdown: string }> = [];
+	await store.ensureHydrated();
+	if (options?.signal?.aborted) {
+		throw new DOMException("Export cancelled", "AbortError");
+	}
+	const entry = store.sessionEntry(key);
+	if (!entry) {
+		throw new Error("Session not found");
+	}
+	const meta = store.ensureSessionSource(entry);
+	const parent: ExportWorkerItem = {
+		key,
+		meta,
+		records: entry.records,
+	};
 
+	const subagents: ExportWorkerItem[] = [];
 	if (options?.includeSubagents) {
 		const descendantKeys = collectDescendantSubagentKeys(
 			key,
 			store.catalogEntries(),
 		);
-		if (descendantKeys.length > 0) {
-			const loadedSubs = await loadSessionTranscriptsBatch(descendantKeys);
-			const usedNames = new Set<string>();
-			for (const subKey of descendantKeys) {
-				const subLoaded = loadedSubs.get(subKey);
-				if (!subLoaded?.ok) continue;
-				const {
-					meta: subMeta,
-					records: subRecords,
-					session: subSession,
-				} = subLoaded.value;
-				if (hasTurnRange && scopeSubagentsToRange) {
-					const subWindow = sessionTimestampWindow(
-						subSession,
-						subRecords,
-						subMeta.startedAt,
-					);
-					if (!timestampWindowsOverlap(rangeWindow, subWindow)) {
-						continue;
-					}
-				}
-				subSession.usageRecords = subRecords;
-				subSession.isSubagent = subSession.isSubagent || subMeta.isSubagent;
-				subSession.isReview = subSession.isReview || subMeta.isReview;
-				subSession.parentSessionId ??= subMeta.parentSessionId ?? null;
-				subSession.title = resolveExportTitle(
-					subMeta.title,
-					subSession.title,
-					subSession.harness,
-				);
-				const subMarkdown = renderSessionMarkdown(subSession, {
-					detail,
-					includeTimestamps,
-					includeTokenStats,
-					includeReasoning,
-					includeAgentMessages,
-				});
-				if (!subMarkdown) continue;
-				const subBase = `${safeFilename(subSession.title ?? subSession.sessionId)}-${safeFilename(
-					subSession.sessionId,
-				).slice(-8)}`;
-				subagents.push({
-					filename: uniqueRelativePath(usedNames, `${subBase}.md`),
-					markdown: subMarkdown,
-				});
-			}
+		for (const subKey of descendantKeys) {
+			const subEntry = store.sessionEntry(subKey);
+			if (!subEntry) continue;
+			const subMeta = store.ensureSessionSource(subEntry);
+			subagents.push({
+				key: subKey,
+				meta: subMeta,
+				records: subEntry.records,
+			});
 		}
 	}
 
-	return { filename, markdown, subagents };
+	const initialTitle = resolveExportTitle(meta.title, undefined, meta.harness)
+		.replace(/\s+/gu, " ")
+		.trim()
+		.slice(0, 80);
+	options?.onProgress?.({
+		completed: 0,
+		total: 1 + subagents.length,
+		currentTitle: initialTitle || undefined,
+	});
+
+	return await runSingleSessionExportWorker(
+		{
+			mode: "single",
+			parent,
+			subagents,
+			detail,
+			includeTimestamps: options?.includeTimestamps ?? true,
+			includeTokenStats: options?.includeTokenStats ?? false,
+			includeReasoning: options?.includeReasoning,
+			includeAgentMessages: options?.includeAgentMessages,
+			scopeSubagentsToRange: options?.scopeSubagentsToRange !== false,
+			turnStart: options?.turnStart,
+			turnEnd: options?.turnEnd,
+			buildZip: options?.buildZip,
+		},
+		{
+			signal: options?.signal,
+			onProgress: options?.onProgress,
+		},
+	);
 }
 
 export async function exportSessionMarkdown(
 	key: string,
 	detail: SessionDetailLevel,
 	directory?: string,
-	options?: SessionExportOptions,
+	options?: SingleSessionExportExecutionOptions,
 ): Promise<SessionExportResult> {
 	const { filename, markdown, subagents } = await renderSingleSessionExport(
 		key,
 		detail,
 		options,
 	);
+	if (options?.signal?.aborted) {
+		throw new DOMException("Export cancelled", "AbortError");
+	}
 	const base = filename.replace(/\.md$/u, "");
 	const targetDirectory = directory
 		? defaultPlatformPathService.normalize(directory)
 		: path.join(defaultPlatformPathService.getHomeDir(), "Downloads");
-	mkdirSync(targetDirectory, { recursive: true });
+	await mkdir(targetDirectory, { recursive: true });
 
 	if (subagents.length > 0) {
-		const bundleDir = uniqueFolderPath(targetDirectory, base);
-		mkdirSync(bundleDir, { recursive: true });
-		const destination = uniquePath(bundleDir, base);
-		writeFileSync(destination, markdown, "utf8");
+		const bundleDir = await uniqueFolderPathAsync(targetDirectory, base);
+		await mkdir(bundleDir, { recursive: true });
+		const destination = await uniquePathAsync(bundleDir, base);
+		await writeFile(destination, markdown, "utf8");
 		let totalBytes = Buffer.byteLength(markdown, "utf8");
 		let subagentCount = 0;
 
 		const subagentsDir = path.join(bundleDir, "subagents");
-		mkdirSync(subagentsDir, { recursive: true });
+		await mkdir(subagentsDir, { recursive: true });
 		for (const sub of subagents) {
+			if (options?.signal?.aborted) {
+				throw new DOMException("Export cancelled", "AbortError");
+			}
 			const subBase = sub.filename.replace(/\.md$/u, "");
-			const subDest = uniquePath(subagentsDir, subBase);
-			writeFileSync(subDest, sub.markdown, "utf8");
+			const subDest = await uniquePathAsync(subagentsDir, subBase);
+			await writeFile(subDest, sub.markdown, "utf8");
 			totalBytes += Buffer.byteLength(sub.markdown, "utf8");
 			subagentCount += 1;
 		}
@@ -304,8 +461,8 @@ export async function exportSessionMarkdown(
 		};
 	}
 
-	const destination = uniquePath(targetDirectory, base);
-	writeFileSync(destination, markdown, "utf8");
+	const destination = await uniquePathAsync(targetDirectory, base);
+	await writeFile(destination, markdown, "utf8");
 
 	return {
 		path: destination,
@@ -350,7 +507,8 @@ async function runSingleWorkerShard(
 	const rendered = new Map<string, { rawRelative: string; content: string }>();
 	const warningsByKey = new Map<string, string>();
 	const settledKeys = new Set<string>();
-	const payload: ExportWorkerRequest = {
+	const payload: BatchExportWorkerRequest = {
+		mode: "batch",
 		items,
 		detail: options.detail,
 		includeTimestamps: options.includeTimestamps,

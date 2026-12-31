@@ -1,4 +1,3 @@
-import { useId } from "react";
 import { useT } from "~/lib/i18n";
 
 interface Point {
@@ -30,7 +29,6 @@ export function Sparkline({
 	className?: string;
 }) {
 	const t = useT();
-	const gradientId = useId().replace(/:/g, "");
 	if (values.length === 0) return null;
 	const width = 96;
 	const height = 24;
@@ -42,12 +40,6 @@ export function Sparkline({
 		y: height - (value / max) * (height - 4) - 2,
 	}));
 	const linePath = buildSmoothLinePath(coords, width);
-	const first = coords[0];
-	const last = coords.at(-1);
-	const areaPath =
-		coords.length > 1 && first && last
-			? `${linePath} L ${last.x},${height} L ${first.x},${height} Z`
-			: null;
 
 	return (
 		<svg
@@ -57,17 +49,6 @@ export function Sparkline({
 			aria-label={t("metric.costTrend")}
 			preserveAspectRatio="none"
 		>
-			{areaPath ? (
-				<>
-					<defs>
-						<linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-							<stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.14} />
-							<stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
-						</linearGradient>
-					</defs>
-					<path d={areaPath} fill={`url(#${gradientId})`} />
-				</>
-			) : null}
 			<path
 				d={linePath}
 				fill="none"

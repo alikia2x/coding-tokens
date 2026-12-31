@@ -177,6 +177,15 @@ async function readJsonResponse<T>(
 	return (await response.json()) as T;
 }
 
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i += 1) {
+		bytes[i] = binary.charCodeAt(i);
+	}
+	return bytes;
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string): void {
 	const url = URL.createObjectURL(blob);
 	const anchor = document.createElement("a");
@@ -204,15 +213,30 @@ export interface SingleSessionExportRequestOptions {
 	turnEnd?: number;
 }
 
+export interface SingleSessionExportProgress {
+	completed: number;
+	total: number;
+	currentTitle?: string;
+}
+
+export interface SingleSessionExportStreamOptions
+	extends SingleSessionExportRequestOptions {
+	directory?: string;
+	download?: boolean;
+	signal?: AbortSignal;
+	onProgress?: (progress: SingleSessionExportProgress) => void;
+}
+
 function buildSingleSessionExportBody(
 	level: SessionDetailLevel,
 	options?: SingleSessionExportRequestOptions,
-	extra?: { directory?: string; download?: boolean },
+	extra?: { directory?: string; download?: boolean; stream?: boolean },
 ) {
 	return {
 		level,
 		...(extra?.directory ? { directory: extra.directory } : {}),
 		...(extra?.download ? { download: true } : {}),
+		...(extra?.stream ? { stream: true } : {}),
 		...(options?.includeTimestamps !== undefined
 			? { includeTimestamps: options.includeTimestamps }
 			: {}),
@@ -513,6 +537,143 @@ export const api = {
 		triggerBlobDownload(blob, filename);
 		return filename;
 	},
+	exportSessionStream: async (
+		harness: string,
+		sessionId: string,
+		level: SessionDetailLevel,
+		options?: SingleSessionExportStreamOptions,
+	): Promise<SessionExportResult> => {
+		const url = `/api/sessions/${encodeURIComponent(harness)}/${encodeURIComponent(
+			sessionId,
+		)}/export`;
+		const response = await fetch(url, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			signal: options?.signal,
+			body: JSON.stringify(
+				buildSingleSessionExportBody(level, options, {
+					directory: options?.directory,
+					download: options?.download,
+					stream: true,
+				}),
+			),
+		});
+		if (!response.ok) {
+			throw new ApiError(
+				await readErrorMessage(response, `HTTP ${response.status}`),
+				response.status,
+			);
+		}
+		if (response.headers.get("Content-Type")?.includes("application/json")) {
+			return (await response.json()) as SessionExportResult;
+		}
+		const reader = response.body?.getReader();
+		if (!reader) {
+			if (options?.download) {
+				const disposition = response.headers.get("Content-Disposition") ?? "";
+				const match = disposition.match(/filename="([^"]+)"/u);
+				const filename = match?.[1] ?? "session.md";
+				const blob = await response.blob();
+				if (!options.signal?.aborted) {
+					triggerBlobDownload(blob, filename);
+				}
+				return { path: filename, filename, bytes: blob.size };
+			}
+			return sendJson(
+				url,
+				"POST",
+				buildSingleSessionExportBody(level, options, {
+					directory: options?.directory,
+				}),
+				undefined,
+				{ signal: options?.signal },
+			);
+		}
+
+		const decoder = new TextDecoder();
+		let buffer = "";
+		let finalResult: SessionExportResult | null = null;
+		const processLine = (line: string): void => {
+			const trimmed = line.trim();
+			if (!trimmed) return;
+			const event = JSON.parse(trimmed) as
+				| {
+						type: "progress";
+						completed: number;
+						total: number;
+						currentTitle?: string;
+				  }
+				| {
+						type: "done";
+						result: SessionExportResult;
+						fileBase64?: string;
+						filename?: string;
+						contentType?: string;
+				  }
+				| { type: "error"; error: string };
+			if (event.type === "progress") {
+				options?.onProgress?.({
+					completed: event.completed,
+					total: event.total,
+					currentTitle: event.currentTitle,
+				});
+			} else if (event.type === "error") {
+				throw new Error(event.error);
+			} else if (event.type === "done") {
+				if (event.fileBase64 && !options?.signal?.aborted) {
+					const bytes = base64ToBytes(event.fileBase64);
+					const blob = new Blob([bytes], {
+						type: event.contentType || "text/markdown; charset=utf-8",
+					});
+					triggerBlobDownload(blob, event.filename || event.result.filename);
+				}
+				finalResult = event.result;
+			}
+		};
+
+		const onAbort = () => {
+			void reader.cancel().catch(() => {});
+		};
+		if (options?.signal) {
+			if (options.signal.aborted) {
+				onAbort();
+				throw new DOMException("Export cancelled", "AbortError");
+			}
+			options.signal.addEventListener("abort", onAbort, { once: true });
+		}
+
+		try {
+			while (true) {
+				const { done, value } = await reader.read();
+				if (options?.signal?.aborted) {
+					throw new DOMException("Export cancelled", "AbortError");
+				}
+				if (value) {
+					buffer += decoder.decode(value, { stream: !done });
+				}
+				if (done) {
+					buffer += decoder.decode();
+					for (const line of buffer.split("\n")) {
+						processLine(line);
+					}
+					break;
+				}
+				const lines = buffer.split("\n");
+				buffer = lines.pop() ?? "";
+				for (const line of lines) {
+					processLine(line);
+				}
+			}
+		} finally {
+			options?.signal?.removeEventListener("abort", onAbort);
+			reader.releaseLock();
+		}
+
+		if (!finalResult) {
+			throw new Error("Export stream ended unexpectedly");
+		}
+		return finalResult;
+	},
 	exportSessionsBatch: (options: {
 		keys: string[];
 		level: SessionDetailLevel;
@@ -614,12 +775,8 @@ export const api = {
 			} else if (event.type === "error") {
 				throw new Error(event.error);
 			} else if (event.type === "done") {
-				if (event.zipBase64) {
-					const binary = atob(event.zipBase64);
-					const bytes = new Uint8Array(binary.length);
-					for (let i = 0; i < binary.length; i += 1) {
-						bytes[i] = binary.charCodeAt(i);
-					}
+				if (event.zipBase64 && !options.signal?.aborted) {
+					const bytes = base64ToBytes(event.zipBase64);
 					const blob = new Blob([bytes], { type: "application/zip" });
 					triggerBlobDownload(blob, event.result.filename);
 				}

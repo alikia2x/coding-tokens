@@ -1,5 +1,11 @@
+import { statSync } from "node:fs";
 import type { HarnessName } from "@shared/types";
 import { HARNESS_LABELS } from "@shared/types";
+import {
+	createZipArchive,
+	filterSessionByTurnRange,
+	renderSessionMarkdown,
+} from "../../src/exporter";
 import { defaultPlatformPathService } from "../../src/platform/paths";
 import { defaultHarnessRegistry } from "../../src/providers/registry";
 import { readTranscriptSources } from "../../src/transcripts";
@@ -9,11 +15,116 @@ import {
 	type ExportWorkerItem,
 	type ExportWorkerRequest,
 	renderExportSessionItem,
+	resolveExportTitle,
+	type SingleExportWorkerEvent,
+	type SingleExportWorkerRequest,
+	safeFilename,
+	sessionTimestampWindow,
+	type TimestampWindow,
+	timestampWindowsOverlap,
+	uniqueRelativePath,
 } from "./session-export-format";
 import { appendAll } from "./totals";
 
 function emitEvent(event: ExportWorkerEvent): void {
 	process.stdout.write(`${JSON.stringify(event)}\n`);
+}
+
+async function emitSingleEvent(event: SingleExportWorkerEvent): Promise<void> {
+	const line = `${JSON.stringify(event)}\n`;
+	if (!process.stdout.write(line)) {
+		await new Promise<void>((resolve) => {
+			process.stdout.once("drain", resolve);
+		});
+	}
+}
+
+function isRegularFileSync(filePath: string): boolean {
+	try {
+		return statSync(filePath).isFile();
+	} catch {
+		return false;
+	}
+}
+
+async function loadSingleParentTranscript(
+	item: ExportWorkerItem,
+): Promise<
+	{ ok: true; session: TranscriptSession } | { ok: false; error: string }
+> {
+	const { meta, records } = item;
+	const provider = defaultHarnessRegistry.get(meta.harness);
+	const resolvedFiles = provider?.resolveSessionFiles
+		? provider.resolveSessionFiles(defaultPlatformPathService, meta.sessionId)
+		: [];
+	const trackedPaths = new Set<string>(resolvedFiles);
+	if (meta.source?.path) trackedPaths.add(meta.source.path);
+
+	if (
+		provider?.readTranscripts &&
+		meta.source?.kind === "file" &&
+		meta.harness !== "opencode"
+	) {
+		try {
+			const targetFiles = new Set<string>(resolvedFiles);
+			if (isRegularFileSync(meta.source.path)) {
+				targetFiles.add(meta.source.path);
+			}
+			if (targetFiles.size > 0) {
+				const batch = await provider.readTranscripts(
+					defaultPlatformPathService,
+					targetFiles,
+				);
+				const session = batch.sessions.find(
+					(candidate) => candidate.sessionId === meta.sessionId,
+				);
+				if (session) {
+					session.usageRecords = records;
+					return { ok: true, session };
+				}
+			}
+		} catch {}
+	}
+
+	if (provider) {
+		try {
+			const session = await provider.readTranscript(
+				defaultPlatformPathService,
+				meta.sessionId,
+			);
+			if (session) {
+				session.usageRecords = records;
+				return { ok: true, session };
+			}
+		} catch {}
+	}
+
+	const harnessLabel =
+		provider?.metadata.displayName ??
+		HARNESS_LABELS[meta.harness] ??
+		meta.harness;
+	if (!trackedPaths.size) {
+		return {
+			ok: false,
+			error: `${harnessLabel}: no transcript file was found`,
+		};
+	}
+
+	const results = readTranscriptSources([meta.harness], {
+		[meta.harness]: trackedPaths,
+	});
+	const result = results[0];
+	const session = result?.sessions.find(
+		(candidate) => candidate.sessionId === meta.sessionId,
+	);
+	if (!session) {
+		return {
+			ok: false,
+			error: `${harnessLabel}: transcript could not be read`,
+		};
+	}
+	session.usageRecords = records;
+	return { ok: true, session };
 }
 
 function resolveBatchTargets(
@@ -104,14 +215,231 @@ async function loadChunkTranscripts(
 	return { bySessionId, warnings };
 }
 
+async function runSingleExportWorker(
+	request: SingleExportWorkerRequest,
+): Promise<void> {
+	try {
+		await runSingleExportWorkerBody(request);
+	} catch (error) {
+		await emitSingleEvent({
+			type: "error",
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+async function runSingleExportWorkerBody(
+	request: SingleExportWorkerRequest,
+): Promise<void> {
+	const total = 1 + request.subagents.length;
+	const loaded = await loadSingleParentTranscript(request.parent);
+	if (!loaded.ok) {
+		await emitSingleEvent({ type: "error", error: loaded.error });
+		return;
+	}
+
+	const { meta, records } = request.parent;
+	const session = loaded.session;
+	session.usageRecords = records;
+	session.isSubagent = session.isSubagent || meta.isSubagent;
+	session.isReview = session.isReview || meta.isReview;
+	session.parentSessionId ??= meta.parentSessionId ?? null;
+	session.title = resolveExportTitle(
+		meta.title,
+		session.title,
+		session.harness,
+	);
+
+	const parentTitle = session.title.replace(/\s+/gu, " ").trim().slice(0, 80);
+	const hasTurnRange =
+		request.turnStart !== undefined || request.turnEnd !== undefined;
+	const filtered = hasTurnRange
+		? filterSessionByTurnRange(session, {
+				start: request.turnStart,
+				end: request.turnEnd,
+			})
+		: null;
+	const rangeWindow: TimestampWindow | null =
+		filtered && filtered.minTimestamp !== null && filtered.maxTimestamp !== null
+			? { min: filtered.minTimestamp, max: filtered.maxTimestamp }
+			: null;
+	const turnSuffix =
+		filtered && filtered.totalTurns > 0 && filtered.start <= filtered.end
+			? `-turns-${filtered.start}-${filtered.end}`
+			: "";
+
+	const markdown = renderSessionMarkdown(session, {
+		detail: request.detail,
+		includeTimestamps: request.includeTimestamps,
+		includeTokenStats: request.includeTokenStats,
+		includeReasoning: request.includeReasoning,
+		includeAgentMessages: request.includeAgentMessages,
+		turnStart: request.turnStart,
+		turnEnd: request.turnEnd,
+	});
+	if (!markdown) {
+		await emitSingleEvent({
+			type: "error",
+			error: hasTurnRange
+				? "No messages in the selected turn range at this detail level"
+				: "No messages at this detail level",
+		});
+		return;
+	}
+
+	let completed = 1;
+	await emitSingleEvent({
+		type: "progress",
+		completed,
+		total,
+		currentTitle: parentTitle || undefined,
+	});
+
+	const base = `${safeFilename(session.title ?? session.sessionId)}-${safeFilename(
+		session.sessionId,
+	).slice(-8)}${turnSuffix}`;
+	const filename = `${base}.md`;
+	const subagents: Array<{ filename: string; markdown: string }> = [];
+
+	if (request.subagents.length > 0) {
+		const usedNames = new Set<string>();
+		let index = 0;
+		while (index < request.subagents.length) {
+			const first = request.subagents[index];
+			if (!first) break;
+			const harness = first.meta.harness;
+			const maxChunk = harness === "opencode" ? request.subagents.length : 8;
+			const chunk: ExportWorkerItem[] = [];
+			while (
+				index < request.subagents.length &&
+				chunk.length < maxChunk &&
+				request.subagents[index]?.meta.harness === harness
+			) {
+				const nextItem = request.subagents[index];
+				if (nextItem) chunk.push(nextItem);
+				index += 1;
+			}
+
+			const provider = defaultHarnessRegistry.get(harness);
+			const { bySessionId } = await loadChunkTranscripts(harness, chunk);
+
+			for (const subItem of chunk) {
+				let subSession = bySessionId.get(subItem.meta.sessionId);
+				if (!subSession && provider) {
+					try {
+						subSession =
+							(await provider.readTranscript(
+								defaultPlatformPathService,
+								subItem.meta.sessionId,
+							)) ?? undefined;
+					} catch {}
+				}
+
+				const fallbackTitle = subItem.meta.title
+					?.replace(/\s+/gu, " ")
+					.trim()
+					.slice(0, 80);
+				let currentTitle = fallbackTitle;
+
+				if (subSession) {
+					let include = true;
+					if (hasTurnRange && request.scopeSubagentsToRange) {
+						const subWindow = sessionTimestampWindow(
+							subSession,
+							subItem.records,
+							subItem.meta.startedAt,
+						);
+						if (!timestampWindowsOverlap(rangeWindow, subWindow)) {
+							include = false;
+						}
+					}
+
+					if (include) {
+						subSession.usageRecords = subItem.records;
+						subSession.isSubagent =
+							subSession.isSubagent || subItem.meta.isSubagent;
+						subSession.isReview = subSession.isReview || subItem.meta.isReview;
+						subSession.parentSessionId ??= subItem.meta.parentSessionId ?? null;
+						subSession.title = resolveExportTitle(
+							subItem.meta.title,
+							subSession.title,
+							subSession.harness,
+						);
+						currentTitle =
+							subSession.title.replace(/\s+/gu, " ").trim().slice(0, 80) ||
+							fallbackTitle;
+						const subMarkdown = renderSessionMarkdown(subSession, {
+							detail: request.detail,
+							includeTimestamps: request.includeTimestamps,
+							includeTokenStats: request.includeTokenStats,
+							includeReasoning: request.includeReasoning,
+							includeAgentMessages: request.includeAgentMessages,
+						});
+						if (subMarkdown) {
+							const subBase = `${safeFilename(subSession.title ?? subSession.sessionId)}-${safeFilename(
+								subSession.sessionId,
+							).slice(-8)}`;
+							subagents.push({
+								filename: uniqueRelativePath(usedNames, `${subBase}.md`),
+								markdown: subMarkdown,
+							});
+						}
+					}
+				}
+
+				completed += 1;
+				await emitSingleEvent({
+					type: "progress",
+					completed: Math.min(completed, total),
+					total,
+					currentTitle: currentTitle || undefined,
+				});
+			}
+		}
+	}
+
+	let zipBase64: string | undefined;
+	let zipBytesLength: number | undefined;
+	if (request.buildZip && subagents.length > 0) {
+		const zipBytes = createZipArchive([
+			{ name: filename, content: markdown },
+			...subagents.map((sub) => ({
+				name: `subagents/${sub.filename}`,
+				content: sub.markdown,
+			})),
+		]);
+		zipBytesLength = zipBytes.byteLength;
+		zipBase64 = Buffer.from(zipBytes).toString("base64");
+	}
+
+	await emitSingleEvent({
+		type: "result",
+		filename,
+		markdown,
+		subagents,
+		...(zipBase64 !== undefined ? { zipBase64, zipBytesLength } : {}),
+	});
+}
+
 /**
- * Execute batch export work in an isolated OS process reading request JSON from stdin
- * and streaming NDJSON progress/entry lines to stdout.
+ * Execute batch or single-session export work in an isolated OS process reading
+ * request JSON from stdin and streaming NDJSON progress/entry lines to stdout.
  */
 export async function runBatchExportWorker(): Promise<void> {
 	const raw = await Bun.stdin.text();
 	if (!raw.trim()) return;
 	const request = JSON.parse(raw) as ExportWorkerRequest;
+	if (request.mode === "single") {
+		try {
+			await runSingleExportWorker(request);
+		} catch (error) {
+			await emitSingleEvent({
+				type: "error",
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+		return;
+	}
 	const byHarness = new Map<HarnessName, ExportWorkerItem[]>();
 	for (const item of request.items) {
 		const list = byHarness.get(item.meta.harness) ?? [];

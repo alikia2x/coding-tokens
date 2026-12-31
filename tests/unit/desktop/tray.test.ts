@@ -754,7 +754,7 @@ describe("buildTrayMenu", () => {
 		);
 		expect(refreshItem).toEqual({
 			type: "normal",
-			label: "Refreshing Quotas...",
+			label: "Refreshing Quotas…",
 			enabled: false,
 			action: "refresh-quotas",
 		});
@@ -1362,7 +1362,7 @@ describe("buildTrayMenu", () => {
 			),
 		).toEqual({
 			type: "normal",
-			label: "菜单栏设置...",
+			label: "菜单栏设置…",
 			action: "open-tray-settings",
 		});
 		const zhProvider = zhMenu.find(
@@ -1411,7 +1411,7 @@ describe("buildTrayMenu", () => {
 			),
 		).toEqual({
 			type: "normal",
-			label: "Menu Bar Settings...",
+			label: "Menu Bar Settings…",
 			action: "open-tray-settings",
 		});
 		expect(

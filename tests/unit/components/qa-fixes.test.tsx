@@ -1287,7 +1287,7 @@ describe("QA Review Regression & Wiring Suite", () => {
 		);
 	});
 
-	test("App does not show Backend connection interrupted banner on AbortError, only on real status failures", async () => {
+	test("App does not show Connection lost banner on AbortError, only on real status failures", async () => {
 		let statusMode: "ok" | "abort" | "fail" = "ok";
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const url = typeof input === "string" ? input : input.toString();
@@ -1356,19 +1356,19 @@ describe("QA Review Regression & Wiring Suite", () => {
 			),
 		);
 		await sleep(60);
-		expect(container.textContent).not.toContain("Backend connection");
+		expect(container.textContent).not.toContain("Connection lost");
 
 		// AbortError must not trigger connection lost banner
 		statusMode = "abort";
 		await queryClient.refetchQueries({ queryKey: ["status"] });
 		await sleep(40);
-		expect(container.textContent).not.toContain("Backend connection");
+		expect(container.textContent).not.toContain("Connection lost");
 
 		// Real error triggers connection lost banner
 		statusMode = "fail";
 		await queryClient.refetchQueries({ queryKey: ["status"] });
 		await sleep(40);
-		expect(container.textContent).toContain("Backend connection interrupted");
+		expect(container.textContent).toContain("Connection lost");
 	});
 
 	test("base.css enforces unselectable UI chrome and charts by default with selectable form controls", () => {

@@ -1,6 +1,6 @@
 import type { SessionDetailLevel } from "@shared/types";
 import { cn } from "cn";
-import { Check, ChevronDown, Download, Search, X } from "lucide-react";
+import { Check, ChevronDown, Download, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DetailLevelSlider } from "~/components/detail-level-control";
 import { Badge } from "~/components/ui/badge";
@@ -44,6 +44,12 @@ export interface ExportTurnOption {
 export interface ExportSubagentWindow {
 	startedAt: number | null;
 	endedAt: number | null;
+}
+
+export interface SingleExportProgress {
+	completed: number;
+	total: number;
+	currentTitle?: string;
 }
 
 export interface SingleExportOptions {
@@ -426,22 +432,26 @@ export function SessionExportPopover({
 	sessionKey,
 	defaultDetailLevel,
 	exporting,
+	exportProgress,
 	iconOnly = false,
 	subagentCount = 0,
 	subagents,
 	turnOptions,
 	currentTurn,
 	onExport,
+	onCancelExport,
 }: {
 	sessionKey?: string;
 	defaultDetailLevel: SessionDetailLevel;
 	exporting: boolean;
+	exportProgress?: SingleExportProgress | null;
 	iconOnly?: boolean;
 	subagentCount?: number;
 	subagents?: ExportSubagentWindow[];
 	turnOptions?: ExportTurnOption[];
 	currentTurn?: number;
 	onExport: (options: SingleExportOptions) => void | Promise<void>;
+	onCancelExport?: () => void;
 }) {
 	const t = useT();
 	const { code: localeCode } = useDateLocale();
@@ -617,6 +627,17 @@ export function SessionExportPopover({
 		setSearchQuery("");
 	};
 
+	const hasMultiStepProgress = Boolean(
+		exportProgress && exportProgress.total > 1,
+	);
+	const progressPercent =
+		exportProgress && exportProgress.total > 0
+			? Math.min(
+					100,
+					Math.round((exportProgress.completed / exportProgress.total) * 100),
+				)
+			: 0;
+
 	return (
 		<Popover open={open} onOpenChange={handleOpenChange}>
 			{iconOnly ? (
@@ -624,17 +645,24 @@ export function SessionExportPopover({
 					<TooltipTrigger asChild>
 						<PopoverTrigger asChild>
 							<Button
-								variant={open ? "subtle" : "ghost"}
+								variant={open || exporting ? "subtle" : "ghost"}
 								size="icon-sm"
-								disabled={exporting}
 								aria-label={
 									exporting ? t("common.exporting") : t("common.export")
 								}
+								data-exporting={exporting ? "true" : undefined}
 								className={cn(
-									!open && "text-muted-foreground hover:text-foreground",
+									"no-drag electrobun-webkit-app-region-no-drag select-none",
+									!open &&
+										!exporting &&
+										"text-muted-foreground hover:text-foreground",
 								)}
 							>
-								<Download className="size-4" />
+								{exporting ? (
+									<Loader2 className="size-4 animate-spin" />
+								) : (
+									<Download className="size-4" />
+								)}
 							</Button>
 						</PopoverTrigger>
 					</TooltipTrigger>
@@ -644,8 +672,16 @@ export function SessionExportPopover({
 				</Tooltip>
 			) : (
 				<PopoverTrigger asChild>
-					<Button variant="outline" size="sm" disabled={exporting}>
-						<Download />
+					<Button
+						variant="outline"
+						size="sm"
+						data-exporting={exporting ? "true" : undefined}
+					>
+						{exporting ? (
+							<Loader2 className="size-3.5 animate-spin" />
+						) : (
+							<Download />
+						)}
 						{exporting ? t("common.exporting") : t("common.export")}
 					</Button>
 				</PopoverTrigger>
@@ -994,11 +1030,55 @@ export function SessionExportPopover({
 						) : null}
 					</div>
 
-					<div className="pt-1">
+					{exporting ? (
+						<div
+							data-testid="single-export-progress"
+							className="min-w-0 space-y-1.5 rounded-lg bg-surface/65 p-2.5"
+						>
+							<div className="flex min-w-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
+								<div className="flex min-w-0 flex-1 items-center gap-1.5">
+									<Loader2 className="size-3.5 shrink-0 animate-spin" />
+									<span className="min-w-0 truncate text-foreground/90">
+										{exportProgress?.currentTitle || t("common.exporting")}
+									</span>
+								</div>
+								{hasMultiStepProgress && exportProgress ? (
+									<span className="shrink-0 tabular">
+										{formatNumber(exportProgress.completed)} /{" "}
+										{formatNumber(exportProgress.total)} ({progressPercent}%)
+									</span>
+								) : null}
+							</div>
+							<div className="h-1.5 overflow-hidden rounded-full bg-muted">
+								{hasMultiStepProgress ? (
+									<div
+										className="h-full bg-foreground transition-[width] duration-150"
+										style={{ width: `${Math.max(6, progressPercent)}%` }}
+									/>
+								) : (
+									<div className="h-full w-2/5 animate-pulse rounded-full bg-foreground/75" />
+								)}
+							</div>
+						</div>
+					) : null}
+
+					<div className="flex items-center gap-2 pt-1">
+						{exporting && onCancelExport ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								data-testid="export-cancel-button"
+								className="flex-1"
+								onClick={onCancelExport}
+							>
+								{t("common.cancel")}
+							</Button>
+						) : null}
 						<Button
 							size="sm"
 							data-testid="export-submit-button"
-							className="w-full"
+							className={exporting && onCancelExport ? "flex-1" : "w-full"}
 							disabled={exporting}
 							onClick={() => {
 								setOpen(false);
@@ -1016,7 +1096,11 @@ export function SessionExportPopover({
 								});
 							}}
 						>
-							<Download />
+							{exporting ? (
+								<Loader2 className="size-3.5 animate-spin" />
+							) : (
+								<Download />
+							)}
 							{exporting ? t("common.exporting") : t("common.export")}
 						</Button>
 					</div>

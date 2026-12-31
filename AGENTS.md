@@ -20,7 +20,7 @@ Coding Tokens is a local-first CLI, web dashboard, and Electrobun desktop app bu
 
 ### Scope, Multi-Item Prompts & Simplicity
 
-- Treat questions, reviews, and root-cause investigations as read-only until implementation is requested.
+- Keep purely conceptual or exploratory questions and explicit read-only reviews read-only. When the user reports a bug, critiques missing or broken behavior, or raises a clearly implied follow-up defect, execute the fix directly without stopping to ask permission or presenting confirmation prompts unless blocked by an irreversible high-risk action or genuine mutually exclusive ambiguity.
 - When referencing how an upstream open-source tool works (such as CodexBar, Codex, Gemini CLI, or OpenCode), always clone/update its source into `.references/<name>` via `bun scripts/sync-reference.ts <name>` and read the actual source code (load `.agents/skills/upstream-source-research/SKILL.md`). Never guess from compiled `.app` bundles or web summaries.
 - When a user request contains multiple items or quotes earlier messages, track and verify every single item before concluding. Never drop earlier requirements to address only the latest line.
 - Extend existing UI controls, CLI flags, and abstractions before introducing new surfaces or parallel code paths. Keep functions focused, shallowly nested, and free of duplicated logic.

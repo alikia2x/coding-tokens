@@ -858,10 +858,10 @@ describe("QuotaValueSection store persistence across unmount/remount", () => {
 		click(sparkTab);
 		await sleep(40);
 
-		// 4. Switch trend chart to "By Model ($)", switch cadence to "Weekly", toggle a model pill
+		// 4. Switch trend chart to "By model ($)", switch cadence to "Weekly", toggle a model pill
 		const byModelBtn = Array.from(
 			container.querySelectorAll("[role='radio']"),
-		).find((el) => el.textContent?.includes("By Model"));
+		).find((el) => el.textContent?.includes("By model"));
 		click(byModelBtn);
 		await sleep(40);
 
@@ -887,18 +887,18 @@ describe("QuotaValueSection store persistence across unmount/remount", () => {
 		await sleep(30);
 		expect(sonnetPill?.getAttribute("aria-pressed")).toBe("false");
 
-		// 5. Expand Model Breakdown
+		// 5. Expand Model breakdown
 		const modelBreakdownBtn = Array.from(
 			container.querySelectorAll("button[aria-expanded]"),
-		).find((btn) => btn.textContent?.includes("Model Breakdown"));
+		).find((btn) => btn.textContent?.includes("Model breakdown"));
 		click(modelBreakdownBtn);
 		await sleep(30);
 		expect(modelBreakdownBtn?.getAttribute("aria-expanded")).toBe("true");
 
-		// 6. Expand Usage & Quota Ledger, apply cadence filter (5h), and expand cycle row
+		// 6. Expand Usage & quota ledger, apply cadence filter (5h), and expand cycle row
 		const ledgerBtn = Array.from(
 			container.querySelectorAll("button[aria-expanded]"),
-		).find((btn) => btn.textContent?.includes("Usage & Quota Ledger"));
+		).find((btn) => btn.textContent?.includes("Usage & quota ledger"));
 		click(ledgerBtn);
 		await sleep(60);
 
@@ -938,7 +938,7 @@ describe("QuotaValueSection store persistence across unmount/remount", () => {
 
 		const remountedByModel = Array.from(
 			container.querySelectorAll("[role='radio']"),
-		).find((el) => el.textContent?.includes("By Model"));
+		).find((el) => el.textContent?.includes("By model"));
 		expect(remountedByModel?.getAttribute("data-state")).toBe("on");
 
 		const remountedSonnetPill = Array.from(
@@ -952,12 +952,12 @@ describe("QuotaValueSection store persistence across unmount/remount", () => {
 
 		const remountedBreakdown = Array.from(
 			container.querySelectorAll("button[aria-expanded]"),
-		).find((btn) => btn.textContent?.includes("Model Breakdown"));
+		).find((btn) => btn.textContent?.includes("Model breakdown"));
 		expect(remountedBreakdown?.getAttribute("aria-expanded")).toBe("true");
 
 		const remountedLedger = Array.from(
 			container.querySelectorAll("button[aria-expanded]"),
-		).find((btn) => btn.textContent?.includes("Usage & Quota Ledger"));
+		).find((btn) => btn.textContent?.includes("Usage & quota ledger"));
 		expect(remountedLedger?.getAttribute("aria-expanded")).toBe("true");
 		expect(container.textContent).toContain(
 			"Investigate cycle ledger persistence",
